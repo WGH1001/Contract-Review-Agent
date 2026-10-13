@@ -330,6 +330,14 @@ def render_phase_b(use_llm: bool):
             f"<div class='nd'>{html.escape(str(t.get('detail', '')))}</div>"
             f"<span class='ns'>✓ {t.get('elapsed', 0)}s</span></div>", unsafe_allow_html=True)
 
+    # -- T12 人工确认提示：与 Word 报告尾部「需人工确认清单」同口径 --
+    n_confirm = sum(1 for f in result.findings
+                    if f.severity == 'high'
+                    and (f.rule_id.startswith('llm_') or '经验判断' in (f.legal_basis or '')))
+    if n_confirm:
+        st.info(f'⚖ 其中 {n_confirm} 条为 AI 语义/经验判断类高风险，已列入 Word 报告尾部'
+                f'「需人工确认清单」，建议法务逐条复核后再决策。')
+
     # -- 下载 + 筛选 --
     dl, fc1, fc2 = st.columns([1.2, 1, 1])
     dl.download_button(

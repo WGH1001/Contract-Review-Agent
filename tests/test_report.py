@@ -71,5 +71,62 @@ def test_empty_findings_report(tmp_path):
     assert len(detail.rows) == 1  # 只有表头
 
 
+# ---------------------------------------------------------------- T12 人工确认清单
+def _mk_finding(rule_id, severity='high', legal_basis='《民法典》第585条'):
+    from core.interfaces import Finding
+    return Finding(rule_id, '风险名-' + rule_id, severity, '类别', legal_basis,
+                   '第五条', 'quote 原文', '说明-' + rule_id, '建议')
+
+
+def _mk_result(fs):
+    from core.interfaces import ReviewResult, Clause
+    return ReviewResult(findings=fs, clauses=[Clause('第五条', '', 0, 10)],
+                        stats={'pages': 1, 'clause_count': 1, 'chars': 10,
+                               'high': len(fs), 'medium': 0, 'low': 0,
+                               'prompt_tokens': 0, 'completion_tokens': 0,
+                               'cost': 0.0, 'elapsed_sec': 0.1}, trace=[])
+
+
+def test_confirm_list_includes_llm_high():
+    """llm_ 前缀 + high → 进清单，含条款/风险点/说明/依据。"""
+    d = build_report(_mk_result([_mk_finding('llm_cross_clause')]))
+    joined = '\n'.join(p.text for p in d.paragraphs)
+    assert '需人工确认清单' in joined
+    assert '【第五条】风险名-llm_cross_clause' in joined
+    assert '说明-llm_cross_clause' in joined
+    assert '依据：' in joined
+
+
+def test_confirm_list_includes_experienced_judgment_rule():
+    """规则发现 legal_basis 含"经验判断"且 high → 同样进清单。"""
+    fs = [_mk_finding('rule_x', legal_basis='公司经验判断：此类条款历次谈判必踩坑')]
+    d = build_report(_mk_result(fs))
+    assert any('需人工确认清单' in p.text for p in d.paragraphs)
+
+
+def test_confirm_list_excludes_normal_rule_and_low_severity():
+    """普通依据的高风险规则 / 非 high 的 llm 发现 → 不进清单（仍在明细表）。"""
+    fs = [_mk_finding('normal_rule'),
+          _mk_finding('llm_low', severity='medium')]
+    d = build_report(_mk_result(fs))
+    assert not any('需人工确认清单' in p.text for p in d.paragraphs)
+
+
+def test_confirm_list_order_and_numbering():
+    """清单保持 findings 原顺序并编号。"""
+    d = build_report(_mk_result([_mk_finding('llm_a'), _mk_finding('llm_b')]))
+    texts = [p.text for p in d.paragraphs]
+    ia = next(i for i, t in enumerate(texts) if 'llm_a' in t)
+    ib = next(i for i, t in enumerate(texts) if 'llm_b' in t)
+    assert ia < ib
+    assert texts[ia].startswith('1. ') and texts[ib].startswith('2. ')
+
+
+def test_empty_result_has_no_confirm_section():
+    """无命中时整段跳过（干净合同不出现空清单）。"""
+    d = build_report(_mk_result([]))
+    assert not any('需人工确认清单' in p.text for p in d.paragraphs)
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))

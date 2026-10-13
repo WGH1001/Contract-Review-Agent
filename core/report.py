@@ -19,6 +19,9 @@
        - 等级列文本着色同上；列宽：1.0/1.4/1.8/3.0/4.4/4.6 (cm)
        - 字号 9.5，说明列左对齐其余居中
        - findings 为空时该表只有表头行
+    5.5 需人工确认清单（T12，条件段）：severity=high 且（rule_id 前缀 llm_ 或
+       legal_basis 含"经验判断"）的发现，逐条编号列出——AI 语义判断或经验类
+       红线不能替代法务结论，提请人工逐条复核后再决策。无命中时整段跳过。
     6. 免责声明段（9pt 灰色）："本报告由合同风险审查 Agent 自动生成，仅作签约前初审参考；"
        "未标红条款不代表完全无风险，重要合同请以法务或律师审核为准。"
        "每条风险均附条款定位与修改建议，可逐条核验。"
@@ -220,6 +223,22 @@ def build_report(result):
                 _set_cell_background(cell, HEX_ZEBRA)
 
     doc.add_paragraph()
+
+    # 5.5 需人工确认清单（T12）：AI 语义判断 / 经验判断类高风险，提请法务逐条复核
+    confirm_items = [f for f in findings
+                     if f.severity == 'high'
+                     and (f.rule_id.startswith('llm_') or '经验判断' in (f.legal_basis or ''))]
+    if confirm_items:
+        p_cf = doc.add_paragraph()
+        r_cf = p_cf.add_run("需人工确认清单（AI 语义判断，建议法务逐条复核后再决策）")
+        _set_font(r_cf, 11, DARK, bold=True)
+        for i, f in enumerate(confirm_items):
+            p_item = doc.add_paragraph()
+            text = f"{i + 1}. 【{f.clause_no}】{f.rule_name}：{f.message}"
+            if f.legal_basis:
+                text += f"（依据：{f.legal_basis}）"
+            _set_font(p_item.add_run(text), 9.5, GRAY)
+        doc.add_paragraph()
 
     # 6. 免责声明段
     p_disc = doc.add_paragraph()
