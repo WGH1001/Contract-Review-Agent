@@ -13,38 +13,38 @@ from core.llm_gateway import get_llm_client
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     """隔离环境变量，保证测试可复现。"""
-    monkeypatch.delenv('DASHSCOPE_API_KEY', raising=False)
+    monkeypatch.delenv('ZHIPU_API_KEY', raising=False)
     monkeypatch.delenv('PRIVATE_API_KEY', raising=False)
 
 
 def test_missing_key_raises():
-    with pytest.raises(RuntimeError, match='DASHSCOPE_API_KEY'):
+    with pytest.raises(RuntimeError, match='ZHIPU_API_KEY'):
         get_llm_client('demo')
 
 
 def test_get_client_with_fake_key(monkeypatch):
-    monkeypatch.setenv('DASHSCOPE_API_KEY', 'sk-test-fake')
+    monkeypatch.setenv('ZHIPU_API_KEY', 'sk-test-fake')
     c = get_llm_client('demo')
-    assert c.models['flagship'] == 'qwen-max'
-    assert c.models['flash'] == 'qwen-flash'
+    assert c.models['flagship'] == 'glm-5.3'
+    assert c.models['flash'] == 'glm-5.3-flash'
     assert c.total_usage() == {'prompt_tokens': 0, 'completion_tokens': 0, 'cost': 0.0, 'calls': 0}
 
 
 def test_default_env(monkeypatch):
-    monkeypatch.setenv('DASHSCOPE_API_KEY', 'sk-test-fake')
+    monkeypatch.setenv('ZHIPU_API_KEY', 'sk-test-fake')
     c = get_llm_client()  # 缺省取 default_env=demo
-    assert c.base_url.startswith('https://dashscope')
+    assert c.base_url.startswith('https://open.bigmodel.cn')
 
 
 def test_invalid_env(monkeypatch):
-    monkeypatch.setenv('DASHSCOPE_API_KEY', 'sk-test-fake')
+    monkeypatch.setenv('ZHIPU_API_KEY', 'sk-test-fake')
     with pytest.raises((ValueError, KeyError, RuntimeError)):
         get_llm_client('no_such_env')
 
 
 def test_invalid_tier_fails_before_request(monkeypatch):
     """非法 model_tier 必须在发请求前就报错（不耗 token）。"""
-    monkeypatch.setenv('DASHSCOPE_API_KEY', 'sk-test-fake')
+    monkeypatch.setenv('ZHIPU_API_KEY', 'sk-test-fake')
     c = get_llm_client('demo')
     with pytest.raises(ValueError):
         c.chat([{'role': 'user', 'content': 'hi'}], model_tier='premium')

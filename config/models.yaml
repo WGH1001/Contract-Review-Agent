@@ -2,17 +2,17 @@
 default_env: demo
 
 envs:
-  # 演示环境：公有云 API（dashscope OpenAI 兼容模式）
+  # 演示环境：智谱开放平台（OpenAI 兼容协议）
   demo:
     provider: cloud
-    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key_env: DASHSCOPE_API_KEY
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: ZHIPU_API_KEY
     models:
-      flagship: qwen-max        # 复杂条款语义比对、修改话术生成
-      flash: qwen-flash         # 全局定义提取、分类、轻量质检
-    pricing:                    # 元 / 千 token（演示口径，用于成本核算）
-      qwen-max:    {prompt: 0.04, completion: 0.12}
-      qwen-flash:  {prompt: 0.003, completion: 0.006}
+      flagship: glm-5.3        # 复杂条款语义比对、修改话术生成
+      flash: glm-5.3-flash     # 全局定义提取、分类、轻量质检
+    pricing:                    # 元 / 千 token（成本核算口径，以开放平台价格页为准）
+      glm-5.3:       {prompt: 0.02, completion: 0.06}
+      glm-5.3-flash: {prompt: 0.001, completion: 0.002}
 
   # 生产环境：公司内网私有化模型（GLM-5.2/5.3，OpenAI 兼容接口）
   prod:
