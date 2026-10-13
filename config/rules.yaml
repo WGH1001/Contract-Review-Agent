@@ -149,6 +149,7 @@ rules:
     severity: medium
     category: 履约验收
     legal_basis: 《民法典》第620-621条（买卖合同检验期间）
+    applies_to: [服务合同, 采购合同, 销售合同, 租赁合同]
     keywords: ['验收', '交付标准', '成果确认']
     message: '全文未检索到验收标准/流程约定，交付质量与付款节点将缺乏依据'
     suggestion: '增加验收条款：验收标准、验收期限、异议程序及逾期视为通过的条件'

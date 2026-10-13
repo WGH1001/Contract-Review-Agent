@@ -134,14 +134,21 @@ def load_rules(path=None) -> dict:
     }
 
 
-def run_rules(text: str, clauses: list[Clause], config: dict) -> list[Finding]:
-    """对全文执行全部规则，返回排序后的 Finding 列表。"""
+def run_rules(text: str, clauses: list[Clause], config: dict, contract_type: str = None) -> list[Finding]:
+    """对全文执行全部规则，返回排序后的 Finding 列表。
+
+    contract_type: 合同类型（来自全局定义提取）；规则带 applies_to 字段时，
+    类型不在列表内则跳过该规则（Planner 路由：不同合同类型启用不同规则子集）。
+    """
     findings = []
     meta = config.get('meta', {})
     rules = config.get('rules', [])
 
     for r in rules:
         try:
+            applies = r.get('applies_to')
+            if contract_type and applies and contract_type not in applies:
+                continue
             rtype = r.get('type')
             severity = r.get('severity', 'low')
             category = r.get('category', '')
