@@ -1,0 +1,84 @@
+{
+  "file": "测试服务合同-含风险样本.docx",
+  "expected": [
+    {
+      "rule_id": "penalty_over_limit",
+      "where": "第五条",
+      "note": "违约金50%>20%"
+    },
+    {
+      "rule_id": "deposit_over_limit",
+      "where": "第三条",
+      "note": "定金30%>20%"
+    },
+    {
+      "rule_id": "overdue_rate_high",
+      "where": "第五条",
+      "note": "日万分之八>万分之五"
+    },
+    {
+      "rule_id": "payment_days_over",
+      "where": "第三条",
+      "note": "180日>60日"
+    },
+    {
+      "rule_id": "jurisdiction_external",
+      "where": "第十条",
+      "note": "上海法院,我方北京"
+    },
+    {
+      "rule_id": "unilateral_termination",
+      "where": "第六条",
+      "note": "随时解除"
+    },
+    {
+      "rule_id": "one_side_exemption",
+      "where": "第七条",
+      "note": "概不负责"
+    },
+    {
+      "rule_id": "auto_renewal",
+      "where": "第八条",
+      "note": "自动顺延"
+    },
+    {
+      "rule_id": "ip_ownership",
+      "where": "第四条",
+      "note": "知识产权归甲方,我方乙方"
+    },
+    {
+      "rule_id": "blank_unfilled",
+      "where": "签署栏",
+      "note": "空白栏3处"
+    },
+    {
+      "rule_id": "amount_mismatch",
+      "where": "第二条",
+      "note": "伍拾万 vs 480000"
+    },
+    {
+      "rule_id": "missing_force_majeure",
+      "where": "全篇",
+      "note": "无不可抗力条款"
+    },
+    {
+      "rule_id": "missing_acceptance",
+      "where": "全篇",
+      "note": "无验收条款"
+    }
+  ],
+  "should_not_fire": [
+    {
+      "rule_id": "missing_dispute",
+      "note": "有管辖条款"
+    },
+    {
+      "rule_id": "missing_confidentiality",
+      "note": "有保密条款"
+    },
+    {
+      "rule_id": "payment_days_over@三个工作日",
+      "note": "3日未超限"
+    }
+  ]
+}
