@@ -1,7 +1,7 @@
 # 项目交接文档（HANDOVER）
 
 > 本文档面向接手本项目的 AI 助手或开发者。读完本文档 + 浏览代码，即可继续开发，无需任何历史对话上下文。
-> 生成时间：2026-10-13。当前状态：**W1、W2 已完成并实测验收，W3 未开始**。
+> 生成时间：2026-10-13。当前状态：**W1、W2 已完成并实测验收；W3 已完成 T10（Streamlit 工作台），下一步 T11**。
 
 ---
 
@@ -18,7 +18,7 @@
 
 ## 二、当前状态（一句话）
 
-**端到端已全链路跑通并实测**：`python run_review.py 某合同.docx --llm` 可对任意 Word/PDF/TXT 合同执行完整审查（解析→切分→合同类型识别→规则路由→15 条红线引擎→大模型语义审查→quote 溯源→合并→Word 报告落盘）。61 项单元测试全绿。实测：规则召回 13/13=100%、单份成本 0.0093 元（KPI 0.15 元）、15 份盲测语料 15/15 通过。**剩下的工作全部在 W3（Web 工作台+记忆库）和 W4（评测回归+上架）**，见第八节。
+**端到端已全链路跑通并实测**：`python run_review.py 某合同.docx --llm` 可对任意 Word/PDF/TXT 合同执行完整审查（解析→切分→合同类型识别→规则路由→15 条红线引擎→大模型语义审查→quote 溯源→合并→Word 报告落盘）。67 项单元测试全绿（含 6 项工作台 AppTest 冒烟）。实测：规则召回 13/13=100%、单份成本 0.0093 元（KPI 0.15 元）、15 份盲测语料 15/15 通过。**T10 Streamlit 工作台已落地（app.py，streamlit run app.py）**；剩下的工作在 W3 的 T11/T12/T13 和 W4（评测回归+上架），见第八节。
 
 ## 三、文件结构详解
 
@@ -109,7 +109,8 @@ Contract-Review-Agent/
 │   │                            corpus/ NDA-01~05.docx、采购-01~05.docx、销售-01~05.docx
 │   └── ground_truth/            测试服务合同-标注.json（13 处埋点+不应命中清单）
 │                                corpus_ground_truth.json（15 份的 expected 规则集）
-├── tests/                       61 项测试全绿（pytest tests/ -q）
+├── app.py                       ← T10 Streamlit 工作台（streamlit run app.py）★ W3 已完成
+├── tests/                       67 项测试全绿（pytest tests/ -q，含 test_app.py 6 项 AppTest）
 │   ├── test_smoke.py            骨架冒烟：模块导入/数据类/yaml 合法性
 │   ├── test_parser.py           T1: 7 用例（docx表格/pdf/gbk/异常路径，样例运行时动态生成）
 │   ├── test_splitter.py         T2: 8 用例（偏移量无缝覆盖还原=溯源根基、兜底、中阿数字）
@@ -191,9 +192,11 @@ python run_review.py data/sample_contracts/corpus/采购-01.docx   # 纯规则�
 
 ### W3：Web 工作台 + 记忆（预计 3-4 天）
 
-**T10 Streamlit 工作台**（`app.py`，Flash 级任务）：
+**T10 Streamlit 工作台**（`app.py`，Flash 级任务）✅ **已完成（2026-10-13）**：
 - 复刻演示 HTML 的结构：上传(st.file_uploader) → 运行(run_review，st.status 逐节点) → 左右分屏(左条款原文带命中标红，右风险卡片可展开建议) → 筛选(等级/来源) → 下载 Word 报告(st.download_button 用 report_bytes) → 侧边栏阈值滑块(改 config 后生效)。
 - 逐条追加渲染用 st.status + placeholder，禁用 WebSocket。
+- **落地要点**：① 逐节点进度=运行期临时包装 core 模块函数（属性级 patch，try/finally 还原，不复制编排逻辑，run_review 仍是单一事实源）；② 侧边栏阈值写入**临时 config_dir/rules.yaml** 传给 run_review（原生支持，零 core 改动）；"保存到规则库"按钮用行级正则改 config/rules.yaml 的 meta 段（**保留行尾注释**，规则条目不动）；③ 报告字节流构建一次缓存进 session_state；④ 条款正文按偏移量从上传临时文件重读切片（ReviewResult 只带 start/end）。
+- 测试：tests/test_app.py 6 项（AppTest 首页/详情页/筛选联动/端到端上传→执行→清理/config_dir 注入/持久化保注释/观察器还原），全套 67 绿。
 
 **T11 误报反馈记忆库**（`core/feedback.py`，Pro 级任务，harness 记忆组件）：
 - SQLite 表 `feedback(id, rule_id, clause_text, action, created_at)`；UI 每条风险加"误报/确认"按钮写入。
@@ -228,10 +231,11 @@ python run_review.py data/sample_contracts/corpus/采购-01.docx   # 纯规则�
 ## 十、快速自检清单（接手后先跑）
 
 ```powershell
-python -m pytest tests/ -q                 # 应 61 passed
+python -m pytest tests/ -q                 # 应 67 passed
 python run_review.py data/sample_contracts/测试服务合同-含风险样本.docx          # 纯规则：13条风险
 python run_review.py data/sample_contracts/测试服务合同-含风险样本.docx --llm   # 18条(13规则+5AI)
 python data/generate_corpus.py             # 15/15 自检 OK
+streamlit run app.py                       # T10 工作台（浏览器打开即用）
 ```
 
 四条全过 = 项目处于健康态，直接从第八节 W3 开始。
