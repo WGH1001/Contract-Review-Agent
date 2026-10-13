@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token
+r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token
 
 实现规格（签名不得修改）：
     load_rules(path=None) -> dict            # 加载 config/rules.yaml
@@ -8,30 +8,30 @@
 规则 type 一共 9 种，逐一实现（规则内容已在 config/rules.yaml，不要改规则文件）：
 
     1. numeric_ratio  数值百分比比对：
-       正则 r'百分之([零一二三四五六七八九十百]{1,8})|([0-9]+(?:\\.[0-9]+)?)\\s*[%％]'
+       正则 r'百分之([零一二三四五六七八九十百]{1,8})|([0-9]+(?:\.[0-9]+)?)\s*[%％]'
        提取百分比（中文数字用 cn_to_num 转换）；context 正则在命中点前后 ±28 字符窗口内
        命中才有效；val > threshold（从 meta 取，规则里的 threshold 字段是 meta 的键名）则报风险。
     2. numeric_days   付款天数比对：
-       正则 r'([0-9]+|[零一二三四五六七八九十百]{1,6})\\s*(?:个)?(?:工作)?日(?:之内?|以内)'；
+       正则 r'([0-9]+|[零一二三四五六七八九十百]{1,6})\s*(?:个)?(?:工作)?日(?:之内?|以内)'；
        同样 context 窗口 ±28；val > threshold 报风险。
     3. rate_wanfen    逾期利率（万分之/千分之）：
-       正则 r'(万分之|千分之)\\s*([0-9]+|[零一二三四五六七八九十百]{1,6})'；
+       正则 r'(万分之|千分之)\s*([0-9]+|[零一二三四五六七八九十百]{1,6})'；
        千分之的值 ×10 折算为万分之口径；> threshold 报风险；context 窗口 ±28。
     4. keyword        关键词组：patterns 列表中任一正则命中即报；一条规则聚合为
        一个 Finding（message 列出命中表述，quote 取第一处命中前后 ±25 字符）。
     5. jurisdiction   管辖地比对：
-       正则 r'(?:由|提交|向|诉至|移送)\\s*([^\\s，。；、,]{2,22}?)\\s*(?:人民法院|中级法院|法院|仲裁委员会|仲裁委)'；
+       正则 r'(?:由|提交|向|诉至|移送)\s*([^\s，。；、,]{2,22}?)\s*(?:人民法院|中级法院|法院|仲裁委员会|仲裁委)'；
        捕获地不含 meta.our_city 则报；message 用 {loc} {our_city} 占位。
     6. ip_check       知识产权归属：
-       正则 r'知识产权[^。；\\n]{0,30}?归\\s*(甲方|乙方|丙方|对方|双方|各方|各自)'；
+       正则 r'知识产权[^。；\n]{0,30}?归\s*(甲方|乙方|丙方|对方|双方|各方|各自)'；
        捕获组不在 ('双方','各方','各自') 且 != meta.our_side 则报。
     7. blank          空白栏检测：
-       正则 r'_{3,}|＿{2,}|【\\s*】|（\\s*）|\\(\\s*\\)'；命中数>0 报一条，
+       正则 r'_{3,}|＿{2,}|【\s*】|（\s*）|\(\s*\)'；命中数>0 报一条，
        message 用 {val}=命中处数，quote 取第一处上下文。
     8. amount_mismatch 大小写金额一致性：
-       大写 r'[人民币RMB]{0,3}\\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]{2,})\\s*[元圆]' 用 cn_to_num 转数值；
-       小写两个来源：r'[¥￥]\\s*([0-9][0-9,，]*(?:\\.[0-9]+)?)' 和
-       r'([0-9][0-9,，]*(?:\\.[0-9]+)?)\\s*(万)?\\s*[元圆]'（万则 ×10000；去千分位逗号）；
+       大写 r'[人民币RMB]{0,3}\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]{2,})\s*[元圆]' 用 cn_to_num 转数值；
+       小写两个来源：r'[¥￥]\s*([0-9][0-9,，]*(?:\.[0-9]+)?)' 和
+       r'([0-9][0-9,，]*(?:\.[0-9]+)?)\s*(万)?\s*[元圆]'（万则 ×10000；去千分位逗号）；
        两个集合均非空且交集为空 → 报一条 high，message 用 {upper}/{lower} 占位（数值列表）。
     9. missing        缺失条款：keywords 任一出现在全文则通过（不报）；
        全部未出现 → 报一条，clause_no='全篇'，quote=''。
@@ -48,28 +48,298 @@
 
 验收时我会用埋好 13 处风险的样本合同逐条核对召回。
 """
+import re
 from pathlib import Path
-
 import yaml
 
 from core.interfaces import Finding, Clause
 
 DEFAULT_RULES_PATH = Path(__file__).resolve().parents[1] / 'config' / 'rules.yaml'
-
 SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
+
+
+def _cn_to_num(cn_str: str):
+    """将中文数字字符串转换为整数。支持简繁体。"""
+    if not cn_str:
+        return None
+    cn_str = cn_str.replace('零', '')
+    if not cn_str:
+        return 0
+
+    num_map = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+               '壹': 1, '贰': 2, '叁': 3, '肆': 4, '伍': 5, '陆': 6, '柒': 7, '捌': 8, '玖': 9, '两': 2}
+    unit_map = {'十': 10, '百': 100, '千': 1000, '万': 10000, '亿': 100000000,
+                '拾': 10, '佰': 100, '仟': 1000}
+
+    total = 0
+    unit = 1
+
+    # Simple recursive approach to handle 万 and 亿 correctly
+    def _parse(s):
+        if not s: return 0
+
+        # Handle highest units first
+        for u in ['亿', '万']:
+            if u in s:
+                parts = s.split(u, 1)
+                left_val = _parse(parts[0]) if parts[0] else 1  # e.g. 十万 -> left is 十
+                right_val = _parse(parts[1])
+                return left_val * unit_map[u] + right_val
+
+        # Handle lower units
+        val = 0
+        cur = 0
+        for char in s:
+            if char in num_map:
+                cur = num_map[char]
+            elif char in unit_map:
+                if cur == 0: cur = 1  # handle '十' instead of '一十'
+                val += cur * unit_map[char]
+                cur = 0
+        val += cur
+        return val
+
+    try:
+        if re.match(r'^[0-9]+$', cn_str):
+            return int(cn_str)
+        return _parse(cn_str)
+    except Exception:
+        return None
+
+
+def _get_clause_no(pos: int, clauses: list[Clause]) -> str:
+    """根据全文偏移 pos 确定所在条款编号"""
+    if pos < 0:
+        return '全篇'
+    for c in clauses:
+        if c.start <= pos < c.end:
+            return c.no
+    return '首部'
+
+
+def _get_context(text: str, pos: int, window: int) -> str:
+    start = max(0, pos - window)
+    end = min(len(text), pos + window)
+    return text[start:end]
 
 
 def load_rules(path=None) -> dict:
     """加载规则库 YAML，返回 {'meta': {...}, 'rules': [...]}；缺省键补空。"""
-    raise NotImplementedError('T3: 由 Gemini 实现')
+    p = Path(path) if path else DEFAULT_RULES_PATH
+    with open(p, 'r', encoding='utf-8') as f:
+        data = yaml.safe_load(f)
+    return {
+        'meta': data.get('meta', {}),
+        'rules': data.get('rules', [])
+    }
 
 
-def run_rules(text: str, clauses: list, config: dict) -> list:
-    """对全文执行全部规则，返回排序后的 Finding 列表。
+def run_rules(text: str, clauses: list[Clause], config: dict) -> list[Finding]:
+    """对全文执行全部规则，返回排序后的 Finding 列表。"""
+    findings = []
+    meta = config.get('meta', {})
+    rules = config.get('rules', [])
 
-    Args:
-        text: 全文纯文本。
-        clauses: splitter 产出的条款列表（用于定位 clause_no）。
-        config: load_rules 的返回值。
-    """
-    raise NotImplementedError('T3: 由 Gemini 实现')
+    for r in rules:
+        try:
+            rtype = r.get('type')
+            severity = r.get('severity', 'low')
+            category = r.get('category', '')
+            legal_basis = r.get('legal_basis', '')
+            rule_id = r.get('id', '')
+            rule_name = r.get('name', '')
+            msg_tmpl = r.get('message', '')
+            sugg_tmpl = r.get('suggestion', '')
+
+            if rtype == 'numeric_ratio':
+                pattern = re.compile(r'百分之([零一二三四五六七八九十百]{1,8})|([0-9]+(?:\.[0-9]+)?)\s*[%％]')
+                context_pat = re.compile(r.get('context', ''))
+                threshold_key = r.get('threshold')
+                threshold = meta.get(threshold_key, float('inf'))
+
+                for m in pattern.finditer(text):
+                    pos = m.start()
+                    ctx = _get_context(text, pos, 28)
+                    if context_pat.search(ctx):
+                        val_str = m.group(1) if m.group(1) else m.group(2)
+                        val = _cn_to_num(val_str) if m.group(1) else float(val_str)
+                        if val is not None and val > float(threshold):
+                            msg = msg_tmpl.format(val=val, threshold=threshold)
+                            sugg = sugg_tmpl.format(val=val, threshold=threshold)
+                            findings.append(Finding(
+                                rule_id, rule_name, severity, category, legal_basis,
+                                _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                                msg, sugg, pos
+                            ))
+
+            elif rtype == 'numeric_days':
+                # 覆盖"180日内/三个工作日内/60日之内/60日以内"等常见写法
+                pattern = re.compile(r'([0-9]+|[零一二三四五六七八九十百]{1,6})\s*(?:个)?(?:工作)?日(?:之?内|以内)')
+                context_pat = re.compile(r.get('context', ''))
+                threshold_key = r.get('threshold')
+                threshold = meta.get(threshold_key, float('inf'))
+
+                for m in pattern.finditer(text):
+                    pos = m.start()
+                    ctx = _get_context(text, pos, 28)
+                    if context_pat.search(ctx):
+                        val_str = m.group(1)
+                        val = _cn_to_num(val_str) if not val_str.isdigit() else int(val_str)
+                        if val is not None and val > float(threshold):
+                            msg = msg_tmpl.format(val=val, threshold=threshold)
+                            sugg = sugg_tmpl.format(val=val, threshold=threshold)
+                            findings.append(Finding(
+                                rule_id, rule_name, severity, category, legal_basis,
+                                _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                                msg, sugg, pos
+                            ))
+
+            elif rtype == 'rate_wanfen':
+                pattern = re.compile(r'(万分之|千分之)\s*([0-9]+|[零一二三四五六七八九十百]{1,6})')
+                context_pat = re.compile(r.get('context', ''))
+                threshold_key = r.get('threshold')
+                threshold = meta.get(threshold_key, float('inf'))
+
+                for m in pattern.finditer(text):
+                    pos = m.start()
+                    ctx = _get_context(text, pos, 28)
+                    if context_pat.search(ctx):
+                        unit = m.group(1)
+                        val_str = m.group(2)
+                        val = _cn_to_num(val_str) if not val_str.isdigit() else int(val_str)
+                        if val is not None:
+                            actual_val = val * 10 if unit == '千分之' else val
+                            if actual_val > float(threshold):
+                                msg = msg_tmpl.format(val=actual_val, threshold=threshold)
+                                sugg = sugg_tmpl.format(val=actual_val, threshold=threshold)
+                                findings.append(Finding(
+                                    rule_id, rule_name, severity, category, legal_basis,
+                                    _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                                    msg, sugg, pos
+                                ))
+
+            elif rtype == 'keyword':
+                patterns = [re.compile(p) for p in r.get('patterns', [])]
+                for p in patterns:
+                    m = p.search(text)
+                    if m:
+                        pos = m.start()
+                        findings.append(Finding(
+                            rule_id, rule_name, severity, category, legal_basis,
+                            _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                            msg_tmpl, sugg_tmpl, pos
+                        ))
+                        break  # Only report once per keyword rule
+
+            elif rtype == 'jurisdiction':
+                pattern = re.compile(
+                    r'(?:由|提交|向|诉至|移送)\s*([^\s，。；、,]{2,22}?)\s*(?:人民法院|中级法院|法院|仲裁委员会|仲裁委)')
+                our_city = meta.get('our_city', '')
+
+                for m in pattern.finditer(text):
+                    loc = m.group(1)
+                    if our_city not in loc:
+                        pos = m.start()
+                        msg = msg_tmpl.format(loc=loc, our_city=our_city)
+                        sugg = sugg_tmpl.format(loc=loc, our_city=our_city)
+                        findings.append(Finding(
+                            rule_id, rule_name, severity, category, legal_basis,
+                            _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                            msg, sugg, pos
+                        ))
+                        break
+
+            elif rtype == 'ip_check':
+                pattern = re.compile(r'知识产权[^。；\n]{0,30}?归\s*(甲方|乙方|丙方|对方|双方|各方|各自)')
+                our_side = meta.get('our_side', '')
+
+                for m in pattern.finditer(text):
+                    owner = m.group(1)
+                    if owner not in ('双方', '各方', '各自') and owner != our_side:
+                        pos = m.start()
+                        msg = msg_tmpl.format(owner=owner, our_side=our_side)
+                        sugg = sugg_tmpl.format(owner=owner, our_side=our_side)
+                        findings.append(Finding(
+                            rule_id, rule_name, severity, category, legal_basis,
+                            _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                            msg, sugg, pos
+                        ))
+                        break
+
+            elif rtype == 'blank':
+                pattern = re.compile(r'_{3,}|＿{2,}|【\s*】|（\s*）|\(\s*\)')
+                matches = list(pattern.finditer(text))
+                if matches:
+                    pos = matches[0].start()
+                    count = len(matches)
+                    msg = msg_tmpl.format(val=count)
+                    sugg = sugg_tmpl.format(val=count)
+                    findings.append(Finding(
+                        rule_id, rule_name, severity, category, legal_basis,
+                        _get_clause_no(pos, clauses), _get_context(text, pos, 25),
+                        msg, sugg, pos
+                    ))
+
+            elif rtype == 'amount_mismatch':
+                pat_upper = re.compile(r'[人民币RMB]{0,3}\s*([壹贰叁肆伍陆柒捌玖拾佰仟万亿零]{2,})\s*[元圆]')
+                pat_lower1 = re.compile(r'[¥￥]\s*([0-9][0-9,，]*(?:\.[0-9]+)?)')
+                pat_lower2 = re.compile(r'([0-9][0-9,，]*(?:\.[0-9]+)?)\s*(万)?\s*[元圆]')
+
+                upper_vals = set()
+                for m in pat_upper.finditer(text):
+                    val = _cn_to_num(m.group(1))
+                    if val is not None:
+                        upper_vals.add(float(val))
+
+                lower_vals = set()
+                for m in pat_lower1.finditer(text):
+                    val_str = m.group(1).replace(',', '').replace('，', '')
+                    try:
+                        lower_vals.add(float(val_str))
+                    except:
+                        pass
+
+                for m in pat_lower2.finditer(text):
+                    val_str = m.group(1).replace(',', '').replace('，', '')
+                    is_wan = bool(m.group(2))
+                    try:
+                        val = float(val_str)
+                        if is_wan: val *= 10000
+                        lower_vals.add(val)
+                    except:
+                        pass
+
+                if upper_vals and lower_vals and not (upper_vals & lower_vals):
+                    upper_list = [str(int(v)) if v.is_integer() else str(v) for v in sorted(upper_vals)]
+                    lower_list = [str(int(v)) if v.is_integer() else str(v) for v in sorted(lower_vals)]
+                    msg = msg_tmpl.format(upper='/'.join(upper_list), lower='/'.join(lower_list))
+                    sugg = sugg_tmpl.format(upper='/'.join(upper_list), lower='/'.join(lower_list))
+
+                    pos = next(pat_upper.finditer(text)).start() if pat_upper.search(text) else -1
+                    findings.append(Finding(
+                        rule_id, rule_name, severity, category, legal_basis,
+                        _get_clause_no(pos, clauses), _get_context(text, max(0, pos), 25),
+                        msg, sugg, pos
+                    ))
+
+            elif rtype == 'missing':
+                keywords = r.get('keywords', [])
+                found = False
+                for kw in keywords:
+                    if kw in text:
+                        found = True
+                        break
+                if not found:
+                    findings.append(Finding(
+                        rule_id, rule_name, severity, category, legal_basis,
+                        '全篇', '',
+                        msg_tmpl, sugg_tmpl, -1
+                    ))
+
+        except Exception as e:
+            # 单条规则抛异常不得中断整体，记录日志或者忽略
+            continue
+
+    # 排序：severity (high<0, medium<1, low<2) -> pos 升序
+    findings.sort(key=lambda x: (SEVERITY_RANK.get(x.severity, 3), x.pos))
+    return findings
