@@ -36,10 +36,10 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.rule_engine import load_rules      # noqa: E402
-from core.orchestrator import run_review     # noqa: E402
-from core.report import report_bytes         # noqa: E402
-from core.parser import parse_document       # noqa: E402
+from core.rule_engine import load_rules  # noqa: E402
+from core.orchestrator import run_review  # noqa: E402
+from core.report import report_bytes  # noqa: E402
+from core.parser import parse_document  # noqa: E402
 
 RULES_PATH = ROOT / 'config' / 'rules.yaml'
 UPLOAD_TYPES = ['docx', 'pdf', 'txt']
@@ -127,6 +127,7 @@ def progress_observer(rows: dict):
             rows[step].markdown(
                 f"✅ **{label}** — {_step_detail(step, out)}（{time.perf_counter() - t0:.1f}s）")
             return out
+
         return wrapper
 
     try:
@@ -210,7 +211,8 @@ def persist_meta(patch: dict, path=RULES_PATH) -> list:
 def clear_review():
     """清空本轮审查会话状态并删除上传临时文件。"""
     p = st.session_state.pop('upload_path', None)
-    for k in ('review_result', 'review_name', 'review_mode', 'report_docx'):
+    for k in ('review_result', 'review_name', 'review_mode', 'report_docx',
+              'suppressed_findings'):
         st.session_state.pop(k, None)
     if p:
         try:
@@ -266,6 +268,16 @@ def execute_review(upload_path: str, use_llm: bool):
     st.session_state['review_result'] = result
     st.session_state['review_mode'] = 'llm' if use_llm else 'rules'
     st.session_state.setdefault('review_name', Path(upload_path).stem)
+    # T11 误报记忆：主列表 / 已忽略区分级；Word 报告只含 active
+    from core.feedback import apply_feedback
+    active, suppressed = apply_feedback(result.findings)
+    result.findings = active  # 保序替换，编排器已排好序
+    for f in suppressed:
+        f.suppressed = True
+    st.session_state['suppressed_findings'] = suppressed
+    # 按 active 重算三级计数，保证报告统计与明细一致
+    for k in ('high', 'medium', 'low'):
+        result.stats[k] = sum(1 for x in active if x.severity == k)
     st.session_state['report_docx'] = report_bytes(result)  # 构建一次，缓存复用
     st.rerun()
 
@@ -375,9 +387,9 @@ def render_phase_b(use_llm: bool):
         st.markdown('#### 🚨 发现的风险（点击展开建议）')
         if not findings:
             st.success('未发现风险点（零风险对照合同属正常结果）。')
-        for f in findings:
+        for i, f in enumerate(findings):
             is_ai = f.rule_id.startswith('llm_')
-            tag = '　🟣 AI' if is_ai else ''
+            tag = ' 🟣 AI' if is_ai else ''
             label = (f"{SEV_EMOJI.get(f.severity, '⚪')} [{SEV_LABEL.get(f.severity, '?')}] "
                      f"{f.clause_no} · {f.rule_name}{tag}")
             with st.expander(label):
@@ -386,8 +398,49 @@ def render_phase_b(use_llm: bool):
                 st.markdown(f"**说明**：{html.escape(f.message)}")
                 st.success(f"💡 {f.suggestion}")
                 st.caption(f"⚖ 依据：{f.legal_basis} ｜ 类别：{f.category}")
+                from core.feedback import add_feedback
+                c1, c2 = st.columns(2)
+                if c1.button('👎 误报', key=f'fb_fp_{i}', use_container_width=True):
+                    try:
+                        fid = add_feedback(f.rule_id, f.quote, 'false_positive')
+                    except Exception as e:
+                        st.error(f'写入反馈失败：{e}')
+                    else:
+                        f.suppressed = True
+                        f.feedback_id = fid  # 供"恢复"按钮定位并删除记忆行
+                        st.session_state.setdefault('suppressed_findings', []).append(f)
+                        if f in result.findings:
+                            result.findings.remove(f)
+                        st.toast('已记录误报：下次同类条款不再打扰')
+                        st.rerun()
+                if c2.button('👍 确认', key=f'fb_ok_{i}', use_container_width=True):
+                    try:
+                        add_feedback(f.rule_id, f.quote, 'confirmed')
+                    except Exception as e:
+                        st.error(f'写入反馈失败：{e}')
+                    else:
+                        st.toast('已确认该风险')
+                        st.rerun()
 
     # -- 审计轨迹 --
+    from core.feedback import delete_feedback
+    from core.rule_engine import SEVERITY_RANK
+    suppressed = st.session_state.get('suppressed_findings') or []
+    if suppressed:
+        with st.expander(f'🗑 已忽略（误报记忆 {len(suppressed)} 条）'):
+            for j, f in enumerate(suppressed):
+                c_info, c_btn = st.columns([5, 1])
+                is_ai = f.rule_id.startswith('llm_')
+                tag = '🟣 AI' if is_ai else ''
+                c_info.markdown(f"{SEV_EMOJI.get(f.severity, '⚪')} [{SEV_LABEL.get(f.severity, '?')}] "
+                                f"{f.clause_no} · {f.rule_name} {tag}")
+                if c_btn.button('↩ 恢复', key=f'fb_restore_{j}'):
+                    delete_feedback(getattr(f, 'feedback_id', None))
+                    suppressed.remove(f)
+                    result.findings.append(f)
+                    result.findings.sort(key=lambda x: (SEVERITY_RANK.get(x.severity, 3), x.pos))
+                    st.rerun()
+
     with st.expander('🔍 Agent 审计轨迹（状态机 trace）'):
         st.table([{'步骤': STEP_LABELS.get(t['step'], t['step']),
                    '产出': t.get('detail', ''),

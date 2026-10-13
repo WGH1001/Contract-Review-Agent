@@ -73,8 +73,10 @@ def test_phase_b_render_and_filter():
 
 
 # ---------------------------------------------------------------- 端到端：执行审查
-def test_execute_review_end_to_end():
+def test_execute_review_end_to_end(tmp_path, monkeypatch):
     """上传 → 点击开始审查（含状态机观察器与临时 config_dir）→ 自动进入详情页。"""
+    import core.feedback as fb
+    monkeypatch.setattr(fb, 'DB_PATH', tmp_path / 'feedback.db')  # 隔离：勿触碰真实记忆库
     at = _boot()
     at.run()
     data = SAMPLE.read_bytes()
@@ -97,6 +99,54 @@ def test_execute_review_end_to_end():
     at.run()
     assert at.session_state.get('review_result') is None
     assert len(at.file_uploader) == 1
+
+
+# ---------------------------------------------------------------- T11 误报记忆端到端
+def test_feedback_flow_end_to_end(tmp_path, monkeypatch):
+    """预置误报记忆 → 审查自动抑制 → UI 恢复 → 记忆行删除（整链路）。"""
+    import core.feedback as fb
+    from core.orchestrator import run_review
+
+    # 隔离 db：接管模块级默认路径（apply_feedback/add_feedback 均读它）
+    monkeypatch.setattr(fb, 'DB_PATH', tmp_path / 'feedback.db')
+
+    # 取样本合同 penalty 发现的原文 quote 作为误报记忆文本
+    base = run_review(str(SAMPLE))
+    target = next(f for f in base.findings if f.rule_id == 'penalty_over_limit')
+    fb.add_feedback(target.rule_id, target.quote, 'false_positive')
+
+    # UI 端到端：上传 → 开始审查 → 主列表 12 条 + 已忽略区 1 条
+    at = _boot()
+    at.run()
+    at.file_uploader[0].set_value(
+        (SAMPLE.name, SAMPLE.read_bytes(),
+         'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))
+    at.run()
+    _widget(at.button, 'btn_run').click()
+    at.run()
+    assert not at.exception
+
+    result = at.session_state.get('review_result')
+    assert result is not None and len(result.findings) == 12
+    sup = at.session_state.get('suppressed_findings') or []
+    assert len(sup) == 1
+    assert getattr(sup[0], 'suppressed', False) is True
+    assert getattr(sup[0], 'feedback_id', None) is not None  # 审查侧修复项：恢复按钮依赖它
+    stats = result.stats
+    assert stats['high'] + stats['medium'] + stats['low'] == 12  # 统计与明细一致（Word 同源）
+
+    labels = [e.label for e in at.expander]
+    assert any('已忽略' in x for x in labels)
+    assert not any('违约金比例过高' in x for x in labels)  # 主列表不再出现被抑制规则
+
+    # 恢复 → 回到 13 条，且 SQLite 记忆行确已删除
+    _widget(at.button, 'fb_restore_0').click()
+    at.run()
+    assert not at.exception
+    assert len(at.session_state['review_result'].findings) == 13
+    assert not (at.session_state.get('suppressed_findings') or [])
+    assert fb.load_feedback() == []
+    assert any('违约金比例过高' in e.label for e in at.expander)  # 主列表恢复显示
 
 
 # ---------------------------------------------------------------- 阈值注入与持久化
