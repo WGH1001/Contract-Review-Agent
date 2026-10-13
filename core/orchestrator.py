@@ -31,8 +31,12 @@ W2 行为要求（use_llm=True，先留 TODO 占位即可）：
 禁止事项：不得在业务层直接 import dashscope/openai —— 只准通过 llm_gateway。
 """
 import time
+import os
 
 from core.interfaces import ReviewResult
+from core import parser
+from core import splitter
+from core import rule_engine
 
 # 状态名常量（trace 与异常信息使用）
 PARSE = 'PARSE'
@@ -52,4 +56,83 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
         config_dir: 配置目录（缺省项目 config/）。
         use_llm: W1 传 False；W2 起 True 启用 LLM 节点。
     """
-    raise NotImplementedError('T4: 由 Gemini 实现')
+    total_start_time = time.perf_counter()
+    trace = []
+
+    # --- 1. PARSE ---
+    step_start = time.perf_counter()
+    try:
+        doc = parser.parse_document(file_path)
+    except Exception as e:
+        raise RuntimeError(f'审查中断于 {PARSE}: {e}') from e
+    step_elapsed = time.perf_counter() - step_start
+    trace.append({'step': PARSE, 'detail': f'{doc.pages}页, {len(doc.text)}字符', 'elapsed': round(step_elapsed, 2)})
+
+    # --- 2. SPLIT ---
+    step_start = time.perf_counter()
+    try:
+        clauses = splitter.split_clauses(doc.text)
+    except Exception as e:
+        raise RuntimeError(f'审查中断于 {SPLIT}: {e}') from e
+    step_elapsed = time.perf_counter() - step_start
+    trace.append({'step': SPLIT, 'detail': f'{len(clauses)}条款', 'elapsed': round(step_elapsed, 2)})
+
+    # --- 3. RULE_CHECK ---
+    step_start = time.perf_counter()
+    try:
+        rules_path = None
+        if config_dir:
+            rules_path = os.path.join(config_dir, 'rules.yaml')
+        config = rule_engine.load_rules(rules_path)
+        findings = rule_engine.run_rules(doc.text, clauses, config)
+    except Exception as e:
+        raise RuntimeError(f'审查中断于 {RULE_CHECK}: {e}') from e
+    step_elapsed = time.perf_counter() - step_start
+    trace.append({'step': RULE_CHECK, 'detail': f'发现{len(findings)}处风险', 'elapsed': round(step_elapsed, 2)})
+
+    # --- W2 LLM Nodes (TODO) ---
+    prompt_tokens = 0
+    completion_tokens = 0
+    cost = 0.0
+
+    if use_llm:
+        # TODO(W2): LLM_EXTRACT -> LLM_SEMANTIC -> VERIFY
+        # 1. 调 llm_gateway 提取与语义审查
+        # 2. 调 quote_verifier 验证
+        # 3. 汇总 findings, tokens, cost
+        pass
+
+    # --- 4. REPORT ---
+    step_start = time.perf_counter()
+    try:
+        high_count = sum(1 for f in findings if f.severity == 'high')
+        medium_count = sum(1 for f in findings if f.severity == 'medium')
+        low_count = sum(1 for f in findings if f.severity == 'low')
+
+        total_elapsed = time.perf_counter() - total_start_time
+
+        stats = {
+            'pages': doc.pages,
+            'clause_count': len(clauses),
+            'chars': len(doc.text),
+            'high': high_count,
+            'medium': medium_count,
+            'low': low_count,
+            'prompt_tokens': prompt_tokens,
+            'completion_tokens': completion_tokens,
+            'cost': round(cost, 4),
+            'elapsed_sec': round(total_elapsed, 2)
+        }
+
+        step_elapsed = time.perf_counter() - step_start
+        trace.append({'step': REPORT, 'detail': '生成报告数据', 'elapsed': round(step_elapsed, 2)})
+
+        result = ReviewResult(
+            findings=findings,
+            clauses=clauses,
+            stats=stats,
+            trace=trace
+        )
+        return result
+    except Exception as e:
+        raise RuntimeError(f'审查中断于 {REPORT}: {e}') from e
