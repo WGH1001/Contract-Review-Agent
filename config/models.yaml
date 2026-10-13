@@ -1,0 +1,27 @@
+# 模型网关配置 —— 换部署形态只改这个文件，业务代码零改动
+default_env: demo
+
+envs:
+  # 演示环境：公有云 API（dashscope OpenAI 兼容模式）
+  demo:
+    provider: cloud
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    models:
+      flagship: qwen-max        # 复杂条款语义比对、修改话术生成
+      flash: qwen-flash         # 全局定义提取、分类、轻量质检
+    pricing:                    # 元 / 千 token（演示口径，用于成本核算）
+      qwen-max:    {prompt: 0.04, completion: 0.12}
+      qwen-flash:  {prompt: 0.003, completion: 0.006}
+
+  # 生产环境：公司内网私有化模型（GLM-5.2/5.3，OpenAI 兼容接口）
+  prod:
+    provider: private
+    base_url: http://私有化部署地址:8000/v1
+    api_key_env: PRIVATE_API_KEY
+    models:
+      flagship: GLM-5.3
+      flash: GLM-5.3-Flash
+    pricing:
+      GLM-5.3:      {prompt: 0.02, completion: 0.06}
+      GLM-5.3-Flash: {prompt: 0.001, completion: 0.002}

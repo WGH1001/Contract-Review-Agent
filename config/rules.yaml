@@ -1,0 +1,164 @@
+# 合同红线规则库 v1 —— 15 条
+# type 枚举: numeric_ratio | numeric_days | rate_wanfen | keyword | jurisdiction
+#           | ip_check | blank | amount_mismatch | missing
+# 所有 message 支持 {val} {threshold} {loc} 占位符；threshold 引用 meta 中的键。
+
+meta:
+  version: v1.0
+  our_city: 北京市          # 我方所在城市（管辖权规则用）
+  our_side: 乙方            # 我方合同主体（知识产权规则用）
+  penalty_max_pct: 20       # 违约金上限（%）
+  deposit_max_pct: 20       # 定金上限（%）
+  payment_max_days: 60      # 付款周期上限（天）
+  overdue_max_wanfen: 5     # 逾期日利率上限（万分之）
+
+rules:
+  - id: penalty_over_limit
+    name: 违约金比例过高
+    type: numeric_ratio
+    severity: high
+    category: 违约责任
+    legal_basis: 《民法典》第585条：约定的违约金过分高于造成的损失的，人民法院可以适当减少
+    context: '违约|赔偿'
+    threshold: penalty_max_pct
+    message: '约定违约金为合同金额的{val}%，超过公司红线{threshold}%'
+    suggestion: '将违约金比例下调至合同总价的20%以内，或改为"以实际损失为基准，最高不超过合同总价的20%"'
+
+  - id: deposit_over_limit
+    name: 定金比例过高
+    type: numeric_ratio
+    severity: high
+    category: 付款与担保
+    legal_basis: 《民法典》第586条：定金不得超过主合同标的额的百分之二十
+    context: '定金'
+    threshold: deposit_max_pct
+    message: '约定定金为主合同标的额的{val}%，超过法定上限20%'
+    suggestion: '将定金比例调整为不超过合同总价款的20%'
+
+  - id: overdue_rate_high
+    name: 逾期付款日利率过高
+    type: rate_wanfen
+    severity: medium
+    category: 违约责任
+    legal_basis: 《民法典》第585条及相关司法解释（日万分之五约年化18%）
+    context: '逾期|滞纳|罚息|违约'
+    threshold: overdue_max_wanfen
+    message: '逾期付款按日{val}计算，折合年化超过18%'
+    suggestion: '下调至日万分之五以内，或按 LPR 标准约定'
+
+  - id: payment_days_over
+    name: 付款周期过长
+    type: numeric_days
+    severity: high
+    category: 付款条件
+    legal_basis: 公司商务红线（资金占用成本）
+    context: '支付|付款|付清|结算|尾款|价款|货款'
+    threshold: payment_max_days
+    message: '约定付款周期为{val}天，超过公司红线{threshold}天'
+    suggestion: '缩短至验收合格后60日内支付，或拆分为里程碑分期付款'
+
+  - id: jurisdiction_external
+    name: 管辖法院在我方所在地之外
+    type: jurisdiction
+    severity: high
+    category: 争议解决
+    legal_basis: 《民事诉讼法》第35条：可书面协议选择被告住所地等与争议有实际联系的地点法院管辖
+    message: '约定由"{loc}"管辖，位于我方所在地（{our_city}）之外，异地诉讼成本高'
+    suggestion: '争取改为我方所在地人民法院管辖，或约定"由被告住所地人民法院管辖"'
+
+  - id: unilateral_termination
+    name: 对方享有单方解除权
+    type: keyword
+    severity: high
+    category: 合同解除
+    legal_basis: 《民法典》第562-563条：解除权应双方对等约定
+    patterns: ['随时.{0,8}解除', '单方解除', '任意解除', '无需.{0,12}同意.{0,6}解除', '不经.{0,12}同意.{0,8}解除']
+    message: '存在单方/随时解除条款，权利义务不对等'
+    suggestion: '删除或改为"经双方协商一致方可解除"，并约定解除的提前通知期与补偿安排'
+
+  - id: one_side_exemption
+    name: 单方免责条款
+    type: keyword
+    severity: medium
+    category: 免责条款
+    legal_basis: 《民法典》第506条：免除一方责任的格式条款可能无效
+    patterns: ['概不负责', '概不承担', '不承担任何责任', '不承担任何赔偿责任']
+    message: '存在"概不负责"类单方免责表述，需人工确认责任边界'
+    suggestion: '改为按过错程度分担责任，并明确间接损失的界定'
+
+  - id: auto_renewal
+    name: 自动续约条款
+    type: keyword
+    severity: medium
+    category: 合同期限
+    legal_basis: 商务风险提示：默认续约可能锁定不利条款
+    patterns: ['自动顺延', '自动续约', '自动续签', '视为同意续签', '未提出书面异议.{0,20}自动']
+    message: '存在自动续约/顺延安排，期满未异议即延续'
+    suggestion: '改为"期满前30日双方另行协商续约事宜"，或增加我方书面确认环节'
+
+  - id: ip_ownership
+    name: 知识产权归属不利
+    type: ip_check
+    severity: medium
+    category: 知识产权
+    legal_basis: 《民法典》第843-850条（技术合同编）：成果归属应明确对等
+    message: '开发成果知识产权归{owner}所有，与我方（{our_side}）利益不符'
+    suggestion: '争取约定共同所有或按贡献分配；若为定制开发，至少保留我方既有知识产权与复用权'
+
+  - id: blank_unfilled
+    name: 存在未填写空白处
+    type: blank
+    severity: low
+    category: 合同完备性
+    legal_basis: 合同完备性检查
+    message: '发现{val}处未填写的空白栏（空栏、待填日期等），签署前必须补全'
+    suggestion: '逐项补全空白处；不适用的栏位划线注销并由双方签认'
+
+  - id: amount_mismatch
+    name: 大小写金额不一致
+    type: amount_mismatch
+    severity: high
+    category: 合同完备性
+    legal_basis: 合同文本规范性要求
+    message: '大写金额（{upper}元）与小写金额（{lower}元）不一致，极易引发履约争议'
+    suggestion: '统一大小写金额；若以大写为准，需核对小写并改正'
+
+  - id: missing_force_majeure
+    name: 缺少不可抗力条款
+    type: missing
+    severity: medium
+    category: 风险分配
+    legal_basis: 《民法典》第180条、第590条
+    keywords: ['不可抗力']
+    message: '全文未检索到不可抗力相关约定，发生疫情/灾害等情形时责任边界不清'
+    suggestion: '增加不可抗力条款：定义范围、通知义务、后果分担与解除条件'
+
+  - id: missing_dispute
+    name: 缺少争议解决条款
+    type: missing
+    severity: high
+    category: 争议解决
+    legal_basis: 《民事诉讼法》
+    keywords: ['仲裁', '诉讼', '管辖', '人民法院']
+    message: '全文未检索到诉讼/仲裁等争议解决安排，发生纠纷时将适用法定管辖'
+    suggestion: '增加争议解决条款，明确管辖法院或仲裁机构'
+
+  - id: missing_acceptance
+    name: 缺少验收条款
+    type: missing
+    severity: medium
+    category: 履约验收
+    legal_basis: 《民法典》第620-621条（买卖合同检验期间）
+    keywords: ['验收', '交付标准', '成果确认']
+    message: '全文未检索到验收标准/流程约定，交付质量与付款节点将缺乏依据'
+    suggestion: '增加验收条款：验收标准、验收期限、异议程序及逾期视为通过的条件'
+
+  - id: missing_confidentiality
+    name: 缺少保密条款
+    type: missing
+    severity: medium
+    category: 保密义务
+    legal_basis: 《反不正当竞争法》第9条
+    keywords: ['保密', '商业秘密', '机密']
+    message: '全文未检索到保密义务约定，商业信息泄露时难以主张权利'
+    suggestion: '增加保密条款：保密范围、期限（建议存续期及终止后N年）、违约责任'
