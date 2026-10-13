@@ -32,6 +32,7 @@
 """
 import os
 from pathlib import Path
+import threading
 import time
 import yaml
 
@@ -68,6 +69,8 @@ class LLMClient:
         self.base_url = env_config.get('base_url')
         self.models = env_config.get('models', {})
         self.pricing = env_config.get('pricing', {})
+        self.chat_options = env_config.get('chat_options', {}) or {}
+        self._lock = threading.Lock()  # 并发批次下的用量累加保护
 
         self._usage = {
             'prompt_tokens': 0,
@@ -96,6 +99,13 @@ class LLMClient:
         if not model_name:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
+        # 配置驱动的附加参数：thinking_budget -> {"thinking": {"type": "enabled", "budget": N}}
+        # （智谱该系列模型始终思考不可关闭，用预算档控制推理 token）
+        extra_body = {}
+        budget = self.chat_options.get('thinking_budget')
+        if budget:
+            extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
+
         temperature = 0.2
         max_retries = 1
 
@@ -105,7 +115,8 @@ class LLMClient:
                     response = self.client.chat.completions.create(
                         model=model_name,
                         messages=messages,
-                        temperature=temperature
+                        temperature=temperature,
+                        extra_body=extra_body
                     )
                     content = response.choices[0].message.content
                     prompt_tokens = response.usage.prompt_tokens
@@ -118,7 +129,8 @@ class LLMClient:
                     payload = {
                         "model": model_name,
                         "messages": messages,
-                        "temperature": temperature
+                        "temperature": temperature,
+                        **extra_body
                     }
                     resp = self.client.post(
                         f"{self.base_url}/chat/completions",
@@ -138,11 +150,12 @@ class LLMClient:
 
                 cost = (prompt_tokens / 1000.0 * price_prompt) + (completion_tokens / 1000.0 * price_completion)
 
-                # Update total usage
-                self._usage['prompt_tokens'] += prompt_tokens
-                self._usage['completion_tokens'] += completion_tokens
-                self._usage['cost'] += cost
-                self._usage['calls'] += 1
+                # Update total usage（并发批次下加锁）
+                with self._lock:
+                    self._usage['prompt_tokens'] += prompt_tokens
+                    self._usage['completion_tokens'] += completion_tokens
+                    self._usage['cost'] += cost
+                    self._usage['calls'] += 1
 
                 return LLMResponse(
                     content=content,

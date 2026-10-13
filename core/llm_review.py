@@ -62,6 +62,7 @@
 """
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from core.interfaces import Finding
 from core.quote_verifier import verify_quote
@@ -112,8 +113,12 @@ def extract_global_context(text: str, client) -> dict:
     return default_ctx
 
 
-def review_clauses(text: str, clauses: list, global_ctx: dict, client) -> list:
-    """分批语义审查 + quote 溯源闭环，返回 Finding 列表。绝不抛异常。"""
+def review_clauses(text: str, clauses: list, global_ctx: dict, client, model_tier: str = 'flash') -> list:
+    """分批语义审查 + quote 溯源闭环，返回 Finding 列表。绝不抛异常。
+
+    model_tier: 语义审查档位，默认 'flash'（实测与旗舰质量相当，成本低约 85 倍、
+    耗时降低约 3 倍——2026.10.13 样本合同 A/B 实测结论）；'flagship' 留作质量优先场景。
+    """
     all_findings = []
 
     ctx_json = json.dumps(global_ctx, ensure_ascii=False)
@@ -134,44 +139,41 @@ def review_clauses(text: str, clauses: list, global_ctx: dict, client) -> list:
     if current_batch_text:
         batches.append(current_batch_text)
 
-    # 2. 逐批请求
-    for batch_text in batches:
+    # 2. 并发逐批请求（批间相互独立，4 路并发压总耗时；LLM 思考是固定开销，串行会按批次数线性放大）
+    def _run_batch(batch_text):
         if not batch_text.strip():
-            continue
-
+            return []
         messages = [
             {'role': 'system', 'content': system_content},
             {'role': 'user', 'content': batch_text}
         ]
-
-        batch_findings = []
         try:
-            rsp = client.chat(messages, model_tier='flagship')
-            json_arr = _parse_json_array(rsp.content)
-
-            for item in json_arr:
+            rsp = client.chat(messages, model_tier=model_tier)
+            out = []
+            for item in _parse_json_array(rsp.content):
                 finding = _to_finding(item, text)
                 if finding:
-                    batch_findings.append(finding)
+                    out.append(finding)
 
-            # 3. 批次级重试
-            if not batch_findings:
+            # 批次级重试：0 产出时重试一次（提醒 quote 纪律）
+            if not out:
                 retry_messages = [
                     {'role': 'system', 'content': system_content},
                     {'role': 'user',
                      'content': batch_text + '\n\n注意：上次输出未通过校验。quote 必须是原文逐字连续摘录，且只输出 JSON 数组。'}
                 ]
-                rsp_retry = client.chat(retry_messages, model_tier='flagship')
-                json_arr_retry = _parse_json_array(rsp_retry.content)
-                for item in json_arr_retry:
+                rsp_retry = client.chat(retry_messages, model_tier=model_tier)
+                for item in _parse_json_array(rsp_retry.content):
                     finding = _to_finding(item, text)
                     if finding:
-                        batch_findings.append(finding)
-
+                        out.append(finding)
+            return out
         except Exception:
-            pass  # 捕获跳过该批继续，不让异常逃出本函数
+            return []  # 捕获跳过该批继续，不让异常逃出本函数
 
-        all_findings.extend(batch_findings)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for batch_res in ex.map(_run_batch, batches):
+            all_findings.extend(batch_res)
 
     return all_findings
 

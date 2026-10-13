@@ -83,8 +83,8 @@ def test_review_clauses_happy_path():
     assert f.rule_id.startswith('llm_')
     assert f.severity == 'high' and f.pos >= 0
     assert '违约金' in f.quote
-    # 调用必须走 flagship 分档 + system 注入了全局信息
-    assert fc.calls[0]['tier'] == 'flagship'
+    # 调用必须走 flash 分档（成本优化 A/B 实测后默认档）+ system 注入了全局信息
+    assert fc.calls[0]['tier'] == 'flash'
     assert '全局信息' in fc.calls[0]['messages'][0]['content']
 
 
