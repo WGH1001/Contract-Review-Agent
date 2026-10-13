@@ -1,0 +1,119 @@
+{
+  "corpus": [
+    {
+      "file": "NDA-01.docx",
+      "kind": "nda",
+      "expected": [
+        "jurisdiction_external",
+        "penalty_over_limit"
+      ]
+    },
+    {
+      "file": "NDA-02.docx",
+      "kind": "nda",
+      "expected": [
+        "auto_renewal",
+        "one_side_exemption"
+      ]
+    },
+    {
+      "file": "NDA-03.docx",
+      "kind": "nda",
+      "expected": [
+        "penalty_over_limit",
+        "unilateral_termination"
+      ]
+    },
+    {
+      "file": "NDA-04.docx",
+      "kind": "nda",
+      "expected": [
+        "blank_unfilled",
+        "penalty_over_limit"
+      ]
+    },
+    {
+      "file": "NDA-05.docx",
+      "kind": "nda",
+      "expected": []
+    },
+    {
+      "file": "采购-01.docx",
+      "kind": "purchase",
+      "expected": [
+        "amount_mismatch",
+        "payment_days_over"
+      ]
+    },
+    {
+      "file": "采购-02.docx",
+      "kind": "purchase",
+      "expected": [
+        "deposit_over_limit",
+        "jurisdiction_external"
+      ]
+    },
+    {
+      "file": "采购-03.docx",
+      "kind": "purchase",
+      "expected": [
+        "overdue_rate_high",
+        "payment_days_over"
+      ]
+    },
+    {
+      "file": "采购-04.docx",
+      "kind": "purchase",
+      "expected": [
+        "missing_acceptance",
+        "missing_force_majeure",
+        "penalty_over_limit"
+      ]
+    },
+    {
+      "file": "采购-05.docx",
+      "kind": "purchase",
+      "expected": [
+        "blank_unfilled",
+        "jurisdiction_external"
+      ]
+    },
+    {
+      "file": "销售-01.docx",
+      "kind": "sales",
+      "expected": [
+        "ip_ownership",
+        "penalty_over_limit"
+      ]
+    },
+    {
+      "file": "销售-02.docx",
+      "kind": "sales",
+      "expected": [
+        "auto_renewal",
+        "one_side_exemption"
+      ]
+    },
+    {
+      "file": "销售-03.docx",
+      "kind": "sales",
+      "expected": [
+        "amount_mismatch",
+        "unilateral_termination"
+      ]
+    },
+    {
+      "file": "销售-04.docx",
+      "kind": "sales",
+      "expected": [
+        "overdue_rate_high",
+        "payment_days_over"
+      ]
+    },
+    {
+      "file": "销售-05.docx",
+      "kind": "sales",
+      "expected": []
+    }
+  ]
+}
