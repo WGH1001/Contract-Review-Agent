@@ -30,8 +30,9 @@
     - 不得引入 langchain 等框架；
     - 不得修改签名。
 """
+import os
 from pathlib import Path
-
+import time
 import yaml
 
 from core.interfaces import LLMResponse
@@ -41,10 +42,49 @@ CONFIG_PATH = Path(__file__).resolve().parents[1] / 'config' / 'models.yaml'
 
 def get_llm_client(env=None) -> 'LLMClient':
     """按环境名构造客户端；env=None 时取 default_env。"""
-    raise NotImplementedError('T5: 由 Gemini 实现')
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+        config = yaml.safe_load(f)
+
+    if env is None:
+        env = config.get('default_env')
+
+    env_config = config.get('envs', {}).get(env)
+    if not env_config:
+        raise ValueError(f"环境中未找到配置: {env}")
+
+    api_key_env = env_config.get('api_key_env')
+    api_key = os.environ.get(api_key_env)
+
+    if not api_key:
+        raise RuntimeError(f'未配置环境变量 {api_key_env}，禁止将 Key 硬编码进代码')
+
+    return LLMClient(env_config, api_key)
 
 
 class LLMClient:
+    def __init__(self, env_config: dict, api_key: str):
+        self.env_config = env_config
+        self.api_key = api_key
+        self.base_url = env_config.get('base_url')
+        self.models = env_config.get('models', {})
+        self.pricing = env_config.get('pricing', {})
+
+        self._usage = {
+            'prompt_tokens': 0,
+            'completion_tokens': 0,
+            'cost': 0.0,
+            'calls': 0
+        }
+
+        try:
+            from openai import OpenAI
+            self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+            self.use_openai = True
+        except ImportError:
+            import requests
+            self.client = requests
+            self.use_openai = False
+
     def chat(self, messages: list, model_tier: str = 'flagship') -> LLMResponse:
         """调用模型并返回 LLMResponse（含 token 与成本计量）。
 
@@ -52,8 +92,73 @@ class LLMClient:
             messages: OpenAI 格式消息列表。
             model_tier: 'flagship' | 'flash'。
         """
-        raise NotImplementedError('T5: 由 Gemini 实现')
+        model_name = self.models.get(model_tier)
+        if not model_name:
+            raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
+
+        temperature = 0.2
+        max_retries = 1
+
+        for attempt in range(max_retries + 1):
+            try:
+                if self.use_openai:
+                    response = self.client.chat.completions.create(
+                        model=model_name,
+                        messages=messages,
+                        temperature=temperature
+                    )
+                    content = response.choices[0].message.content
+                    prompt_tokens = response.usage.prompt_tokens
+                    completion_tokens = response.usage.completion_tokens
+                else:
+                    headers = {
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model_name,
+                        "messages": messages,
+                        "temperature": temperature
+                    }
+                    resp = self.client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers=headers,
+                        json=payload
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    content = data['choices'][0]['message']['content']
+                    prompt_tokens = data['usage']['prompt_tokens']
+                    completion_tokens = data['usage']['completion_tokens']
+
+                # Calculate cost
+                model_pricing = self.pricing.get(model_name, {})
+                price_prompt = model_pricing.get('prompt', 0.0)
+                price_completion = model_pricing.get('completion', 0.0)
+
+                cost = (prompt_tokens / 1000.0 * price_prompt) + (completion_tokens / 1000.0 * price_completion)
+
+                # Update total usage
+                self._usage['prompt_tokens'] += prompt_tokens
+                self._usage['completion_tokens'] += completion_tokens
+                self._usage['cost'] += cost
+                self._usage['calls'] += 1
+
+                return LLMResponse(
+                    content=content,
+                    model=model_name,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost_estimate=cost
+                )
+
+            except Exception as e:
+                if attempt == max_retries:
+                    raise RuntimeError(f"API 请求失败重试耗尽: {e}")
+                time.sleep(1)  # simple backoff
+
+        raise RuntimeError("不可达状态")
 
     def total_usage(self) -> dict:
         """返回累计用量 {'prompt_tokens','completion_tokens','cost','calls'}。"""
-        raise NotImplementedError('T5: 由 Gemini 实现')
+        return self._usage.copy()
