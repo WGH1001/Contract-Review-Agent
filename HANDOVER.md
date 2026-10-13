@@ -1,0 +1,237 @@
+# 项目交接文档（HANDOVER）
+
+> 本文档面向接手本项目的 AI 助手或开发者。读完本文档 + 浏览代码，即可继续开发，无需任何历史对话上下文。
+> 生成时间：2026-10-13。当前状态：**W1、W2 已完成并实测验收，W3 未开始**。
+
+---
+
+## 一、这个项目是干什么的
+
+**合同风险审查 Agent**：用户上传一份合同（Word/PDF/TXT），系统输出"风险高亮 + 条款定位 + 修改建议 + 法律依据"的 Word 审查报告。
+
+- **作者**：魏光辉（实习生），公司 3 人 Agent 小组之一（另两人做财务分析、设备维护，与本项目无代码关联）。
+- **业务背景**：公司有一个应用商店要卖智能体产品，本项目的商业定位是"法务智能体"产品线的核心模块（对内报价 12 万/年）。目标客户：没有专职法务的中小企业。
+- **核心卖点**：数据零依赖（输入 = 一份用户自带的文档，不接数据库、无实施驻场）+ 成本极低（单份 0.0093 元）+ 结果可验证（每条风险附原文溯源）。
+- **第一个真实用户**：公司自身（采购/销售部门的日常合同）。
+
+**背景约束**：1 人开发、4 周（2026.10.13 开始，约 150 工时）、禁止"一次 prompt 出结论"的套壳做法、要求完整 Agent harness（编排/规划/工具/记忆/反思/评测）。演示环境用智谱开放平台 API（新注册赠送 2000 万 token），商用形态为私有化部署（网关已做配置级隔离）。
+
+## 二、当前状态（一句话）
+
+**端到端已全链路跑通并实测**：`python run_review.py 某合同.docx --llm` 可对任意 Word/PDF/TXT 合同执行完整审查（解析→切分→合同类型识别→规则路由→15 条红线引擎→大模型语义审查→quote 溯源→合并→Word 报告落盘）。61 项单元测试全绿。实测：规则召回 13/13=100%、单份成本 0.0093 元（KPI 0.15 元）、15 份盲测语料 15/15 通过。**剩下的工作全部在 W3（Web 工作台+记忆库）和 W4（评测回归+上架）**，见第八节。
+
+## 三、文件结构详解
+
+```
+Contract-Review-Agent/
+├── HANDOVER.md                  ← 本文档
+├── README.md                    ← 项目简介（与本文档部分重叠，以本文档为准）
+├── INTERFACE.md                 ← 接口约定（数据类+函数签名+编码规范，所有开发的基准）
+├── requirements.txt             ← python-docx, PyMuPDF, PyYAML, streamlit, pandas, dashscope, openai, pytest
+├── .gitignore                   ← __pycache__/output/.env/.idea/.pytest_cache
+├── run_review.py                ← CLI 入口：python run_review.py <合同> [--llm] [--out 目录]
+│                                   审查完成自动生成 Word 报告到 output/
+├── config/
+│   ├── rules.yaml               ★ 红线规则库 v1.0：meta（阈值/我方城市/我方主体）+ 15 条规则
+│   │                              规则字段：id/name/type/severity/category/legal_basis/message/
+│   │                              suggestion + 按 type 附加字段（context/patterns/keywords/threshold/
+│   │                              applies_to）。type 枚举 9 种，见 rule_engine.py docstring
+│   │                              applies_to（可选）：合同类型列表，contract_type 不在其中则跳过该规则
+│   └── models.yaml              ★ 模型网关配置：default_env: demo
+│                                  demo  = 智谱开放平台（base_url=https://open.bigmodel.cn/api/paas/v4,
+│                                          api_key_env=ZHIPU_API_KEY, models: flagship=glm-5.3,
+│                                          flash=glm-5.3-flash, pricing=成本核算口径,
+│                                          chat_options: thinking_budget: 1024）
+│                                  prod  = 私有化 GLM（占位，切换只需改 default_env）
+│                                  ★ Key 永远不进本文件——只存环境变量名
+├── core/                        ← 核心包（全部已实现，W2 完成态）
+│   ├── __init__.py              模块依赖关系说明
+│   ├── interfaces.py            ★ 共享数据类（全项目接口约定的代码化，禁止修改）：
+│   │                              ParsedDoc(text, source_type, pages)
+│   │                              Clause(no='第五条'/'段落1'/'首部', title≤24字, start, end)  # 偏移量与原文严格对齐
+│   │                              Finding(rule_id, rule_name, severity='high'/'medium'/'low', category,
+│   │                                      legal_basis, clause_no, quote, message, suggestion, pos=-1,
+│   │                                      verified=True)   # 规则发现 rule_id=规则id；LLM发现前缀 'llm_'
+│   │                              LLMResponse(content, model, prompt_tokens, completion_tokens, cost_estimate)
+│   │                              ReviewResult(findings, clauses, stats, trace)
+│   │                              # stats 键: document_name/pages/clause_count/chars/high/medium/low/
+│   │                              #           prompt_tokens/completion_tokens/cost/elapsed_sec
+│   ├── parser.py                T1 文档解析 [108行]：parse_document(file_path) -> ParsedDoc
+│   │                              docx(段落+表格文字) / pdf(fitz逐页) / txt(utf-8→gbk→utf-16兜底)
+│   │                              异常包装 RuntimeError；扫描件 OCR 未做（砍掉项）
+│   ├── splitter.py              T2 条款切分 [108行]：split_clauses(text) -> list[Clause]
+│   │                              主策略: 正则 ^第[零一二...0-9]{1,7}[条章节]（≥2命中），首部补 '首部' 块
+│   │                              兜底: 无条款号→段落聚合≥400字；单段超400按句号再切（应对PDF无换行）
+│   │                              ★ 偏移量完整性：切分区间无缝覆盖全文，text[start:end] 必须还原原文
+│   ├── rule_engine.py           T3 规则引擎 [351行]：load_rules() / run_rules(text, clauses, config,
+│   │                              contract_type=None) -> list[Finding]
+│   │                              9 种检测器: numeric_ratio/numeric_days/rate_wanfen/keyword/
+│   │                              jurisdiction/ip_check/blank/amount_mismatch/missing
+│   │                              含 cn_to_num 中文数字转换（万/亿递归+繁体大写）；context ±28 字符窗口；
+│   │                              单规则异常 continue 不中断；输出按 severity→pos 排序
+│   │                              contract_type 路由：规则带 applies_to 且类型不匹配则跳过（Planner）
+│   ├── llm_gateway.py           T5 模型网关 [~170行]：get_llm_client(env=None) -> LLMClient
+│   │                              LLMClient.chat(messages, model_tier='flagship'|'flash') -> LLMResponse
+│   │                              LLMClient.total_usage() -> dict（线程加锁累计）
+│   │                              OpenAI 兼容协议（openai 库，ImportError 退化 requests）；
+│   │                              thinking_budget -> extra_body={"thinking":{"type":"enabled","budget":N}}；
+│   │                              失败重试 1 次；temperature=0.2；Key 从环境变量读，绝不硬编码
+│   ├── llm_review.py            T7 LLM 审查引擎 [~240行]（W2 核心）：
+│   │                              extract_global_context(text, client) -> dict   # flash 提取甲方/乙方/标的/合同类型
+│   │                              review_clauses(text, clauses, global_ctx, client,
+│   │                                             model_tier='flash') -> list[Finding]
+│   │                              # 条款分批(≤3000字符/批)→4路并发调用→JSON容错解析→
+│   │                              # 逐条 verify_quote 溯源（编造丢弃）→批次0产出重试1次→批间异常隔离
+│   │                              _parse_json_array / _to_finding（私有）
+│   │                              PROMPT_EXTRACT / PROMPT_SEMANTIC：定稿提示词资产，不得修改
+│   ├── quote_verifier.py        T6 归一化溯源 [122行]：normalize_zh(text) -> str
+│   │                              verify_quote(quote, source_text, threshold=0.90) -> bool
+│   │                              归一化: 去空白+全角转半角+标点映射；两级匹配: 精确子串→
+│   │                              最长连续公共块(find_longest_match)/quote长度 ≥ threshold
+│   │                              ★ 判据语义：quote 至少 90% 是原文中一段连续逐字文本——
+│   │                              该判据可拦截"中间篡改数字"型编造（相似度比值拦不住）
+│   ├── report.py                T8 Word 报告 [249行]：build_report(result)->Document /
+│   │                              save_report(result, out_path)->str / report_bytes(result)->bytes
+│   │                              版式6步: 标题→副题(document_name)→信息表→风险统计(彩色)→
+│   │                              明细表(序号/等级/条款/风险点/说明/建议)→免责声明
+│   └── orchestrator.py          T4 状态机主循环 [~171行]：run_review(file_path, config_dir=None,
+│                                  use_llm=False) -> ReviewResult
+│                                  use_llm=False: PARSE→SPLIT→RULE_CHECK→REPORT（纯规则，0.12s）
+│                                  use_llm=True:  PARSE→SPLIT→LLM_EXTRACT(flash全局定义+合同类型)
+│                                                 →RULE_CHECK(带类型路由)→LLM_SEMANTIC(语义+溯源)
+│                                                 →REPORT（合并排序，tokens/cost 汇总）
+│                                  每步异常包装 RuntimeError('审查中断于 {STEP}: ...')，绝不返回半成品
+├── data/
+│   ├── generate_corpus.py       15 份盲测语料生成器（NDA/采购/销售各5，含2份零风险对照）
+│   │                            生成后自动自检：逐份跑管线核对 ground truth，当前 15/15 OK
+│   ├── make_sample_contract.py  埋点样本合同生成器（13 处风险+对照条款，主验收样本）
+│   ├── sample_contracts/        测试服务合同-含风险样本.docx（主验收样本）
+│   │                            corpus/ NDA-01~05.docx、采购-01~05.docx、销售-01~05.docx
+│   └── ground_truth/            测试服务合同-标注.json（13 处埋点+不应命中清单）
+│                                corpus_ground_truth.json（15 份的 expected 规则集）
+├── tests/                       61 项测试全绿（pytest tests/ -q）
+│   ├── test_smoke.py            骨架冒烟：模块导入/数据类/yaml 合法性
+│   ├── test_parser.py           T1: 7 用例（docx表格/pdf/gbk/异常路径，样例运行时动态生成）
+│   ├── test_splitter.py         T2: 8 用例（偏移量无缝覆盖还原=溯源根基、兜底、中阿数字）
+│   ├── test_rule_engine_recall.py T3: 5 用例（★核心：13 埋点召回=100%、对照条款不误报、
+│   │                              quote 可溯源、条款定位、排序）
+│   ├── test_gateway.py          T5: 6 用例（Key缺失/假Key/默认env/非法env/非法tier/无Key硬编码扫描）
+│   ├── test_quote_verifier.py   T6: 10 用例（真实/变形/书名号包裹引用必过，编造/数字篡改必拦）
+│   ├── test_llm_review.py       T7: 12 用例（FakeClient 零token：围栏解析/编造拦截/批次重试/
+│   │                              网络隔离/flash分档/多批并发拆分）
+│   └── test_report.py           T8: 7 用例（真实结果渲染/明细行数/空findings/bytes/落盘）
+├── prompts/                     （空目录，W3 法规 RAG prompt 备用）
+└── output/                      审查报告输出目录（gitignore）
+```
+
+代码量约 2800 行（core 1600 + tests 660 + 配置/数据脚本 550）。git 主线 main，11 个 commit，每个任务卡一个存档点。
+
+## 四、核心架构（五层 + 数据流）
+
+```
+⑤ 应用层   run_review.py CLI（现役）· Streamlit 工作台（W3 待建）· Word 报告
+④ Agent层  单 Agent 多角色状态机（orchestrator）：
+           PARSE → SPLIT → LLM_EXTRACT(flash全局定义+合同类型) → RULE_CHECK(类型路由)
+           → LLM_SEMANTIC(flash语义审查+quote溯源) → REPORT
+③ 确定性引擎 15 条红线规则引擎（零 token、可复现）+ 金额一致性校验
+② 模型网关  配置驱动（demo=智谱云 / prod=私有化 GLM）· 分档路由 · 思考预算 · 4路并发 · 计量加锁
+① 数据层   rules.yaml(15条) · 盲测评测集(15份+ground truth) · 审计日志(W3)
+```
+
+**关键机制（接手者必须理解的四件事）**：
+
+1. **双引擎发现**：规则引擎产出确定性发现（rule_id=规则id）；LLM 产出语义发现（rule_id 前缀 `llm_`，rule_name='AI 语义风险'）。合并后按 severity(rank)+pos 排序。两者在报告/UI 中按来源分组标注。
+2. **quote 溯源防幻觉**：LLM 每条发现必须带 `quote`（原文逐字摘录），经 `verify_quote` 归一化校验（精确子串→最长连续公共块/quote长度 ≥0.90）。**判据语义是"至少90%是原文连续逐字文本"**，能拦截相似度比值拦不住的数字篡改。失败丢弃，批次 0 产出重试一次。
+3. **Planner 路由**：LLM_EXTRACT 提取合同类型 → `run_rules(contract_type=...)` 按规则 `applies_to` 过滤（如保密协议不查验收条款）。这是"规划"组件的落地形态：输入决定策略。
+4. **成本实测结论（已锁定）**：语义审查 flash 档与旗舰质量相当、成本 1/85（0.0069 vs 0.59）、耗时 1/3 —— 默认档 flash，旗舰留作参数。单份全流程 0.0093 元。
+
+## 五、已锁定的架构决策（不要翻案，除非有压倒性理由）
+
+1. **Workflow 优先，禁用自由 ReAct**：法务场景要可复现可审计，LLM 自主性放在"判断"（语义审查）而非"流程"（编排固定）。多 Agent 流水线已明确排除。
+2. **细粒度工具 + 纯函数**：每个模块单一职责、可独立单测、异常不吞。
+3. **单文件数据类集中**：core/interfaces.py 是唯一数据结构定义处。
+4. **分档模型路由**：flash 干粗活（全局提取/分类/语义初审），旗舰只留给质量优先场景（当前未启用）。
+5. **关键判断确定性优先**：能用规则的不用 LLM；LLM 输出一律过验证。
+6. **不引入 langchain 等框架**；依赖白名单 = requirements.txt。
+7. **Key 永不进代码/配置文件**：一律环境变量（ZHIPU_API_KEY）。
+8. **砍掉项**（已论证）：批量审查队列、扫描件 OCR、一致性校验、RabbitMQ/MySQL 重依赖架构。
+
+## 六、实测数据（截至 2026.10.13，可写进验收报告）
+
+| 指标 | KPI | 实测 |
+|---|---|---|
+| 15 份盲测出报告 | 100% | ✓ 15/15 |
+| 规则召回率 | ≥90% | ✓ 13/13 = 100% |
+| 单份成本 | <0.15 元 | ✓ 0.0093 元 |
+| 单份耗时 | <60s | ⚠ 单批 80~146s（LLM 思考方差）；批次并发已就位；W4 需补"页数-耗时"曲线对齐口径 |
+| AI 语义发现 | — | 样本合同 5 条，含跨条款关联推理，quote 溯源 5/5 通过 |
+
+**踩坑记录（避免重蹈）**：
+- 智谱 glm-5.3 系列"始终思考"不可关闭，正确参数是 `thinking: {type: 'enabled', budget: N}`（对象形式；字符串形式和 disabled 都报 400）。
+- 中文合同天数写法"180日内"的 `日内/之内/以内` 三种都要覆盖（`日(?:之?内|以内)`）。
+- quote 匹配必须先归一化（全半角/空白/标点），且判据用"最长连续块"而非相似度比值（后者拦不住改一个数字）。
+- PDF 解析文本常无换行：条款切分兜底须按句号再切超长段落。
+- LLM 思考时长方差极大（同任务 50s~150s），耗时 KPI 验收要用多条样本均值+曲线。
+
+## 七、开发环境与运行
+
+```powershell
+# 环境：Python 3.12 + 项目 .venv（PyCharm 打开即用）
+cd E:\agent\Contract-Review-Agent
+pip install -r requirements.txt          # venv 内
+setx ZHIPU_API_KEY "你的key"             # 一次性；重开 PyCharm 生效
+python -m pytest tests/ -q               # 61 项全绿为健康态
+python run_review.py data/sample_contracts/测试服务合同-含风险样本.docx --llm
+python run_review.py data/sample_contracts/corpus/采购-01.docx   # 纯规则模式
+```
+
+另有演示资产（不在本项目内）：`E:\agent\10.13上午demo\合同风险审查Agent-演示Demo-v2.html`——产品原型（登录门/任务中心/审查详情/报告中心/问答/规则配置/审计日志 9 模块，双击浏览器打开，数据为真实引擎输出）。W3 的 Streamlit 就是要把这个原型变成真界面。
+
+## 八、接下来做什么（W3 → W4，含已锁定设计）
+
+### W3：Web 工作台 + 记忆（预计 3-4 天）
+
+**T10 Streamlit 工作台**（`app.py`，Flash 级任务）：
+- 复刻演示 HTML 的结构：上传(st.file_uploader) → 运行(run_review，st.status 逐节点) → 左右分屏(左条款原文带命中标红，右风险卡片可展开建议) → 筛选(等级/来源) → 下载 Word 报告(st.download_button 用 report_bytes) → 侧边栏阈值滑块(改 config 后生效)。
+- 逐条追加渲染用 st.status + placeholder，禁用 WebSocket。
+
+**T11 误报反馈记忆库**（`core/feedback.py`，Pro 级任务，harness 记忆组件）：
+- SQLite 表 `feedback(id, rule_id, clause_text, action, created_at)`；UI 每条风险加"误报/确认"按钮写入。
+- `rule_engine.run_rules` 读取反馈：同一 rule_id+相似条款文本的误报 → 该 Finding 标记 `suppressed=True`（不进主列表，进"已忽略"区可恢复）。
+- 演示话术："标一次误报，下次同类条款不再打扰——越用越准"。
+
+**T12 人工确认清单**（并入 orchestrator 或 report）：
+- severity=high 且 legal_basis 含"经验判断"（或 rule_id 前缀 llm_）的发现，汇总为报告尾部"需人工确认清单"。
+
+**T13 顺手项**：签署栏定位显示"尾部"而非"第十条"（splitter 已知小瑕疵）；法规 RAG 可选（时间富余才做）。
+
+### W4：评测回归 + 上架（预计 3-4 天）
+
+1. 15 份语料批量回归（写 `scripts/eval_corpus.py`：逐份跑→汇总召回/误报/成本/耗时→输出报告）。
+2. **拿公司真实合同盲测**（打破"自己出题自己考"——这是 W4 最重要的动作，找采购/销售要 3-5 份真实脱敏合同）。
+3. 三板斧验收报告（数据已基本就绪，补耗时曲线）。
+4. 上架材料：产品说明、架构图（HANDOVER 第四章可复用）、定价建议、私有化部署说明。
+5. 报告导出 PDF 支持（Word 转 PDF 或 html 打印）。
+
+### 已知待修（小）
+- report.py 副题在 use_llm=False 且旧调用下显示"未命名合同"——stats 已有 document_name，确认所有入口都传。
+- LLM 耗时方差大：W4 评测取多样本均值，不承诺单次。
+
+## 九、开发协作规范（沿用至今的工作流）
+
+1. **任务卡制**：每张卡五要素——目标/输入输出/接口签名（从 INTERFACE.md 取，写死不许改）/约束/验收清单。AI（Gemini）只实现 `raise NotImplementedError` 的函数体，stub 的 docstring 即规格。
+2. **接口先行**：签名由架构侧定死写入 stub，AI 填空，杜绝接口漂移。
+3. **审查闭环**：AI 产出 → 覆盖文件 → 跑 pytest → 人工/AI 审查（对照验收清单）→ 通过则 git commit（一卡一存档）。
+4. **模型分工**：架构/算法/疑难调试用强模型；样板代码/测试数据/文档用快模型。
+5. **代码纪律**：中文注释、# -*- coding: utf-8 -*-、库模块不 print、异常不吞、禁 langchain。
+
+## 十、快速自检清单（接手后先跑）
+
+```powershell
+python -m pytest tests/ -q                 # 应 61 passed
+python run_review.py data/sample_contracts/测试服务合同-含风险样本.docx          # 纯规则：13条风险
+python run_review.py data/sample_contracts/测试服务合同-含风险样本.docx --llm   # 18条(13规则+5AI)
+python data/generate_corpus.py             # 15/15 自检 OK
+```
+
+四条全过 = 项目处于健康态，直接从第八节 W3 开始。
