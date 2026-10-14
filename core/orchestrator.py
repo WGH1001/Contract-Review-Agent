@@ -67,6 +67,11 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
     step_start = time.perf_counter()
     try:
         doc = parser.parse_document(file_path)
+        # 扫描件/图片型 PDF 防护：解析字数过少时不做审查（OCR 已明确砍掉），快速失败给人话
+        if len(doc.text) < 100:
+            raise RuntimeError(
+                f'解析所得文本仅 {len(doc.text)} 字，疑似扫描件/图片型 PDF'
+                f'（OCR 不在支持范围），请提供可选中复制文字的 Word/PDF/TXT')
     except Exception as e:
         raise RuntimeError(f'审查中断于 {PARSE}: {e}') from e
     step_elapsed = time.perf_counter() - step_start

@@ -46,9 +46,22 @@ def test_models_yaml():
         assert 'base_url' in conf and 'api_key_env' in conf, env
 
 
+def test_scanned_pdf_guard(tmp_path):
+    """扫描件防护：解析字数过少时快速失败给人话，而不是对垃圾文本吐出误导性风险。"""
+    from core.orchestrator import run_review
+    tiny = tmp_path / '扫描件.txt'
+    tiny.write_text('同意', encoding='utf-8')
+    try:
+        run_review(str(tiny))
+        raise AssertionError('应抛 RuntimeError 而非返回半成品')
+    except RuntimeError as e:
+        assert '扫描件' in str(e) and '审查中断于 PARSE' in str(e)
+
+
 if __name__ == '__main__':
     test_imports(); print('imports OK')
     test_dataclasses(); print('dataclasses OK')
     test_rules_yaml(); print('rules.yaml OK (15条)')
     test_models_yaml(); print('models.yaml OK')
+    test_scanned_pdf_guard(); print('scanned guard OK')
     print('SMOKE PASS')

@@ -151,6 +151,24 @@ def write_report(rows: list, mode: str, out_dir: Path, use_llm: bool,
     if mode == 'blind':
         ap('> 盲测模式不判对错：请人工逐份复核"发现"列，确认的写入记忆（误报按钮），'
            '漏报的补充进 ground truth，作为下一轮回归基准。')
+
+    # 逐份风险明细（人工复核用：每条含等级/来源/条款/风险点/说明/建议）
+    ap('')
+    ap('## 逐份风险明细（供人工复核）')
+    for r in ok_rows:
+        result = r.get('_result')
+        if not result or not result.findings:
+            continue
+        ap(f'### {r["file"]}')
+        for i, f in enumerate(result.findings, 1):
+            src = 'AI' if f.rule_id.startswith('llm_') else '规则'
+            sev = {'high': '高', 'medium': '中', 'low': '低'}.get(f.severity, '?')
+            ap(f"{i}. **[{sev}|{src}]** {f.clause_no} · {f.rule_name} —— {f.message}")
+            if f.suggestion:
+                ap(f"   - 建议：{f.suggestion}")
+            if src == 'AI' and f.quote:
+                ap(f"   - 原文：{f.quote[:80]}")
+        ap('')
     md_path.write_text('\n'.join(lines), encoding='utf-8')
 
     with open(csv_path, 'w', encoding='utf-8-sig', newline='') as f:
