@@ -219,8 +219,8 @@ python run_review.py data/sample_contracts/corpus/采购-01.docx   # 纯规则�
 
 ### W4：评测回归 + 上架（预计 3-4 天）
 
-1. 15 份语料批量回归（写 `scripts/eval_corpus.py`：逐份跑→汇总召回/误报/成本/耗时→输出报告）。
-2. **拿公司真实合同盲测**（打破"自己出题自己考"——这是 W4 最重要的动作，找采购/销售要 3-5 份真实脱敏合同）。
+1. ✅ 15 份语料批量回归（`scripts/eval_corpus.py`：逐份跑→汇总召回/误报/成本/耗时→输出 md 报告+csv 明细）。**2026-10-14 纯规则实测：召回 27/27=100%、误报 0**；支持 `--llm` 全量与 `--gt none` 盲测两种模式；CSV 含 pages/chars/elapsed，供耗时曲线汇总。LLM 全量回归数据以 output/eval/ 最新报告为准。
+2. **拿公司真实合同盲测**（打破"自己出题自己考"——这是 W4 最重要的动作）：合同放 `data/real_contracts/`（已 gitignore，README 有命名/脱敏/格式要求：docx 或文本型 PDF，扫描件不可用）。来源优先级：公司采购/销售真实合同 > 政府采购网/巨潮文本型 PDF > 自己签过的真实合同；裁判文书网只当条款素材库，不做盲测主料。跑法：`python scripts/eval_corpus.py --dir data/real_contracts --gt none --llm`。
 3. 三板斧验收报告（数据已基本就绪，补耗时曲线）。
 4. 上架材料：产品说明、架构图（HANDOVER 第四章可复用）、定价建议、私有化部署说明。
 5. 报告导出 PDF 支持（Word 转 PDF 或 html 打印）。

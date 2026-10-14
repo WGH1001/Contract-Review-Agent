@@ -6,3 +6,4 @@ output/
 .pytest_cache/
 .idea/
 data/feedback.db
+data/real_contracts/
