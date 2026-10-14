@@ -74,3 +74,19 @@ def test_severity_order(findings):
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v', '-s']))
+
+
+def test_neutral_jurisdiction_not_flagged():
+    """真实-02 盲测改进项：原告/被告住所地等中性管辖约定不报异地风险。"""
+    text = ('第十条 争议解决\n'
+            '双方因本合同发生争议的，由原告住所地人民法院管辖。\n'
+            '补充：协商不成的，也可向被告住所地人民法院提起诉讼。')
+    found = [f for f in run_rules(text, split_clauses(text), load_rules())
+             if f.rule_id == 'jurisdiction_external']
+    assert not found, f'中性管辖约定被误报: {[f.message for f in found]}'
+
+    # 对照：具体外地城市法院仍应命中
+    text2 = '第十条 争议解决\n双方因本合同发生争议的，由上海市浦东新区人民法院管辖。'
+    found2 = [f for f in run_rules(text2, split_clauses(text2), load_rules())
+              if f.rule_id == 'jurisdiction_external']
+    assert found2, '外地具体法院应仍被命中'

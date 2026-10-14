@@ -80,3 +80,16 @@ def test_indent_and_fullwidth_space():
 if __name__ == '__main__':
     import pytest
     sys.exit(pytest.main([__file__, '-v']))
+
+
+def test_signature_block_split():
+    """T13：尾部签署栏独立成块，不再挂靠最后一个条款（偏移量仍无缝覆盖）。"""
+    text = CONTRACT + "甲方（签字盖章）：\n乙方（签字盖章）：\n签订日期：    年  月  日\n"
+    clauses = split_clauses(text)
+    nos = [c.no for c in clauses]
+    assert nos[-1] == '签署栏', nos
+    assert ''.join(text[c.start:c.end] for c in clauses) == text  # 无缝覆盖
+    sig = clauses[-1]
+    assert '签订日期' in text[sig.start:sig.end]
+    fifth = next(c for c in clauses if c.no == '第五条')
+    assert '签字盖章' not in text[fifth.start:fifth.end]

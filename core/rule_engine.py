@@ -21,7 +21,8 @@ r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"�
        一个 Finding（message 列出命中表述，quote 取第一处命中前后 ±25 字符）。
     5. jurisdiction   管辖地比对：
        正则 r'(?:由|提交|向|诉至|移送)\s*([^\s，。；、,]{2,22}?)\s*(?:人民法院|中级法院|法院|仲裁委员会|仲裁委)'；
-       捕获地不含 meta.our_city 则报；message 用 {loc} {our_city} 占位。
+       捕获地不含 meta.our_city 则报；message 用 {loc} {our_city} 占位；
+       捕获地为中性约定（原告/被告/起诉/被诉/各自/双方 + 住所地/所在地）时跳过不报。
     6. ip_check       知识产权归属：
        正则 r'知识产权[^。；\n]{0,30}?归\s*(甲方|乙方|丙方|对方|双方|各方|各自)'；
        捕获组不在 ('双方','各方','各自') 且 != meta.our_side 则报。
@@ -241,11 +242,14 @@ def run_rules(text: str, clauses: list[Clause], config: dict, contract_type: str
             elif rtype == 'jurisdiction':
                 pattern = re.compile(
                     r'(?:由|提交|向|诉至|移送)\s*([^\s，。；、,]{2,22}?)\s*(?:人民法院|中级法院|法院|仲裁委员会|仲裁委)')
+                # 中性管辖约定（原告/被告住所地等）对双方对等、不构成"异地"风险，跳过不报
+                # （真实-02 盲测 #5 误报改进项：'由原告住所地人民法院管辖'曾被判为异地）
+                neutral = re.compile(r'(原告|被告|起诉|被诉|各自|双方)方?(住所地|所在地)')
                 our_city = meta.get('our_city', '')
 
                 for m in pattern.finditer(text):
                     loc = m.group(1)
-                    if our_city not in loc:
+                    if our_city not in loc and not neutral.search(loc):
                         pos = m.start()
                         msg = msg_tmpl.format(loc=loc, our_city=our_city)
                         sugg = sugg_tmpl.format(loc=loc, our_city=our_city)
