@@ -41,3 +41,94 @@
 2. 异常：库模块只抛不打印；CLI/入口层统一捕获
 3. 禁用依赖：langchain / llama-index / transformers 等；白名单 = requirements.txt
 4. Python 3.12，类型注解可省略（保持与 stub 一致即可）
+
+---
+
+# V2.0 新增与扩展接口（W5~W8 · 企业级全栈升级）
+
+> 以下签名全部取自 `HANDOVER_V2.md` 第四节，**写死不许改**；原 V1.0 签名与 `core/interfaces.py` 保持原样、严禁修改。
+> Gemini 只允许实现 `raise NotImplementedError` 的函数体，stub 的 docstring 即规格。
+> V2.0 新增依赖白名单（在 requirements.txt 之内）：fastapi, uvicorn, sqlalchemy, pydantic, python-multipart, httpx。
+
+## V2.0 数据流（增量，V1.0 主干不变）
+
+```
+文件路径 ──preprocessor(可选, T18 起以 preprocess=True 接线)──> (cleaned_text, meta_info)
+        ──parser──> ParsedDoc ──> …（PARSE→SPLIT→LLM_EXTRACT→RULE_CHECK→LLM_SEMANTIC→REPORT 不变）
+```
+
+## 模块接口（V2.0 新增）
+
+| 模块 | 函数 / 数据类 | 阶段 |
+|---|---|---|
+| preprocessor | `strip_announcement_noise(text, enable_ocr=False, ocr_image_path=None) -> tuple[str, dict]` | W5-T14 |
+| rag | `search_statutes(query, top_k=3) -> list[dict]` / `diff_with_template(contract_type, clause_text) -> dict` | W5-T15 |
+| react_agent | `ReActStep` / `QAResponse`（数据类，定义于本模块）/ `run_legal_qa(question, review_result, contract_text, client=None, max_steps=3, tenant_id='default') -> QAResponse` | W5-T16 |
+| redline | `inject_word_comments(src_docx_path, findings, out_docx_path=None, author='AI法务初审员') -> bytes` / `inject_pdf_highlights(src_pdf_path, findings, out_pdf_path=None, author='AI法务初审员') -> bytes` | W5-T17 |
+
+## 模块接口（V2.0 兼容扩展——新增默认参数，不传参时行为与 V1.0 完全一致）
+
+| 模块 | 扩展签名 | 阶段 |
+|---|---|---|
+| orchestrator | `run_review(file_path, config_dir=None, use_llm=False, on_step=None, preprocess=False, tenant_id='default', disabled_rule_ids=None) -> ReviewResult`；回调签名 `on_step(step_name, status, detail, elapsed)`，status 枚举 `'running'|'done'|'skipped'|'failed'` | W5-T18 |
+| rule_engine | `run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]`（规则 id 在 disabled_rule_ids 中则跳过） | W5-T18 |
+| feedback | `add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default') -> int`；`apply_feedback(findings, db_path=None, tenant_id='default') -> tuple[list[Finding], list[Finding]]`（全模块函数均扩展 tenant_id 默认参数） | W5-T18 |
+
+## 签名细则（引自 HANDOVER_V2.md 第四节，规格全文以该文档为准）
+
+~~~python
+# ── T14 core/preprocessor.py ──────────────────────────────────────────
+def strip_announcement_noise(text: str, enable_ocr: bool = False,
+                             ocr_image_path: str = None) -> tuple[str, dict]:
+    """剥离上市公司公告类 PDF 头尾的非合同正文噪音，可选 OCR 兜底。
+    返回 (cleaned_text, meta_info)，meta_info 含 stripped_head_chars /
+    stripped_tail_chars / is_announcement / ocr_used 四键。
+    约束：标准合同必须零误伤原样返回。
+    """
+
+# ── T15 core/rag.py ───────────────────────────────────────────────────
+def search_statutes(query: str, top_k: int = 3) -> list[dict]:
+    """检索《民法典》及司法解释条文。
+    返回: [{'law','article','title','content','score'}]
+    """
+
+def diff_with_template(contract_type: str, clause_text: str) -> dict:
+    """待审条款 vs 我方标准模板条款比对。
+    返回: {'matched_template_clause','similarity','deviations','risk_hint'}
+    """
+
+# ── T16 core/react_agent.py ───────────────────────────────────────────
+@dataclass
+class ReActStep:
+    step_no: int
+    thought: str
+    action: str          # 'search_statutes'|'diff_template'|'calc_exposure'|'query_memory'|'finish'
+    action_input: dict
+    observation: str
+
+@dataclass
+class QAResponse:
+    answer: str
+    citations: list[str]
+    steps: list[ReActStep]
+    prompt_tokens: int
+    completion_tokens: int
+    cost_estimate: float
+
+def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
+                 client=None, max_steps: int = 3, tenant_id: str = 'default') -> QAResponse:
+    """受控 ReAct 循环回答法务追问，最多 max_steps 步必定收敛。"""
+
+# ── T17 core/redline.py ───────────────────────────────────────────────
+def inject_word_comments(src_docx_path: str, findings: list[Finding],
+                         out_docx_path: str = None, author: str = 'AI法务初审员') -> bytes:
+    """Word 原生 OOXML 修订批注气泡回写；未命中/全篇缺失类挂载首段全局批注，绝不丢失。"""
+
+def inject_pdf_highlights(src_pdf_path: str, findings: list[Finding],
+                          out_pdf_path: str = None, author: str = 'AI法务初审员') -> bytes:
+    """PDF 高危红/中危橙/低危黄高亮 + 弹窗批注副本；全文缺失类在首页顶部插入汇总批注。"""
+
+# ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
+# 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
+# 以 HANDOVER_V2.md 第四节为准。
+~~~
