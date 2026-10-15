@@ -1,0 +1,371 @@
+# -*- coding: utf-8 -*-
+"""T17 单元测试：Redline 双引擎（Word 原生 OOXML 批注气泡 + PDF 高亮批注副本，共 11 个纯离线用例）。
+
+所有 docx / pdf 样例均在 tmp_path 下运行时动态构造，不依赖外部语料，100% 离线可复现。
+"""
+import io
+import zipfile
+
+import docx
+from docx.oxml.ns import qn
+import fitz
+import lxml.etree as ET
+import pytest
+
+from core.interfaces import Finding
+from core.redline import inject_pdf_highlights, inject_word_comments
+
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_COMMENTS_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
+_COMMENTS_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"
+
+
+# ---------------------------------------------------------------- 动态测试文档构造器
+def _make_finding(rule_id='r1', rule_name='违约金比例过高', severity='high',
+                  clause_no='第一条', quote='支付合同总额50%的违约金',
+                  message='违约金比例50%超过20%红线',
+                  suggestion='建议将违约金下调至20%以内',
+                  legal_basis='《民法典》第五百八十五条') -> Finding:
+    return Finding(
+        rule_id=rule_id,
+        rule_name=rule_name,
+        severity=severity,
+        category='违约责任',
+        legal_basis=legal_basis,
+        clause_no=clause_no,
+        quote=quote,
+        message=message,
+        suggestion=suggestion,
+        pos=10,
+    )
+
+
+def _create_sample_docx(path: str):
+    """动态构造含标题首段、单 Run 段落、跨多 Run（4个Run）段落的测试 .docx。"""
+    doc = docx.Document()
+    doc.add_Paragraph if hasattr(doc, 'add_Paragraph') else None
+    doc.add_paragraph("技术开发服务合同")
+    # 单 Run 段落
+    doc.add_paragraph("第一条 违约责任：任何一方违约，应向守约方支付合同总额50%的违约金，并赔偿损失。")
+    # 跨多个 Run 的段落（4 个独立 Run）
+    p_multi = doc.add_paragraph()
+    r1 = p_multi.add_run("第二条 争议解决：因本合同引起的争议，双方应")
+    r1.bold = True
+    r2 = p_multi.add_run("提交甲方")
+    r2.italic = True
+    r3 = p_multi.add_run("所在地人民")
+    r4 = p_multi.add_run("法院诉讼解决。")
+    doc.save(path)
+
+
+def _create_sample_pdf(path: str):
+    """使用 PyMuPDF (fitz) 动态生成 2 页测试 PDF。"""
+    pdf = fitz.open()
+    page1 = pdf.new_page(width=595, height=842)
+    page1.insert_text(fitz.Point(50, 80), "Contract Title: Service Agreement 2026", fontsize=12)
+    page1.insert_text(fitz.Point(50, 130), "Clause 1: Penalty shall be 50% of total contract price.", fontsize=11)
+    page1.insert_text(fitz.Point(50, 180), "Clause 2: Payment cycle is 120 days after acceptance.", fontsize=11)
+
+    page2 = pdf.new_page(width=595, height=842)
+    page2.insert_text(fitz.Point(50, 100), "Clause 3:Overdue rate is 0.5% per day.", fontsize=11)
+    pdf.save(path)
+    pdf.close()
+
+
+# ---------------------------------------------------------------- Word 侧测试用例
+def test_word_single_run_comment_injection(tmp_path):
+    """① 单 Run 定位：quote 落在单个 run 内，注入批注后 comments.xml 存在且 w:comment 数 = findings 数。"""
+    src_path = str(tmp_path / "single_run.docx")
+    _create_sample_docx(src_path)
+    f1 = _make_finding(quote="支付合同总额50%的违约金")
+
+    out_bytes = inject_word_comments(src_path, [f1], author="测试法务员")
+    with zipfile.ZipFile(io.BytesIO(out_bytes), 'r') as zf:
+        assert "word/comments.xml" in zf.namelist()
+        comments_root = ET.fromstring(zf.read("word/comments.xml"))
+        comments = comments_root.findall(f"{{{_W_NS}}}comment")
+        assert len(comments) == 1
+        assert comments[0].get(f"{{{_W_NS}}}author") == "测试法务员"
+        full_text = "\n".join(t.text or "" for t in comments[0].findall(f".//{{{_W_NS}}}t"))
+        assert full_text == (
+            "【高风险 · 违约金比例过高】违约金比例50%超过20%红线\n"
+            "修改建议：建议将违约金下调至20%以内\n"
+            "依据：《民法典》第五百八十五条"
+        )
+
+
+def test_word_cross_multiple_runs_wrapping(tmp_path):
+    """② 跨 Run 定位：quote 横跨 3 个以上 run，切分并精确包裹 commentRangeStart 与 commentRangeEnd。"""
+    src_path = str(tmp_path / "cross_run.docx")
+    _create_sample_docx(src_path)
+    # 该 quote 横跨 p_multi 的 r1("应")、r2("提交甲方")、r3("所在地人民")、r4("法院")
+    f_cross = _make_finding(
+        rule_id="jurisdiction_bias",
+        rule_name="管辖法院偏离",
+        severity="medium",
+        clause_no="第二条",
+        quote="提交甲方所在地人民法院",
+        message="管辖地非我方城市",
+        suggestion="改为乙方所在地人民法院",
+        legal_basis="《民事诉讼法》第三十五条",
+    )
+
+    out_bytes = inject_word_comments(src_path, [f_cross])
+    reopened = docx.Document(io.BytesIO(out_bytes))
+    p_multi = reopened.paragraphs[2]
+    # 段落纯文本必须一字不差
+    assert p_multi.text == "第二条 争议解决：因本合同引起的争议，双方应提交甲方所在地人民法院诉讼解决。"
+
+    # 检查底层 XML：commentRangeStart 与 commentRangeEnd 之间的文本拼接恰好等于 quote
+    children = list(p_multi._p)
+    tags = [ET.QName(ch.tag).localname for ch in children]
+    assert "commentRangeStart" in tags
+    assert "commentRangeEnd" in tags
+    start_idx = tags.index("commentRangeStart")
+    end_idx = tags.index("commentRangeEnd")
+    assert start_idx < end_idx
+
+    wrapped_runs = children[start_idx + 1: end_idx]
+    wrapped_text = "".join(
+        "".join(t.text or "" for t in r.findall(qn("w:t")))
+        for r in wrapped_runs
+    )
+    assert wrapped_text == "提交甲方所在地人民法院"
+
+
+def test_word_unmatched_and_global_missing_fallback_to_first_paragraph(tmp_path):
+    """③ 绝不丢失：全篇缺失类风险或 quote 未匹配到任何段落时，挂载到文档首段且批注正文前置 '[全篇]'。"""
+    src_path = str(tmp_path / "fallback.docx")
+    _create_sample_docx(src_path)
+    f_missing = _make_finding(
+        rule_id="missing_confidentiality",
+        rule_name="缺失保密条款",
+        severity="low",
+        clause_no="全篇",
+        quote="",
+        message="未发现保密条款",
+        suggestion="补充保密义务章节",
+        legal_basis="《民法典》第五百零一条",
+    )
+    f_unmatched = _make_finding(
+        rule_id="llm_1",
+        rule_name="AI 语义风险",
+        severity="high",
+        clause_no="第九十九条",
+        quote="一段在原合同中完全不存在的句子XYZ",
+        message="测试未命中兜底",
+        suggestion="核实原文",
+        legal_basis="经验判断",
+    )
+
+    out_bytes = inject_word_comments(src_path, [f_missing, f_unmatched])
+    reopened = docx.Document(io.BytesIO(out_bytes))
+    p0_xml = ET.tostring(reopened.paragraphs[0]._p, encoding="unicode")
+    # 两条未命中/全篇批注均应挂在首段 p0 上
+    assert p0_xml.count("commentRangeStart") == 2
+    assert p0_xml.count("commentRangeEnd") == 2
+
+    with zipfile.ZipFile(io.BytesIO(out_bytes), 'r') as zf:
+        comments_root = ET.fromstring(zf.read("word/comments.xml"))
+        comments = comments_root.findall(f"{{{_W_NS}}}comment")
+        assert len(comments) == 2
+        for c in comments:
+            text_joined = "\n".join(t.text or "" for t in c.findall(f".//{{{_W_NS}}}t"))
+            assert text_joined.startswith("[全篇]【")
+
+
+def test_word_ooxml_four_parts_integrity(tmp_path):
+    """④ OOXML 四件套结构合法性：comments.xml、[Content_Types].xml、document.xml.rels 与 w:id 一一对应。"""
+    src_path = str(tmp_path / "ooxml.docx")
+    _create_sample_docx(src_path)
+    findings = [
+        _make_finding(quote="支付合同总额50%的违约金", severity="high"),
+        _make_finding(quote="提交甲方所在地人民法院", severity="medium"),
+    ]
+    out_bytes = inject_word_comments(src_path, findings)
+
+    with zipfile.ZipFile(io.BytesIO(out_bytes), 'r') as zf:
+        # 1. comments.xml
+        c_root = ET.fromstring(zf.read("word/comments.xml"))
+        c_ids = [c.get(f"{{{_W_NS}}}id") for c in c_root.findall(f"{{{_W_NS}}}comment")]
+        assert len(c_ids) == 2 and len(set(c_ids)) == 2
+        for c in c_root.findall(f"{{{_W_NS}}}comment"):
+            assert c.get(f"{{{_W_NS}}}author")
+            assert "T" in c.get(f"{{{_W_NS}}}date")
+
+        # 2. [Content_Types].xml
+        ct_root = ET.fromstring(zf.read("[Content_Types].xml"))
+        overrides = [
+            el for el in ct_root.findall(f"{{{_CT_NS}}}Override")
+            if el.get("PartName") == "/word/comments.xml"
+            and el.get("ContentType") == _COMMENTS_CONTENT_TYPE
+        ]
+        assert len(overrides) == 1
+
+        # 3. word/_rels/document.xml.rels
+        rels_root = ET.fromstring(zf.read("word/_rels/document.xml.rels"))
+        comment_rels = [
+            el for el in rels_root.findall(f"{{{_REL_NS}}}Relationship")
+            if el.get("Type") == _COMMENTS_REL_TYPE and el.get("Target") == "comments.xml"
+        ]
+        assert len(comment_rels) == 1
+
+        # 4. document.xml 中 commentReference 的 w:id 与 comments.xml 一一对应
+        doc_root = ET.fromstring(zf.read("word/document.xml"))
+        ref_ids = [
+            el.get(f"{{{_W_NS}}}id")
+            for el in doc_root.findall(f".//{{{_W_NS}}}commentReference")
+        ]
+        assert sorted(ref_ids) == sorted(c_ids)
+
+
+def test_word_reopenable_and_paragraph_count_preserved(tmp_path):
+    """⑤ 可打开性：输出 bytes 可被 python-docx 重新打开，且段落数、各段正文与源文档完全一致。"""
+    src_path = str(tmp_path / "reopen.docx")
+    _create_sample_docx(src_path)
+    orig_doc = docx.Document(src_path)
+    orig_texts = [p.text for p in orig_doc.paragraphs]
+
+    out_bytes = inject_word_comments(src_path, [_make_finding()])
+    new_doc = docx.Document(io.BytesIO(out_bytes))
+    assert len(new_doc.paragraphs) == len(orig_doc.paragraphs)
+    assert [p.text for p in new_doc.paragraphs] == orig_texts
+
+
+def test_word_source_readonly_and_out_path_bytes_equal(tmp_path):
+    """⑥ 源文件只读红线与落盘一致性：源文件注入前后字节级不变，out_docx_path 文件与返回 bytes 相等。"""
+    src_path = str(tmp_path / "readonly.docx")
+    out_path = str(tmp_path / "out_redline.docx")
+    _create_sample_docx(src_path)
+    before_src_bytes = open(src_path, "rb").read()
+
+    ret_bytes = inject_word_comments(src_path, [_make_finding()], out_docx_path=out_path)
+    after_src_bytes = open(src_path, "rb").read()
+    disk_out_bytes = open(out_path, "rb").read()
+
+    assert before_src_bytes == after_src_bytes
+    assert ret_bytes == disk_out_bytes
+
+
+# ---------------------------------------------------------------- PDF 侧测试用例
+def test_pdf_highlights_and_severity_colors(tmp_path):
+    """⑦ PDF 高亮生成与颜色映射：high→红(1,0,0)、medium→橙(1,0.5,0)、low→黄(1,1,0)，弹窗三段式正确。"""
+    src_pdf = str(tmp_path / "sample.pdf")
+    out_pdf = str(tmp_path / "out.pdf")
+    _create_sample_pdf(src_pdf)
+    before_bytes = open(src_pdf, "rb").read()
+
+    findings = [
+        _make_finding(rule_id="r_high", severity="high", clause_no="Clause 1",
+                      quote="Penalty shall be 50% of total contract price."),
+        _make_finding(rule_id="r_med", severity="medium", clause_no="Clause 2",
+                      quote="Payment cycle is 120 days after acceptance."),
+        _make_finding(rule_id="r_low", severity="low", clause_no="Clause 3",
+                      quote="Overdue rate is 0.5% per day."),
+    ]
+
+    ret_bytes = inject_pdf_highlights(src_pdf, findings, out_pdf_path=out_pdf, author="AI审查员")
+    # 源文件只读不变，落盘文件与返回值一致
+    assert open(src_pdf, "rb").read() == before_bytes
+    assert open(out_pdf, "rb").read() == ret_bytes
+
+    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    # 持有 page 引用（同⑧，PyMuPDF 1.28 页生命周期要求）
+    p1 = doc[0]
+    p2 = doc[1]
+    p1_annots = list(p1.annots())
+    p2_annots = list(p2.annots())
+    assert len(p1_annots) == 2
+    assert len(p2_annots) == 1
+
+    # 校验颜色与三段式批注弹窗内容
+    stroke_high = p1_annots[0].colors.get("stroke")
+    stroke_med = p1_annots[1].colors.get("stroke")
+    stroke_low = p2_annots[0].colors.get("stroke")
+    assert stroke_high == pytest.approx((1.0, 0.0, 0.0), abs=0.02)
+    assert stroke_med == pytest.approx((1.0, 0.5, 0.0), abs=0.02)
+    assert stroke_low == pytest.approx((1.0, 1.0, 0.0), abs=0.02)
+
+    info_high = p1_annots[0].info
+    assert info_high.get("title") == "AI审查员"
+    assert info_high.get("content").startswith("【高风险 · ")
+    assert "\n修改建议：" in info_high.get("content")
+    assert "\n依据：" in info_high.get("content")
+    doc.close()
+
+
+def test_pdf_unmatched_and_global_fallback_text_annotation(tmp_path):
+    """⑧ PDF 绝不丢失兜底：quote 全页未命中或全篇缺失类风险，在首页顶部插入带 '[全篇]' 的 Text Annotation。"""
+    src_pdf = str(tmp_path / "fallback.pdf")
+    _create_sample_pdf(src_pdf)
+    f_unmatched = _make_finding(
+        severity="high",
+        clause_no="全篇",
+        quote="Non-existent clause text in PDF 99999",
+        message="缺失不可抗力定义",
+        suggestion="补充不可抗力条款",
+        legal_basis="《民法典》第五百九十条",
+    )
+
+    ret_bytes = inject_pdf_highlights(src_pdf, [f_unmatched])
+    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    # PyMuPDF 1.28 注意：必须持有 page 引用，临时页 doc[0] 被 GC 后
+    # annot.type 等需页绑定的属性会抛 "annotation not bound to any page"
+    page0 = doc[0]
+    annots = list(page0.annots())
+    assert len(annots) == 1
+    annot = annots[0]
+    assert annot.type[1] == "Text"
+    content = annot.info.get("content", "")
+    assert content.startswith("[全篇]【高风险 · ")
+    assert "修改建议：补充不可抗力条款" in content
+    doc.close()
+
+
+def test_pdf_normalized_fragment_retry_hit(tmp_path):
+    """⑧-b PDF 归一化分片重试：当 quote 含多余空格或跨段差异导致整句未命中时，首尾20字符分片重试命中。"""
+    src_pdf = str(tmp_path / "retry.pdf")
+    _create_sample_pdf(src_pdf)
+    # 故意在后半段加入原文不存在的后缀，使整句 search_for 失败，但前 20 字符分片能命中 Page 1
+    f_partial = _make_finding(
+        severity="medium",
+        clause_no="Clause 1",
+        quote="Penalty shall be 50% of total contract price — extra tail noise",
+    )
+    ret_bytes = inject_pdf_highlights(src_pdf, [f_partial])
+    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    # 同⑧：持有 page 引用，避免临时页 GC 导致 annot.type 失去页绑定
+    page0 = doc[0]
+    annots = list(page0.annots())
+    assert len(annots) >= 1
+    assert annots[0].type[1] == "Highlight"
+    doc.close()
+
+
+def test_empty_findings_returns_original_bytes_verbatim(tmp_path):
+    """⑨ findings 为空列表时，Word 与 PDF 均原样返回源文件 bytes（逐字节相等）。"""
+    src_docx = str(tmp_path / "empty_op.docx")
+    src_pdf = str(tmp_path / "empty_op.pdf")
+    _create_sample_docx(src_docx)
+    _create_sample_pdf(src_pdf)
+
+    raw_docx = open(src_docx, "rb").read()
+    raw_pdf = open(src_pdf, "rb").read()
+
+    assert inject_word_comments(src_docx, []) == raw_docx
+    assert inject_pdf_highlights(src_pdf, []) == raw_pdf
+
+
+def test_invalid_source_path_raises_runtime_error(tmp_path):
+    """⑨-b 源路径不存在或文件格式错误时，双引擎均抛出 RuntimeError 人话提示。"""
+    with pytest.raises(RuntimeError):
+        inject_word_comments(str(tmp_path / "missing.docx"), [])
+    with pytest.raises(RuntimeError):
+        inject_pdf_highlights(str(tmp_path / "missing.pdf"), [])
+
+    bad_file = tmp_path / "not_a_zip.docx"
+    bad_file.write_text("plain text not a docx", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        inject_word_comments(str(bad_file), [_make_finding()])
