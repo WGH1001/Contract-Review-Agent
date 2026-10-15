@@ -1,0 +1,451 @@
+# -*- coding: utf-8 -*-
+"""T21 · 核心业务路由：审查任务全生命周期 + SSE 实时进度流 + 误报反馈联动。
+
+端点清单（HANDOVER_V2.md W6 Day 8；SSE 帧协议 = §4.6）：
+    POST   /api/tasks                                单份/批量上传并入队
+    GET    /api/tasks                                分页列表（租户/状态/关键字过滤）
+    GET    /api/tasks/{task_id}                      详情（台账 + 全部发现明细）
+    GET    /api/tasks/{task_id}/stream               SSE 实时进度流（text/event-stream）
+    POST   /api/tasks/{task_id}/findings/{finding_id}/feedback
+                                                     误报/确认/重置，联动多租户记忆库
+
+装配模式：create_tasks_router(session_factory, worker) 工厂（依赖注入，
+TestClient 测试可注入 tmp 隔离库与独立 worker；生产由 main.create_app 装配）。
+"""
+import json
+import os
+from pathlib import Path
+import queue
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
+
+from backend import worker as worker_mod
+from backend.database import get_session_factory
+from backend.models import ReviewFinding, ReviewTask, RuleConfig, Tenant
+from backend.schemas import (
+    FINDING_STATUSES,
+    TASK_MODES,
+    TASK_STATUSES,
+    FindingOut,
+    TaskDetailResponse,
+    TaskListResponse,
+    TaskOut,
+    TaskProgressMessage,
+)
+from backend.worker import TaskWorker
+from core.feedback import add_feedback as fb_add_feedback
+
+# 上传文件保存目录（项目根推导，禁 cwd；.gitignore 已忽略）
+_UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / 'data' / 'uploads'
+
+_SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
+_VALID_FEEDBACK_ACTIONS = ('false_positive', 'confirmed', 'reset')
+
+
+def _save_upload_file(upload: UploadFile, upload_dir: Path) -> tuple[str, Path]:
+    """将上传文件保存到 data/uploads/，保留原扩展名，重名自动追加序号后缀防覆盖。"""
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    raw_name = Path(upload.filename or 'contract.docx').name
+    stem = Path(raw_name).stem or 'contract'
+    suffix = Path(raw_name).suffix
+
+    candidate = upload_dir / f"{stem}{suffix}"
+    seq = 1
+    while candidate.exists():
+        candidate = upload_dir / f"{stem}_{seq}{suffix}"
+        seq += 1
+
+    content = upload.file.read()
+    candidate.write_bytes(content)
+    return raw_name, candidate
+
+
+def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
+    """构建任务路由（依赖注入版）。session_factory 为 T19 SessionLocal 工厂，
+    worker 为 TaskWorker 实例（单例或测试独立实例）。"""
+    router = APIRouter(prefix='/api/tasks', tags=['tasks'])
+
+    def _task_to_out(task: ReviewTask) -> TaskOut:
+        """ORM 行 → TaskOut（created_at 转 ISO 字符串）。"""
+        created_iso = (
+            task.created_at.isoformat()
+            if getattr(task, 'created_at', None) is not None
+            else None
+        )
+        return TaskOut(
+            id=task.id,
+            title=task.title,
+            file_name=task.file_name,
+            file_path=task.file_path,
+            contract_type=task.contract_type,
+            mode=task.mode or 'rules',
+            status=task.status or 'pending',
+            current_step=task.current_step,
+            pages=task.pages,
+            chars=task.chars,
+            high_count=int(task.high_count or 0),
+            medium_count=int(task.medium_count or 0),
+            low_count=int(task.low_count or 0),
+            cost=float(task.cost or 0.0),
+            elapsed_sec=task.elapsed_sec,
+            error_msg=task.error_msg,
+            tenant_id=task.tenant_id,
+            creator_id=task.creator_id,
+            created_at=created_iso,
+        )
+
+    def _finding_to_out(f: ReviewFinding) -> FindingOut:
+        """ORM 行 → FindingOut。"""
+        return FindingOut(
+            id=f.id,
+            task_id=f.task_id,
+            rule_id=f.rule_id,
+            rule_name=f.rule_name,
+            severity=f.severity,
+            category=f.category,
+            legal_basis=f.legal_basis,
+            clause_no=f.clause_no,
+            quote=f.quote,
+            message=f.message,
+            suggestion=f.suggestion,
+            pos=int(f.pos if f.pos is not None else -1),
+            status=f.status or 'active',
+        )
+
+    @router.post('', response_model=list[TaskOut])
+    def create_tasks(files: list[UploadFile] = File(...),
+                     mode: str = Form('rules'),
+                     tenant_id: int = Form(...),
+                     creator_id: int = Form(None)):
+        """单份/批量上传：把每个文件保存到 data/uploads/（保留扩展名，
+        重名加时间戳/序号后缀），逐个建 ReviewTask 行（status='pending'），
+        全部 submit_task 入队后返回 TaskOut 列表（顺序与上传一致）。
+        """
+        if mode not in TASK_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的审查模式 mode={mode!r}，仅支持 {TASK_MODES}",
+            )
+        if not files:
+            raise HTTPException(status_code=422, detail="上传文件列表不能为空")
+
+        session = session_factory()
+        try:
+            tenant = session.query(Tenant).filter_by(id=tenant_id).first()
+            if tenant is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"未找到指定的租户/部门（tenant_id={tenant_id}）",
+                )
+            tenant_code = tenant.code or 'default'
+
+            rule_cfg = session.query(RuleConfig).filter_by(tenant_id=tenant.id).first()
+            disabled_rule_ids = (
+                list(rule_cfg.disabled_rule_ids)
+                if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
+                else None
+            )
+
+            created_tasks: list[ReviewTask] = []
+            for up_file in files:
+                orig_name, saved_path = _save_upload_file(up_file, _UPLOAD_DIR)
+                task_row = ReviewTask(
+                    title=orig_name,
+                    file_name=orig_name,
+                    file_path=saved_path.as_posix(),
+                    mode=mode,
+                    status='pending',
+                    tenant_id=tenant.id,
+                    creator_id=creator_id,
+                )
+                session.add(task_row)
+                session.flush()
+                created_tasks.append(task_row)
+
+            session.commit()
+            out_list = [_task_to_out(t) for t in created_tasks]
+            enqueue_specs = [
+                (t.id, t.file_path) for t in created_tasks
+            ]
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"创建审查任务失败：{e}") from e
+        finally:
+            session.close()
+
+        for tid, fpath in enqueue_specs:
+            worker.submit_task(
+                task_id=tid,
+                file_path=fpath,
+                mode=mode,
+                tenant_db_id=tenant_id,
+                tenant_code=tenant_code,
+                disabled_rule_ids=disabled_rule_ids,
+            )
+
+        return out_list
+
+    @router.get('', response_model=TaskListResponse)
+    def list_tasks(tenant_id: int = None, status: str = None,
+                   keyword: str = None, page: int = 1, page_size: int = 20):
+        """分页列表：tenant_id/status 精确过滤（status 非法 422）、keyword
+        对 title/file_name 模糊匹配（contains）；按 id 倒序；page 从 1 起。
+        返回 {total, items}——total 为过滤后总数（非本页行数）。"""
+        if status is not None and status not in TASK_STATUSES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的任务状态过滤值 status={status!r}，可选值为 {TASK_STATUSES}",
+            )
+        if page < 1 or page_size < 1 or page_size > 100:
+            raise HTTPException(
+                status_code=422,
+                detail="分页参数非法：要求 page >= 1 且 1 <= page_size <= 100",
+            )
+
+        session = session_factory()
+        try:
+            query = session.query(ReviewTask)
+            if tenant_id is not None:
+                query = query.filter(ReviewTask.tenant_id == tenant_id)
+            if status is not None:
+                query = query.filter(ReviewTask.status == status)
+            if keyword is not None and keyword.strip():
+                kw = keyword.strip()
+                query = query.filter(
+                    or_(
+                        ReviewTask.title.contains(kw),
+                        ReviewTask.file_name.contains(kw),
+                    )
+                )
+
+            total = query.count()
+            offset = (page - 1) * page_size
+            rows = (
+                query.order_by(ReviewTask.id.desc())
+                .offset(offset)
+                .limit(page_size)
+                .all()
+            )
+            return TaskListResponse(
+                total=total,
+                items=[_task_to_out(r) for r in rows],
+            )
+        finally:
+            session.close()
+
+    @router.get('/{task_id}', response_model=TaskDetailResponse)
+    def get_task(task_id: int):
+        """详情：task + findings（按 severity high→medium→low、pos 排序）；
+        不存在 404。"""
+        session = session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（task_id={task_id}）",
+                )
+            sorted_findings = sorted(
+                list(task.findings or []),
+                key=lambda f: (
+                    _SEVERITY_RANK.get(f.severity or 'low', 3),
+                    int(f.pos if f.pos is not None else -1),
+                    f.id or 0,
+                ),
+            )
+            return TaskDetailResponse(
+                task=_task_to_out(task),
+                findings=[_finding_to_out(f) for f in sorted_findings],
+            )
+        finally:
+            session.close()
+
+    @router.get('/{task_id}/stream')
+    def stream_task_progress(task_id: int):
+        """SSE 实时进度流（GET /api/tasks/{task_id}/stream，协议 §4.6）。"""
+        session = session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（task_id={task_id}）",
+                )
+            db_status = task.status or 'pending'
+            db_step = task.current_step or ('REPORT' if db_status == 'done' else 'PARSE')
+            db_elapsed = float(task.elapsed_sec or 0.0)
+            db_error = task.error_msg
+        finally:
+            session.close()
+
+        def _event_generator():
+            q = worker.broadcaster.subscribe(task_id)
+            try:
+                initial_msg = worker.broadcaster.latest(task_id)
+                if initial_msg is None:
+                    if db_status == 'done':
+                        initial_msg = TaskProgressMessage(
+                            task_id=task_id,
+                            status='done',
+                            current_step='REPORT',
+                            step_status='done',
+                            progress=100,
+                            detail='审查已完成',
+                            elapsed_sec=round(db_elapsed, 2),
+                            error=None,
+                        )
+                    elif db_status == 'failed':
+                        initial_msg = TaskProgressMessage(
+                            task_id=task_id,
+                            status='failed',
+                            current_step=db_step if db_step in ('PREPROCESS', 'PARSE', 'SPLIT', 'LLM_EXTRACT', 'RULE_CHECK', 'LLM_SEMANTIC', 'REPORT') else 'PARSE',
+                            step_status='failed',
+                            progress=0,
+                            detail=f"审查失败：{db_error or '未知原因'}",
+                            elapsed_sec=round(db_elapsed, 2),
+                            error=db_error or '审查失败',
+                        )
+                    else:
+                        initial_msg = TaskProgressMessage(
+                            task_id=task_id,
+                            status='pending',
+                            current_step='PARSE',
+                            step_status='waiting',
+                            progress=0,
+                            detail='任务排队等待执行中',
+                            elapsed_sec=0.0,
+                            error=None,
+                        )
+
+                yield f"data: {initial_msg.model_dump_json()}\n\n"
+                if initial_msg.status in ('done', 'failed'):
+                    return
+
+                last_sent_json = initial_msg.model_dump_json()
+                consecutive_heartbeats = 0
+
+                while consecutive_heartbeats < 40:
+                    try:
+                        msg: TaskProgressMessage = q.get(timeout=15.0)
+                        consecutive_heartbeats = 0
+                        msg_json = msg.model_dump_json()
+                        if msg_json != last_sent_json:
+                            yield f"data: {msg_json}\n\n"
+                            last_sent_json = msg_json
+                        if msg.status in ('done', 'failed'):
+                            return
+                    except queue.Empty:
+                        # 检查是否已在后台完成但队列因竞争未捕获到末帧
+                        latest_now = worker.broadcaster.latest(task_id)
+                        if latest_now is not None and latest_now.status in ('done', 'failed'):
+                            now_json = latest_now.model_dump_json()
+                            if now_json != last_sent_json:
+                                yield f"data: {now_json}\n\n"
+                            return
+                        consecutive_heartbeats += 1
+                        yield ": keep-alive\n\n"
+            finally:
+                worker.broadcaster.unsubscribe(task_id, q)
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type='text/event-stream',
+            headers={
+                'Cache-Control': 'no-cache',
+                'Connection': 'keep-alive',
+                'X-Accel-Buffering': 'no',
+            },
+        )
+
+    @router.post('/{task_id}/findings/{finding_id}/feedback',
+                 response_model=FindingOut)
+    def feedback_on_finding(task_id: int, finding_id: int,
+                            action: str = Form(...)):
+        """误报/确认/重置，联动多租户记忆库（V1.0 T11 的 API 化）。"""
+        if action not in _VALID_FEEDBACK_ACTIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的反馈动作 action={action!r}，仅支持 {_VALID_FEEDBACK_ACTIONS}",
+            )
+
+        session = session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（task_id={task_id}）",
+                )
+
+            finding = (
+                session.query(ReviewFinding)
+                .filter_by(id=finding_id, task_id=task_id)
+                .first()
+            )
+            if finding is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"未在该任务下找到对应的风险发现（task_id={task_id}, finding_id={finding_id}）",
+                )
+
+            tenant_code = (
+                task.tenant.code
+                if (task.tenant is not None and task.tenant.code)
+                else 'default'
+            )
+            clause_text_for_fb = (
+                finding.quote
+                if (finding.quote and finding.quote.strip())
+                else (finding.message or finding.rule_name)
+            )
+
+            if action == 'false_positive':
+                fb_add_feedback(
+                    rule_id=finding.rule_id,
+                    clause_text=clause_text_for_fb,
+                    action='false_positive',
+                    tenant_id=tenant_code,
+                )
+                finding.status = 'suppressed'
+            elif action == 'confirmed':
+                fb_add_feedback(
+                    rule_id=finding.rule_id,
+                    clause_text=clause_text_for_fb,
+                    action='confirmed',
+                    tenant_id=tenant_code,
+                )
+                finding.status = 'confirmed'
+            elif action == 'reset':
+                finding.status = 'active'
+
+            session.flush()
+
+            # 同步重算该 task 的有效（未抑制 status != 'suppressed'）三级风险计数，
+            # 使标记误报后对应等级计数减 1，reset 恢复后加 1，保持台账与详情自洽
+            all_findings = (
+                session.query(ReviewFinding)
+                .filter_by(task_id=task_id)
+                .all()
+            )
+            effective_findings = [f for f in all_findings if f.status != 'suppressed']
+            task.high_count = sum(1 for f in effective_findings if f.severity == 'high')
+            task.medium_count = sum(1 for f in effective_findings if f.severity == 'medium')
+            task.low_count = sum(1 for f in effective_findings if f.severity == 'low')
+
+            session.commit()
+            return _finding_to_out(finding)
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"处理风险反馈失败：{e}") from e
+        finally:
+            session.close()
+
+    return router

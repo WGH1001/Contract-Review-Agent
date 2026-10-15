@@ -209,6 +209,26 @@ class TaskWorker:
 def get_worker(session_factory=None, max_workers: int = 4) -> TaskWorker:
     """模块级单例（FastAPI 多路由共享）；reset_worker() 供测试 teardown。"""
 
+# ── T21 backend/routers/tasks.py + dashboard.py + main.py ─────────────
+# 装配模式（工厂 + 依赖注入，测试注入 tmp 隔离库）：
+create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter
+    # POST   /api/tasks                 单份/批量上传建档入队→list[TaskOut]
+    # GET    /api/tasks                 分页列表(tenant/status/keyword)→TaskListResponse
+    # GET    /api/tasks/{id}            详情→TaskDetailResponse
+    # GET    /api/tasks/{id}/stream     SSE(text/event-stream)：latest补发→
+    #                                   q.get循环 yield "data: {...}\n\n"→
+    #                                   done/failed 帧后终止；15s 心跳；40 次上限
+    # POST   /api/tasks/{id}/findings/{fid}/feedback
+    #                                   action='false_positive'/'confirmed'/'reset'；
+    #                                   前两者写记忆+改status，reset 仅恢复 active；
+    #                                   重算任务三级计数
+create_dashboard_router(session_factory) -> APIRouter
+    # GET /api/dashboard/stats  24 键大盘聚合（任务状态/成本/耗时/发现分布/
+    #                           租户 breakdown/efficiency 人工8分钟每页基准）
+create_app(session_factory=None, worker=None, auto_init_db=True) -> FastAPI
+    # main.py 工厂：CORS(5173/3000)+lifespan(init_db)+挂 tasks/dashboard+health；
+    # 模块级 app = create_app() 供 uvicorn；测试 create_app(tmp, auto_init_db=False)
+
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。
