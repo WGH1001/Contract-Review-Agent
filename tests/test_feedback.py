@@ -42,7 +42,8 @@ def test_load_feedback_desc_and_fields(tmp_path):
     fb.add_feedback('r2', 'b', 'confirmed', db_path=db)
     rows = fb.load_feedback(db_path=db)
     assert [r['id'] for r in rows] == [2, 1]  # id 倒序
-    assert set(rows[0]) == {'id', 'rule_id', 'clause_text', 'action', 'created_at'}
+    # T18 schema 演进：feedback 表新增 tenant_id 列（默认 'default'），返回键集随之扩展
+    assert set(rows[0]) == {'id', 'rule_id', 'clause_text', 'action', 'created_at', 'tenant_id'}
 
 
 def test_delete_feedback(tmp_path):

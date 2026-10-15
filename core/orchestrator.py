@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""T4 状态机主循环 [Gemini-Pro] —— 单 Agent 多角色的编排器（W1 末尾实现，W2 激活）
+"""T4 状态机主循环 [Gemini-Pro] —— 单 Agent 多角色的编排器（W1 末尾实现，W2 激活，T18 兼容扩展）
 
-实现规格（签名不得修改）：
-    run_review(file_path, config_dir=None, use_llm=False) -> ReviewResult
+实现规格（签名向后兼容扩展）：
+    run_review(file_path, config_dir=None, use_llm=False,
+               on_step=None, preprocess=False,
+               tenant_id='default', disabled_rule_ids=None) -> ReviewResult
 
 状态机主干：
     W1(use_llm=False): PARSE -> SPLIT -> RULE_CHECK -> REPORT -> DONE
@@ -42,7 +44,11 @@ from core import rule_engine
 from core import llm_gateway
 from core import llm_review
 
+# T18 引入非标语料清洗器（仅当 preprocess=True 时调用）
+from core import preprocessor
+
 # 状态名常量（trace 与异常信息使用）
+PREPROCESS = 'PREPROCESS'
 PARSE = 'PARSE'
 SPLIT = 'SPLIT'
 RULE_CHECK = 'RULE_CHECK'
@@ -52,19 +58,36 @@ VERIFY = 'VERIFY'
 REPORT = 'REPORT'
 
 
-def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> ReviewResult:
+def _emit_step(on_step, step_name: str, status: str, detail: str, elapsed: float = 0.0):
+    """线程安全地触发 on_step 回调：捕获回调内部一切异常，绝不中断审查主流程。"""
+    if on_step is None:
+        return
+    try:
+        on_step(step_name, status, detail, round(float(elapsed), 2))
+    except Exception:
+        pass
+
+
+def run_review(file_path: str, config_dir=None, use_llm: bool = False,
+               on_step=None, preprocess: bool = False,
+               tenant_id: str = 'default', disabled_rule_ids: list[str] = None) -> ReviewResult:
     """执行一次完整合同审查。
 
     Args:
         file_path: 合同文件路径。
         config_dir: 配置目录（缺省项目 config/）。
         use_llm: W1 传 False；W2 起 True 启用 LLM 节点。
+        on_step: 可选进度回调函数 on_step(step_name, status, detail, elapsed)。
+        preprocess: 是否启用 T14 公告头尾剥离预处理（默认 False，与 V1.0 完全一致）。
+        tenant_id: 租户/部门标识（默认 'default'，写入 stats['tenant_id']）。
+        disabled_rule_ids: 禁用的规则 ID 列表，透传给 rule_engine.run_rules。
     """
     total_start_time = time.perf_counter()
     trace = []
 
     # --- 1. PARSE ---
     step_start = time.perf_counter()
+    _emit_step(on_step, PARSE, 'running', '正在解析合同文档', 0.0)
     try:
         doc = parser.parse_document(file_path)
         # 扫描件/图片型 PDF 防护：解析字数过少时不做审查（OCR 已明确砍掉），快速失败给人话
@@ -73,18 +96,59 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
                 f'解析所得文本仅 {len(doc.text)} 字，疑似扫描件/图片型 PDF'
                 f'（OCR 不在支持范围），请提供可选中复制文字的 Word/PDF/TXT')
     except Exception as e:
+        step_elapsed = time.perf_counter() - step_start
+        _emit_step(on_step, PARSE, 'failed', str(e), step_elapsed)
         raise RuntimeError(f'审查中断于 {PARSE}: {e}') from e
     step_elapsed = time.perf_counter() - step_start
-    trace.append({'step': PARSE, 'detail': f'{doc.pages}页, {len(doc.text)}字符', 'elapsed': round(step_elapsed, 2)})
+    parse_detail = f'{doc.pages}页, {len(doc.text)}字符'
+    trace.append({'step': PARSE, 'detail': parse_detail, 'elapsed': round(step_elapsed, 2)})
+    _emit_step(on_step, PARSE, 'done', parse_detail, step_elapsed)
+
+    # --- 1.5 PREPROCESS（T18 可选接入，默认 preprocess=False 零变化） ---
+    review_text = doc.text
+    preprocess_meta = None
+    if preprocess:
+        step_start = time.perf_counter()
+        _emit_step(on_step, PREPROCESS, 'running', '正在执行非标语料头尾噪音清洗', 0.0)
+        try:
+            cleaned_text, meta_info = preprocessor.strip_announcement_noise(
+                review_text, enable_ocr=False
+            )
+        except Exception as e:
+            step_elapsed = time.perf_counter() - step_start
+            _emit_step(on_step, PREPROCESS, 'failed', str(e), step_elapsed)
+            raise RuntimeError(f'审查中断于 {PREPROCESS}: {e}') from e
+        step_elapsed = time.perf_counter() - step_start
+        pp_detail = (
+            f"is_announcement={meta_info['is_announcement']}, "
+            f"stripped_head={meta_info['stripped_head_chars']}, "
+            f"stripped_tail={meta_info['stripped_tail_chars']}, "
+            f"ocr_used={meta_info['ocr_used']}"
+        )
+        _emit_step(on_step, PREPROCESS, 'done', pp_detail, step_elapsed)
+        if meta_info.get('is_announcement'):
+            review_text = cleaned_text
+            preprocess_meta = meta_info
+            trace.append({
+                'step': PREPROCESS,
+                'detail': pp_detail,
+                'elapsed': round(step_elapsed, 2),
+                'meta': dict(meta_info),
+            })
 
     # --- 2. SPLIT ---
     step_start = time.perf_counter()
+    _emit_step(on_step, SPLIT, 'running', '正在切分合同条款', 0.0)
     try:
-        clauses = splitter.split_clauses(doc.text)
+        clauses = splitter.split_clauses(review_text)
     except Exception as e:
+        step_elapsed = time.perf_counter() - step_start
+        _emit_step(on_step, SPLIT, 'failed', str(e), step_elapsed)
         raise RuntimeError(f'审查中断于 {SPLIT}: {e}') from e
     step_elapsed = time.perf_counter() - step_start
-    trace.append({'step': SPLIT, 'detail': f'{len(clauses)}条款', 'elapsed': round(step_elapsed, 2)})
+    split_detail = f'{len(clauses)}条款'
+    trace.append({'step': SPLIT, 'detail': split_detail, 'elapsed': round(step_elapsed, 2)})
+    _emit_step(on_step, SPLIT, 'done', split_detail, step_elapsed)
 
     # 初始化 W2 变量
     contract_type = None
@@ -96,41 +160,63 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
     if use_llm:
         # --- LLM_EXTRACT ---
         step_start = time.perf_counter()
+        _emit_step(on_step, LLM_EXTRACT, 'running', '正在提取全局定义与合同类型', 0.0)
         try:
             client = llm_gateway.get_llm_client()
-            ctx = llm_review.extract_global_context(doc.text, client)
+            ctx = llm_review.extract_global_context(review_text, client)
             contract_type = ctx.get('合同类型', '')
         except Exception as e:
+            step_elapsed = time.perf_counter() - step_start
+            _emit_step(on_step, LLM_EXTRACT, 'failed', str(e), step_elapsed)
             raise RuntimeError(f'审查中断于 {LLM_EXTRACT}: {e}') from e
         step_elapsed = time.perf_counter() - step_start
-        trace.append({'step': LLM_EXTRACT, 'detail': f'合同类型: {contract_type or "未识别"}', 'elapsed': round(step_elapsed, 2)})
+        extract_detail = f'合同类型: {contract_type or "未识别"}'
+        trace.append({'step': LLM_EXTRACT, 'detail': extract_detail, 'elapsed': round(step_elapsed, 2)})
+        _emit_step(on_step, LLM_EXTRACT, 'done', extract_detail, step_elapsed)
 
     # --- 3. RULE_CHECK ---
     step_start = time.perf_counter()
+    _emit_step(on_step, RULE_CHECK, 'running', '正在执行红线规则引擎', 0.0)
     try:
         rules_path = None
         if config_dir:
             rules_path = os.path.join(config_dir, 'rules.yaml')
         config = rule_engine.load_rules(rules_path)
-        # 支持 W2 路由：传入 contract_type
-        findings = rule_engine.run_rules(doc.text, clauses, config, contract_type=contract_type)
+        # 支持 W2 路由与 T18 规则独立启停
+        if disabled_rule_ids is not None:
+            findings = rule_engine.run_rules(
+                review_text, clauses, config,
+                contract_type=contract_type,
+                disabled_rule_ids=disabled_rule_ids,
+            )
+        else:
+            findings = rule_engine.run_rules(review_text, clauses, config, contract_type=contract_type)
     except Exception as e:
+        step_elapsed = time.perf_counter() - step_start
+        _emit_step(on_step, RULE_CHECK, 'failed', str(e), step_elapsed)
         raise RuntimeError(f'审查中断于 {RULE_CHECK}: {e}') from e
     step_elapsed = time.perf_counter() - step_start
-    trace.append({'step': RULE_CHECK, 'detail': f'发现{len(findings)}处风险', 'elapsed': round(step_elapsed, 2)})
+    rule_detail = f'发现{len(findings)}处风险'
+    trace.append({'step': RULE_CHECK, 'detail': rule_detail, 'elapsed': round(step_elapsed, 2)})
+    _emit_step(on_step, RULE_CHECK, 'done', rule_detail, step_elapsed)
 
     if use_llm:
         # --- LLM_SEMANTIC ---
         step_start = time.perf_counter()
+        _emit_step(on_step, LLM_SEMANTIC, 'running', '正在执行大模型语义审查与溯源', 0.0)
         try:
-            llm_findings = llm_review.review_clauses(doc.text, clauses, ctx, client)
+            llm_findings = llm_review.review_clauses(review_text, clauses, ctx, client)
             findings.extend(llm_findings)
             # 重新排序：severity(rank) -> pos
             findings.sort(key=lambda x: (rule_engine.SEVERITY_RANK.get(x.severity, 3), x.pos))
         except Exception as e:
+            step_elapsed = time.perf_counter() - step_start
+            _emit_step(on_step, LLM_SEMANTIC, 'failed', str(e), step_elapsed)
             raise RuntimeError(f'审查中断于 {LLM_SEMANTIC}: {e}') from e
         step_elapsed = time.perf_counter() - step_start
-        trace.append({'step': LLM_SEMANTIC, 'detail': f'LLM 新增 {len(llm_findings)} 条语义发现', 'elapsed': round(step_elapsed, 2)})
+        sem_detail = f'LLM 新增 {len(llm_findings)} 条语义发现'
+        trace.append({'step': LLM_SEMANTIC, 'detail': sem_detail, 'elapsed': round(step_elapsed, 2)})
+        _emit_step(on_step, LLM_SEMANTIC, 'done', sem_detail, step_elapsed)
 
         # 更新 token 和 成本
         if client:
@@ -141,6 +227,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
 
     # --- 4. REPORT ---
     step_start = time.perf_counter()
+    _emit_step(on_step, REPORT, 'running', '正在汇总生成报告数据', 0.0)
     try:
         high_count = sum(1 for f in findings if f.severity == 'high')
         medium_count = sum(1 for f in findings if f.severity == 'medium')
@@ -152,18 +239,23 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
             'document_name': os.path.basename(file_path),
             'pages': doc.pages,
             'clause_count': len(clauses),
-            'chars': len(doc.text),
+            'chars': len(review_text),
             'high': high_count,
             'medium': medium_count,
             'low': low_count,
             'prompt_tokens': prompt_tokens,
             'completion_tokens': completion_tokens,
             'cost': round(cost, 4),
-            'elapsed_sec': round(total_elapsed, 2)
+            'elapsed_sec': round(total_elapsed, 2),
+            'tenant_id': tenant_id or 'default',
         }
+        if preprocess_meta is not None:
+            stats['stripped_head_chars'] = preprocess_meta['stripped_head_chars']
+            stats['stripped_tail_chars'] = preprocess_meta['stripped_tail_chars']
 
         step_elapsed = time.perf_counter() - step_start
         trace.append({'step': REPORT, 'detail': '生成报告数据', 'elapsed': round(step_elapsed, 2)})
+        _emit_step(on_step, REPORT, 'done', '生成报告数据', step_elapsed)
 
         result = ReviewResult(
             findings=findings,
@@ -173,4 +265,6 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False) -> Review
         )
         return result
     except Exception as e:
+        step_elapsed = time.perf_counter() - step_start
+        _emit_step(on_step, REPORT, 'failed', str(e), step_elapsed)
         raise RuntimeError(f'审查中断于 {REPORT}: {e}') from e

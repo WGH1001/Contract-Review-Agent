@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token
+r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token（T18 兼容扩展）
 
-实现规格（签名不得修改）：
+实现规格（签名向后兼容扩展）：
     load_rules(path=None) -> dict            # 加载 config/rules.yaml
-    run_rules(text, clauses, config) -> list[Finding]   # 跑全部规则
+    run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]
 
 规则 type 一共 9 种，逐一实现（规则内容已在 config/rules.yaml，不要改规则文件）：
 
@@ -135,18 +135,27 @@ def load_rules(path=None) -> dict:
     }
 
 
-def run_rules(text: str, clauses: list[Clause], config: dict, contract_type: str = None) -> list[Finding]:
+def run_rules(text: str, clauses: list[Clause], config: dict = None,
+              contract_type: str = None, disabled_rule_ids: list[str] = None) -> list[Finding]:
     """对全文执行全部规则，返回排序后的 Finding 列表。
 
     contract_type: 合同类型（来自全局定义提取）；规则带 applies_to 字段时，
     类型不在列表内则跳过该规则（Planner 路由：不同合同类型启用不同规则子集）。
+    disabled_rule_ids: V2.0 T18 新增可选参数，规则 id 在其中则跳过该规则。
     """
+    if config is None:
+        config = load_rules()
+    disabled_set = set(disabled_rule_ids) if disabled_rule_ids else set()
+
     findings = []
     meta = config.get('meta', {})
     rules = config.get('rules', [])
 
     for r in rules:
         try:
+            rule_id = r.get('id', '')
+            if disabled_set and rule_id in disabled_set:
+                continue
             applies = r.get('applies_to')
             if contract_type and applies and contract_type not in applies:
                 continue
@@ -154,7 +163,6 @@ def run_rules(text: str, clauses: list[Clause], config: dict, contract_type: str
             severity = r.get('severity', 'low')
             category = r.get('category', '')
             legal_basis = r.get('legal_basis', '')
-            rule_id = r.get('id', '')
             rule_name = r.get('name', '')
             msg_tmpl = r.get('message', '')
             sugg_tmpl = r.get('suggestion', '')
