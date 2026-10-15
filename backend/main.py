@@ -57,7 +57,14 @@ def create_app(session_factory=None, worker: TaskWorker = None,
 
     app.include_router(create_tasks_router(session_factory, worker))
     app.include_router(create_dashboard_router(session_factory))
-    # T22 挂载：reports / qa / rules；T23 挂载：auth / audit
+    # T22 挂载：reports / qa / rules
+    from backend.routers.qa import create_qa_router
+    from backend.routers.reports import create_reports_router
+    from backend.routers.rules import create_rules_router
+    app.include_router(create_reports_router(session_factory))
+    app.include_router(create_qa_router(session_factory))
+    app.include_router(create_rules_router(session_factory))
+    # T23 挂载：auth / audit
 
     @app.get('/api/health')
     def health():

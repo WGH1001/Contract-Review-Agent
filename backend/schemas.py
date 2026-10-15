@@ -93,3 +93,72 @@ class TaskDetailResponse(BaseModel):
     """GET /api/tasks/{id} 详情响应：台账 + 全部发现明细。"""
     task: TaskOut
     findings: list[FindingOut]
+
+
+# ── T22 契约模型（规则配置 / 法务问答 / 审计基础）────────────────────
+class RuleConfigOut(BaseModel):
+    """部门级红线配置（GET/PUT /api/rules 响应体核心）。"""
+    tenant_id: int
+    penalty_max_pct: float
+    deposit_max_pct: float
+    payment_max_days: int
+    overdue_max_wanfen: float
+    our_side: Optional[str] = None
+    our_city: Optional[str] = None
+    disabled_rule_ids: list[str] = []
+    updated_at: Optional[str] = None
+
+
+class RuleConfigUpdateRequest(BaseModel):
+    """PUT /api/rules 请求体（全量提交，Pydantic 强校验）。"""
+    tenant_id: int
+    penalty_max_pct: float = Field(gt=0)
+    deposit_max_pct: float = Field(gt=0)
+    payment_max_days: int = Field(gt=0)
+    overdue_max_wanfen: float = Field(gt=0)
+    our_side: Optional[str] = None
+    our_city: Optional[str] = None
+    disabled_rule_ids: list[str] = []
+
+
+class RuleMetaItem(BaseModel):
+    """单条规则元信息（前端 15 条独立 Toggle 渲染数据源）。"""
+    id: str
+    name: str
+    severity: str
+    category: Optional[str] = None
+
+
+class RulesResponse(BaseModel):
+    """GET/PUT /api/rules 响应：当前配置 + 可用规则清单。"""
+    config: RuleConfigOut
+    available_rules: list[RuleMetaItem]
+
+
+class QARequest(BaseModel):
+    """POST /api/qa/ask 请求体。"""
+    question: str = Field(min_length=1)
+    task_id: int
+    max_steps: int = Field(default=3, ge=1, le=5)
+
+
+class QAResponseOut(BaseModel):
+    """法务问答响应（QAResponse 的 JSON 化；steps 为 ReActStep.__dict__ 列表）。"""
+    answer: str
+    citations: list[str] = []
+    steps: list[dict] = []
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_estimate: float = 0.0
+
+
+class AuditLogOut(BaseModel):
+    """审计日志行（GET /api/audit/logs，T23 用）。"""
+    id: int
+    user_name: str
+    role: str
+    tenant_id: Optional[int] = None
+    action: str
+    target: Optional[str] = None
+    detail: Optional[str] = None
+    created_at: Optional[str] = None
