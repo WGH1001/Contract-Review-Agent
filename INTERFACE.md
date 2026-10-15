@@ -183,6 +183,32 @@ def seed_demo_data(session) -> dict:
 def init_db(database_url: str = None, seed: bool = True):
     """create_all 全部 6 表 +（seed=True）写种子，整体幂等，返回 Engine。"""
 
+# ── T20 backend/schemas.py + backend/worker.py（SSE 协议 = §4.6）──────
+# schemas.py：TaskProgressMessage 八字段按 §4.6 写死（task_id/status/
+#   current_step/step_status/progress/detail/elapsed_sec/error），另有
+#   TaskCreateRequest/FindingOut/TaskOut/TaskListResponse/TaskDetailResponse
+#   与五组枚举常量，全部在 stub 中完整定桩，T21 路由直接复用。
+# worker.py（函数体由 Gemini 实现）：
+_step_to_progress(step_name: str, step_status: str) -> int
+    """(current_step, step_status) → 0~100 线性映射（完成步+半步折算，REPORT done=100）。"""
+
+class ProgressBroadcaster:
+    """线程安全 SSE 事件总线：subscribe(task_id)->Queue / unsubscribe /
+    publish(task_id, TaskProgressMessage)（无订阅者仅更新 latest）/ latest(task_id)。"""
+
+class TaskWorker:
+    """线程池队列 + 调度 + 持久化 + 广播：
+    submit_task(task_id, file_path, mode='rules', tenant_db_id=None,
+                tenant_code='default', disabled_rule_ids=None, preprocess=False)
+    submit_batch(specs: list[dict]) -> list[int]
+    _execute_task(...)  # 线程体：DB running→run_review(on_step→广播+落 current_step)
+                        # →findings 经 apply_feedback 分级入库→done/failed
+    wait_all(timeout=60) -> bool   # 测试辅助
+    shutdown(wait=True)"""
+
+def get_worker(session_factory=None, max_workers: int = 4) -> TaskWorker:
+    """模块级单例（FastAPI 多路由共享）；reset_worker() 供测试 teardown。"""
+
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。

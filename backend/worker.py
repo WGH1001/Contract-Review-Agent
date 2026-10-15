@@ -1,0 +1,462 @@
+# -*- coding: utf-8 -*-
+"""T20 · 异步任务队列 + SSE 实时进度广播器（彻底替代 Streamlit Monkey-Patch）。
+
+定位（HANDOVER_V2.md 第二节 ④ 层与 W6 Day 7）：
+    1. 后台线程池任务队列：上传秒回 task_id，审查在后台线程执行
+       （本地默认 ThreadPoolExecutor，生产可经配置切换 Celery/ARQ——
+       本卡只交付线程池实现，接口预留切换点）；
+    2. 批量审查并发调度（15 份语料一键入队）；
+    3. SSE 状态机实时广播：orchestrator 的 on_step 回调 → §4.6 标准
+       TaskProgressMessage 帧 → 线程安全事件总线 → 前端 EventSource；
+       同时把任务状态与 findings 持久化到数据库（T19 表）。
+
+线程模型：
+    - worker 线程：执行 run_review（同步阻塞），on_step 回调发生在
+      worker 线程 → 通过加锁的 dict[task_id, list[Queue]] 广播；
+    - SSE 端点（T21）：每订阅者一个 queue.Queue，worker publish 时 put_nowait；
+    - DB 写入：worker 线程内开独立 Session（SessionLocal，WAL 已允许并发）。
+
+设计红线：
+    ★ SSE 帧结构 100% 走 backend.schemas.TaskProgressMessage（§4.6 协议）；
+    ★ progress 单调不回退（按 CURRENT_STEPS 步数线性映射，REPORT done = 100）；
+    ★ 执行器失败绝不静默：DB status='failed' + error_msg + SSE failed 帧；
+    ★ 评测口径零污染延续：run_review 的原始结果不经记忆抑制，分级
+      （active/suppressed）只在 findings 入库时做（core.feedback.
+      apply_feedback 按 tenant_id），stats 原始口径不受影响；
+    ★ 模块级单例 get_worker()：FastAPI 多路由共享同一 worker 与总线。
+"""
+from concurrent.futures import ThreadPoolExecutor
+import queue
+import threading
+import time
+from typing import Optional
+
+from backend.database import get_session_factory
+from backend.models import ReviewFinding, ReviewTask, Tenant
+from backend.schemas import (
+    CURRENT_STEPS,
+    STEP_STATUSES,
+    TASK_STATUSES,
+    TaskProgressMessage,
+)
+from core.feedback import apply_feedback
+from core.orchestrator import run_review
+
+# progress 线性映射基准：共 len(CURRENT_STEPS) 步，REPORT done 时=100
+_PROGRESS_DENOM = len(CURRENT_STEPS)
+
+
+def _step_to_progress(step_name: str, step_status: str) -> int:
+    """按 §4.6 把 (current_step, step_status) 线性映射为 0~100 总进度（写死口径）：
+    完成 i 步 + 当前步状态折算（running=半步，done=整步，waiting/skipped 不计），
+    上限 100、单调不回退由调用方 TaskWorker 保证。"""
+    if step_name not in CURRENT_STEPS:
+        return 0
+    idx = CURRENT_STEPS.index(step_name)
+    if step_status == 'done':
+        if step_name == 'REPORT':
+            return 100
+        completed = idx + 1.0
+    elif step_status == 'running':
+        completed = idx + 0.5
+    else:
+        # waiting / skipped / failed 不计当前步增量
+        completed = float(idx)
+    pct = int(round(completed / _PROGRESS_DENOM * 100))
+    return max(0, min(100, pct))
+
+
+class ProgressBroadcaster:
+    """线程安全 SSE 事件总线：task_id → 订阅者队列集合。"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._subscribers: dict[int, set] = {}
+        self._latest: dict[int, TaskProgressMessage] = {}   # 各任务最新帧（断线重放/轮询兜底）
+
+    def subscribe(self, task_id: int) -> queue.Queue:
+        """注册一个订阅者队列并立即返回；调用方负责 finally unsubscribe。"""
+        q: queue.Queue = queue.Queue(maxsize=256)
+        tid = int(task_id)
+        with self._lock:
+            if tid not in self._subscribers:
+                self._subscribers[tid] = set()
+            self._subscribers[tid].add(q)
+        return q
+
+    def unsubscribe(self, task_id: int, q: queue.Queue) -> None:
+        """注销订阅者（不存在时静默）。"""
+        tid = int(task_id)
+        with self._lock:
+            subs = self._subscribers.get(tid)
+            if subs is not None:
+                subs.discard(q)
+                if not subs:
+                    self._subscribers.pop(tid, None)
+
+    def publish(self, task_id: int, message: TaskProgressMessage) -> None:
+        """向该 task_id 的全部订阅者 put_nowait 广播，并更新 _latest；
+        无订阅者时仅更新 _latest（审查先于前端连接启动是常态）。"""
+        if not isinstance(message, TaskProgressMessage):
+            message = TaskProgressMessage.model_validate(message)
+        tid = int(task_id)
+        with self._lock:
+            self._latest[tid] = message
+            subs_snapshot = list(self._subscribers.get(tid, ()))
+        for q in subs_snapshot:
+            try:
+                q.put_nowait(message)
+            except queue.Full:
+                pass
+
+    def latest(self, task_id: int) -> Optional[TaskProgressMessage]:
+        """返回该任务最新一帧（无则 None），供 SSE 连接建立时立即补发。"""
+        with self._lock:
+            return self._latest.get(int(task_id))
+
+
+class TaskWorker:
+    """后台任务队列 + 并发调度器 + 状态持久化 + SSE 广播。"""
+
+    def __init__(self, session_factory=None, max_workers: int = 4,
+                 broadcaster: ProgressBroadcaster = None):
+        """session_factory=None 时用 backend.database.get_session_factory()；
+        broadcaster=None 时自建。max_workers 为线程池大小（本地默认 4）。"""
+        # 生产环境可经配置切换 Celery / ARQ 分布式队列；本地默认使用内置线程池执行器
+        self.session_factory = session_factory or get_session_factory()
+        self.max_workers = max(1, int(max_workers or 4))
+        self.broadcaster = broadcaster if broadcaster is not None else ProgressBroadcaster()
+
+        self._executor = ThreadPoolExecutor(
+            max_workers=self.max_workers,
+            thread_name_prefix='contract_worker',
+        )
+        self._lock = threading.Condition(threading.Lock())
+        self._in_flight: set[int] = set()          # 当前排队或执行中的 task_id 去重集
+        self._completed_ids: set[int] = set()      # 已完成（done）的 task_id 幂等保护集
+        self._max_progress: dict[int, int] = {}    # task_id -> 已发出的最大 progress（单调不回退）
+        self._shutdown = False
+
+    def submit_task(self, task_id: int, file_path: str, mode: str = 'rules',
+                    tenant_db_id: int = None, tenant_code: str = 'default',
+                    disabled_rule_ids: list = None, preprocess: bool = False) -> None:
+        """把一个已建档（DB 行已存在，status='pending'）的任务入队执行。"""
+        tid = int(task_id)
+        with self._lock:
+            if self._shutdown:
+                return
+            if tid in self._in_flight or tid in self._completed_ids:
+                return
+            self._in_flight.add(tid)
+            self._max_progress.setdefault(tid, 0)
+
+        eff_mode = mode if mode in ('rules', 'llm') else 'rules'
+        eff_tenant_code = (
+            tenant_code.strip()
+            if (isinstance(tenant_code, str) and tenant_code.strip())
+            else 'default'
+        )
+        eff_disabled = list(disabled_rule_ids) if disabled_rule_ids else None
+
+        try:
+            self._executor.submit(
+                self._execute_task,
+                tid,
+                file_path,
+                eff_mode,
+                eff_tenant_code,
+                eff_disabled,
+                bool(preprocess),
+            )
+        except Exception:
+            with self._lock:
+                self._in_flight.discard(tid)
+                self._lock.notify_all()
+            raise
+
+    def submit_batch(self, specs: list[dict]) -> list[int]:
+        """批量入队（T21 批量审查用）：specs 每项为 submit_task 的关键字参数
+        （task_id/file_path/mode/...），返回实际入队的 task_id 列表。"""
+        if not specs:
+            return []
+        submitted_ids: list[int] = []
+        for spec in specs:
+            if not isinstance(spec, dict) or 'task_id' not in spec or 'file_path' not in spec:
+                continue
+            tid = int(spec['task_id'])
+            with self._lock:
+                already_active = (
+                    self._shutdown
+                    or tid in self._in_flight
+                    or tid in self._completed_ids
+                )
+            if already_active:
+                continue
+            self.submit_task(
+                task_id=tid,
+                file_path=spec['file_path'],
+                mode=spec.get('mode', 'rules'),
+                tenant_db_id=spec.get('tenant_db_id'),
+                tenant_code=spec.get('tenant_code', 'default'),
+                disabled_rule_ids=spec.get('disabled_rule_ids'),
+                preprocess=bool(spec.get('preprocess', False)),
+            )
+            submitted_ids.append(tid)
+        return submitted_ids
+
+    def _next_monotonic_progress(self, task_id: int, raw_progress: int) -> int:
+        """确保同一 task_id 的 progress 严格单调不回退（0~100）。"""
+        clamped = max(0, min(100, int(raw_progress)))
+        with self._lock:
+            prev = self._max_progress.get(task_id, 0)
+            curr = max(prev, clamped)
+            self._max_progress[task_id] = curr
+            return curr
+
+    def _update_task_step_in_db(self, task_id: int, status: str, current_step: Optional[str]) -> None:
+        """使用独立短 Session 更新 ReviewTask 的 status 与 current_step。"""
+        session = self.session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is not None:
+                task.status = status
+                if current_step is not None:
+                    task.current_step = current_step
+                session.commit()
+        except Exception:
+            session.rollback()
+        finally:
+            session.close()
+
+    def _execute_task(self, task_id: int, file_path: str, mode: str,
+                      tenant_code: str, disabled_rule_ids: list,
+                      preprocess: bool) -> None:
+        """线程体（在 worker 线程执行，绝不向调用方抛异常）。"""
+        last_step_holder = {'step': 'PARSE', 'elapsed': 0.0}
+
+        def _on_step(step_name: str, step_status: str, detail: str, elapsed: float):
+            valid_step = step_name if step_name in CURRENT_STEPS else last_step_holder['step']
+            valid_step_status = step_status if step_status in STEP_STATUSES else 'running'
+            last_step_holder['step'] = valid_step
+            last_step_holder['elapsed'] = round(float(elapsed or 0.0), 2)
+
+            raw_prog = _step_to_progress(valid_step, valid_step_status)
+            mono_prog = self._next_monotonic_progress(task_id, raw_prog)
+
+            # 更新 DB current_step（每步一次短事务写）
+            self._update_task_step_in_db(task_id, status='running', current_step=valid_step)
+
+            # 注意：on_step 出现 step_status=='failed' 时，最终 task 级 failed 帧由外层 except 统一发送，
+            # 或者在此发送 running/failed 过渡帧；为保证收帧序列干净且与规格 ②/⑤ 完全对齐：
+            if valid_step_status == 'failed':
+                return
+
+            frame = TaskProgressMessage(
+                task_id=task_id,
+                status='running',
+                current_step=valid_step,
+                step_status=valid_step_status,
+                progress=mono_prog,
+                detail=str(detail or ''),
+                elapsed_sec=last_step_holder['elapsed'],
+                error=None,
+            )
+            self.broadcaster.publish(task_id, frame)
+
+        try:
+            # a. 标记 DB status='running'；若任务在 DB 中已是 done 则幂等跳过
+            session = self.session_factory()
+            try:
+                task_row = session.query(ReviewTask).filter_by(id=task_id).first()
+                if task_row is not None and task_row.status == 'done':
+                    with self._lock:
+                        self._completed_ids.add(task_id)
+                    return
+                if task_row is not None:
+                    task_row.status = 'running'
+                    if not task_row.tenant_id:
+                        pass
+                    # 若调用方未传具体 tenant_code（仍为 'default'），尝试从关联 Tenant 读取 code
+                    if tenant_code == 'default' and task_row.tenant is not None and task_row.tenant.code:
+                        tenant_code = task_row.tenant.code
+                    session.commit()
+            except Exception:
+                session.rollback()
+            finally:
+                session.close()
+
+            # b. 调用 core.orchestrator.run_review
+            result = run_review(
+                file_path=file_path,
+                use_llm=(mode == 'llm'),
+                on_step=_on_step,
+                preprocess=preprocess,
+                tenant_id=tenant_code,
+                disabled_rule_ids=disabled_rule_ids,
+            )
+
+            # c. 成功：按 tenant_code 调用 apply_feedback 分级后写入 ReviewFinding
+            active_list, suppressed_list = apply_feedback(
+                list(result.findings or []),
+                tenant_id=tenant_code,
+            )
+
+            finding_rows_data = []
+            for f in active_list:
+                finding_rows_data.append((f, 'active'))
+            for f in suppressed_list:
+                finding_rows_data.append((f, 'suppressed'))
+
+            # 保持原 severity/pos 排序顺序
+            sev_rank = {'high': 0, 'medium': 1, 'low': 2}
+            finding_rows_data.sort(
+                key=lambda pair: (sev_rank.get(getattr(pair[0], 'severity', 'low'), 3), getattr(pair[0], 'pos', -1))
+            )
+
+            h_cnt = sum(1 for f, _ in finding_rows_data if getattr(f, 'severity', '') == 'high')
+            m_cnt = sum(1 for f, _ in finding_rows_data if getattr(f, 'severity', '') == 'medium')
+            l_cnt = sum(1 for f, _ in finding_rows_data if getattr(f, 'severity', '') == 'low')
+
+            stats = result.stats or {}
+            total_elapsed = float(stats.get('elapsed_sec', last_step_holder['elapsed']) or 0.0)
+
+            session = self.session_factory()
+            try:
+                task_row = session.query(ReviewTask).filter_by(id=task_id).first()
+                if task_row is not None:
+                    # 清理可能残留的旧 findings（确保幂等不翻倍）
+                    session.query(ReviewFinding).filter_by(task_id=task_id).delete()
+                    for f, f_status in finding_rows_data:
+                        rf = ReviewFinding(
+                            task_id=task_id,
+                            rule_id=str(getattr(f, 'rule_id', '') or ''),
+                            rule_name=str(getattr(f, 'rule_name', '') or ''),
+                            severity=str(getattr(f, 'severity', 'low') or 'low'),
+                            category=getattr(f, 'category', None),
+                            legal_basis=getattr(f, 'legal_basis', None),
+                            clause_no=getattr(f, 'clause_no', None),
+                            quote=getattr(f, 'quote', None),
+                            message=str(getattr(f, 'message', '') or ''),
+                            suggestion=getattr(f, 'suggestion', None),
+                            pos=int(getattr(f, 'pos', -1) if getattr(f, 'pos', None) is not None else -1),
+                            status=f_status,
+                        )
+                        session.add(rf)
+
+                    task_row.status = 'done'
+                    task_row.current_step = 'REPORT'
+                    task_row.pages = int(stats.get('pages', 1) or 1)
+                    task_row.chars = int(stats.get('chars', 0) or 0)
+                    task_row.high_count = h_cnt
+                    task_row.medium_count = m_cnt
+                    task_row.low_count = l_cnt
+                    task_row.cost = float(stats.get('cost', 0.0) or 0.0)
+                    task_row.elapsed_sec = total_elapsed
+                    task_row.error_msg = None
+                    session.commit()
+            except Exception:
+                session.rollback()
+                raise
+            finally:
+                session.close()
+
+            with self._lock:
+                self._completed_ids.add(task_id)
+                self._max_progress[task_id] = 100
+
+            done_frame = TaskProgressMessage(
+                task_id=task_id,
+                status='done',
+                current_step='REPORT',
+                step_status='done',
+                progress=100,
+                detail=f'审查完成：共发现 {len(finding_rows_data)} 处风险（高危 {h_cnt} / 中危 {m_cnt} / 低危 {l_cnt}）',
+                elapsed_sec=round(total_elapsed, 2),
+                error=None,
+            )
+            self.broadcaster.publish(task_id, done_frame)
+
+        except Exception as e:
+            err_text = str(e) or '审查执行过程中发生未知错误'
+            failed_step = last_step_holder['step'] if last_step_holder['step'] in CURRENT_STEPS else 'PARSE'
+            curr_prog = self._next_monotonic_progress(
+                task_id, _step_to_progress(failed_step, 'failed')
+            )
+
+            session = self.session_factory()
+            try:
+                task_row = session.query(ReviewTask).filter_by(id=task_id).first()
+                if task_row is not None:
+                    task_row.status = 'failed'
+                    task_row.current_step = failed_step
+                    task_row.error_msg = err_text
+                    task_row.elapsed_sec = last_step_holder['elapsed']
+                    session.commit()
+            except Exception:
+                session.rollback()
+            finally:
+                session.close()
+
+            failed_frame = TaskProgressMessage(
+                task_id=task_id,
+                status='failed',
+                current_step=failed_step,
+                step_status='failed',
+                progress=curr_prog,
+                detail=f'审查中断：{err_text}',
+                elapsed_sec=last_step_holder['elapsed'],
+                error=err_text,
+            )
+            self.broadcaster.publish(task_id, failed_frame)
+
+        finally:
+            with self._lock:
+                self._in_flight.discard(task_id)
+                self._lock.notify_all()
+
+    def wait_all(self, timeout: float = 60.0) -> bool:
+        """测试辅助：阻塞等待队列清空且全部在途任务结束，超时返回 False。"""
+        deadline = time.monotonic() + float(timeout)
+        with self._lock:
+            while self._in_flight:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._lock.wait(timeout=min(0.1, remaining))
+            return True
+
+    def shutdown(self, wait: bool = True) -> None:
+        """优雅停机：不再接受新任务，等待在途任务完成（wait=True）后关线程池。"""
+        with self._lock:
+            self._shutdown = True
+        if wait:
+            self.wait_all(timeout=30.0)
+        self._executor.shutdown(wait=wait)
+
+
+# 模块级单例（FastAPI 多路由共享同一 worker 与广播总线；测试可重置）
+_worker_singleton: Optional[TaskWorker] = None
+_worker_lock = threading.Lock()
+
+
+def get_worker(session_factory=None, max_workers: int = 4) -> TaskWorker:
+    """返回模块级 TaskWorker 单例（首次调用时创建并启动）；测试如需隔离，
+    可直接构造新 TaskWorker 实例并用 reset_worker 清理单例。"""
+    global _worker_singleton
+    with _worker_lock:
+        if _worker_singleton is None:
+            _worker_singleton = TaskWorker(
+                session_factory=session_factory,
+                max_workers=max_workers,
+            )
+        return _worker_singleton
+
+
+def reset_worker() -> None:
+    """关闭并清空单例（测试 teardown 用；生产不调用）。"""
+    global _worker_singleton
+    with _worker_lock:
+        old = _worker_singleton
+        _worker_singleton = None
+    if old is not None:
+        old.shutdown(wait=True)
