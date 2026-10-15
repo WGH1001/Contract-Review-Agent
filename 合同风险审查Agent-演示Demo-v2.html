@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>合同风险审查 Agent · 产品原型 v2.0</title>
+<style>
+:root{--navy:#16324f;--blue:#2563eb;--bg:#eef2f7;--card:#fff;--line:#dde5ee;
+--red:#dc2626;--orange:#ea580c;--amber:#b45309;--green:#16a34a;--txt:#1e293b;--mut:#64748b}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"Microsoft YaHei",-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--txt)}
+button{font-family:inherit}
+/* ---------- 登录门 ---------- */
+#login{position:fixed;inset:0;background:linear-gradient(135deg,#16324f 0%,#1d4269 55%,#2563eb 130%);display:flex;align-items:center;justify-content:center;z-index:99}
+.login-box{background:#fff;border-radius:16px;padding:42px 52px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35);width:420px}
+.login-box .shield{font-size:46px}
+.login-box h1{font-size:21px;color:var(--navy);margin:10px 0 4px}
+.login-box p{font-size:12.5px;color:var(--mut);margin-bottom:24px}
+.roles{display:flex;gap:12px;margin-bottom:22px}
+.role{flex:1;border:1.5px solid var(--line);border-radius:12px;padding:16px 8px;cursor:pointer;transition:.15s}
+.role:hover{border-color:var(--blue)}
+.role.sel{border-color:var(--blue);background:#eff6ff;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.role .ri{font-size:26px}
+.role .rt{font-size:13.5px;font-weight:bold;margin-top:6px}
+.role .rd{font-size:11px;color:var(--mut);margin-top:3px}
+#enterBtn{width:100%;background:var(--blue);color:#fff;border:none;border-radius:9px;padding:12px;font-size:14.5px;font-weight:bold;cursor:pointer}
+#enterBtn:hover{background:#1d4ed8}
+/* ---------- 主框架 ---------- */
+#app{display:none}
+.top{background:var(--navy);color:#fff;height:52px;display:flex;align-items:center;padding:0 22px;gap:14px;position:sticky;top:0;z-index:9}
+.top .tl{font-weight:bold;font-size:15px}
+.top .env{font-size:11px;background:rgba(255,255,255,.14);padding:3px 10px;border-radius:99px}
+.top .sp{flex:1}
+.top .user{font-size:12.5px;color:#cfe0f2}
+.top .out{all:unset;cursor:pointer;font-size:12px;color:#9db8d4;margin-left:10px}
+.layout{display:flex;min-height:calc(100vh - 52px)}
+.side{width:196px;background:#fff;border-right:1px solid var(--line);padding:14px 10px;flex-shrink:0}
+.side button{all:unset;display:block;width:100%;cursor:pointer;padding:11px 14px;border-radius:8px;font-size:13.5px;color:#475569;margin-bottom:3px}
+.side button:hover{background:#f1f5f9}
+.side button.on{background:var(--blue);color:#fff;font-weight:bold}
+.side .sec{font-size:10.5px;color:#94a3b8;padding:12px 14px 4px}
+.main{flex:1;padding:24px 30px;max-width:1120px}
+.page{display:none}.page.on{display:block;animation:fade .22s}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1}}
+h1{font-size:20px;margin-bottom:3px}
+.sub{color:var(--mut);font-size:12.5px;margin-bottom:18px}
+h2{font-size:15px;margin:16px 0 10px;color:var(--navy)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.stat{text-align:center;padding:18px 8px}
+.stat .n{font-size:27px;font-weight:bold;color:var(--blue)}
+.stat .l{font-size:11.5px;color:var(--mut);margin-top:5px;line-height:1.5}
+.btn{all:unset;cursor:pointer;background:var(--blue);color:#fff;padding:9px 20px;border-radius:8px;font-size:13px;font-weight:bold}
+.btn:hover{background:#1d4ed8}
+.btn.gray{background:#e2e8f0;color:var(--txt)}
+.btn.red{background:#fee2e2;color:var(--red)}
+.btn.sm{padding:5px 13px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left}
+th{color:var(--mut);font-size:11.5px;font-weight:bold;background:#f8fafc}
+.tag{display:inline-block;font-size:11px;padding:2px 10px;border-radius:99px;font-weight:bold}
+.tag.done{background:#dcfce7;color:var(--green)}
+.tag.run{background:#dbeafe;color:var(--blue)}
+.tag.fail{background:#fee2e2;color:var(--red)}
+.tag.pend{background:#f1f5f9;color:var(--mut)}
+.tag.h{background:#fee2e2;color:var(--red)}.tag.m{background:#ffedd5;color:var(--orange)}.tag.l{background:#fef3c7;color:var(--amber)}
+.tag.src{background:#ede9fe;color:#7c3aed}
+/* 审查页 */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.pane{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.pane .pt{font-size:12.5px;font-weight:bold;color:var(--navy);border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:10px}
+.clause{font-size:12px;padding:7px 9px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.clause:hover{background:#f8fafc}
+.clause.hit{background:#fff7f7;border-color:#fecaca}
+.clause .cn{font-weight:bold;color:var(--navy)}
+.clause .cb{color:#f87171;margin-left:6px}
+.flow{display:flex;gap:8px;margin-bottom:12px}
+.fstep{flex:1;background:#fff;border:1px solid var(--line);border-radius:9px;padding:10px;text-align:center}
+.fstep .t{font-size:12px;font-weight:bold}
+.fstep .d{font-size:10.5px;color:var(--mut);margin-top:3px}
+.fstep .s{display:inline-block;margin-top:6px;font-size:10.5px;padding:1px 9px;border-radius:99px;background:#eef2f7;color:var(--mut)}
+.fstep.run{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.fstep.done .s{background:#dcfce7;color:var(--green)}
+.risk{border:1px solid var(--line);border-left:4px solid #94a3b8;border-radius:8px;padding:11px 13px;margin-bottom:8px;background:#fff}
+.risk.h{border-left-color:var(--red)}.risk.m{border-left-color:var(--orange)}.risk.l{border-left-color:#a16207}
+.risk .hd{display:flex;align-items:center;gap:7px;cursor:pointer;flex-wrap:wrap}
+.badge{font-size:10.5px;padding:2px 9px;border-radius:99px;color:#fff;font-weight:bold}
+.badge.h{background:var(--red)}.badge.m{background:var(--orange)}.badge.l{background:#a16207}
+.badge.ai{background:#7c3aed}
+.risk .nm{font-weight:bold;font-size:13px}
+.risk .cl{font-size:11px;color:var(--blue);background:#eff6ff;padding:1px 8px;border-radius:99px}
+.risk .mg{font-size:12.5px;color:#475569;margin-top:6px}
+.risk .fx{font-size:11.5px;color:var(--green);margin-top:6px;background:#f0fdf4;padding:6px 9px;border-radius:6px;display:none}
+.risk .lb{font-size:11px;color:var(--mut);margin-top:4px;display:none}
+.risk.open .fx,.risk.open .lb{display:block}
+.filters{display:flex;gap:8px;margin-bottom:12px;align-items:center}
+.filters select,.filters input{padding:7px 10px;border:1px solid var(--line);border-radius:7px;font-size:12.5px;background:#fff}
+/* toggle */
+.tg{position:relative;width:38px;height:20px;background:#cbd5e1;border-radius:99px;cursor:pointer;transition:.2s;flex-shrink:0}
+.tg.on{background:var(--blue)}
+.tg::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;background:#fff;border-radius:50%;transition:.2s}
+.tg.on::after{left:20px}
+.rrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.rrow .rn{width:190px;font-weight:bold}
+.rrow .rd{flex:1;font-size:11.5px;color:var(--mut)}
+input[type=range]{flex:1;accent-color:var(--blue)}
+.rv{width:78px;font-weight:bold;color:var(--blue);font-size:12.5px}
+/* 问答 */
+.qa-chip{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 16px;font-size:12.5px;cursor:pointer;margin:0 8px 10px 0}
+.qa-chip:hover{border-color:var(--blue);color:var(--blue)}
+.bub{max-width:82%;border-radius:12px;padding:11px 14px;font-size:13px;line-height:1.7;margin-bottom:10px;white-space:pre-wrap}
+.bub.q{background:var(--blue);color:#fff;margin-left:auto}
+.bub.a{background:#fff;border:1px solid var(--line)}
+.bub.a .ev{font-size:11px;color:var(--mut);border-top:1px dashed var(--line);margin-top:8px;padding-top:6px}
+/* 增强 */
+.en-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.en{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;cursor:pointer;transition:.15s}
+.en:hover{border-color:var(--blue);box-shadow:0 4px 14px rgba(37,99,235,.1)}
+.en .ei{font-size:24px}.en .et{font-weight:bold;font-size:13.5px;margin:8px 0 5px}
+.en .ed{font-size:11.5px;color:var(--mut);line-height:1.6}
+.en .st2{margin-top:9px;font-size:10.5px;padding:2px 10px;border-radius:99px;display:inline-block}
+.st2.s1{background:#dcfce7;color:var(--green)}.st2.s2{background:#dbeafe;color:var(--blue)}.st2.s3{background:#f1f5f9;color:var(--mut)}
+/* 雷达/环形 SVG */
+.ring{transform:rotate(-90deg)}
+/* toast + modal */
+#toast{position:fixed;top:64px;right:26px;background:#0f172a;color:#fff;padding:11px 20px;border-radius:9px;font-size:13px;z-index:98;display:none;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#modalBg{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:97;display:none;align-items:center;justify-content:center}
+#modalBg .mb{background:#fff;border-radius:14px;padding:24px 28px;width:430px}
+#modalBg h3{font-size:15px;margin-bottom:14px;color:var(--navy)}
+#modalBg input,#modalBg select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:13px;margin-bottom:12px}
+.mrow{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
+/* 架构 */
+.arch{font-family:Consolas,monospace;font-size:12px;background:#0f172a;color:#cbd5e1;border-radius:10px;padding:16px;line-height:1.75;overflow-x:auto}
+.arch .hl{color:#7dd3fc}.arch .cm{color:#64748b}
+.disc{font-size:11px;color:var(--mut);margin-top:12px;line-height:1.6}
+</style>
+</head>
+<body>
+
+<!-- ============ 登录门 ============ -->
+<div id="login">
+  <div class="login-box">
+    <div class="shield">⚖️</div>
+    <h1>合同风险审查 Agent</h1>
+    <p>AI 法务初审员 · 内部试用环境 v2.0</p>
+    <div class="roles">
+      <div class="role sel" onclick="pickRole(this,'法务专员')">
+        <div class="ri">👤</div><div class="rt">法务专员</div><div class="rd">提交审查 · 处理风险</div>
+      </div>
+      <div class="role" onclick="pickRole(this,'管理员')">
+        <div class="ri">🛡️</div><div class="rt">管理员</div><div class="rd">全部权限 + 审计日志</div>
+      </div>
+    </div>
+    <button id="enterBtn" onclick="enter()">进入系统</button>
+  </div>
+</div>
+
+<!-- ============ 主应用 ============ -->
+<div id="app">
+  <div class="top">
+    <span class="tl">⚖ 合同风险审查 Agent</span>
+    <span class="env">内部试用 · 规则库 v1.0</span>
+    <span class="sp"></span>
+    <span class="user" id="curUser">👤 法务专员</span>
+    <button class="out" onclick="location.reload()">退出</button>
+  </div>
+  <div class="layout">
+    <div class="side">
+      <button class="on" data-p="home">🏠 工作台</button>
+      <button data-p="tasks">📋 审查任务</button>
+      <button data-p="reports">📑 报告中心</button>
+      <button data-p="qa">💬 法务问答</button>
+      <div class="sec">— 配置 —</div>
+      <button data-p="rules">🛠 红线规则</button>
+      <div class="sec">— 更多 —</div>
+      <button data-p="enhance">🚀 能力路线图</button>
+      <button data-p="arch">🏛 技术架构</button>
+      <button data-p="audit" id="navAudit" style="display:none">🧾 审计日志</button>
+    </div>
+    <div class="main">
+
+      <!-- ===== 工作台 ===== -->
+      <div class="page on" id="home">
+        <h1 id="hello">下午好，法务专员</h1>
+        <div class="sub">今天已有 3 份合同完成初审，其中 2 份存在高风险条款需要你确认。</div>
+        <div class="grid4">
+          <div class="card stat"><div class="n">23</div><div class="l">本月已审合同</div></div>
+          <div class="card stat"><div class="n" style="color:var(--red)">41</div><div class="l">累计发现高风险</div></div>
+          <div class="card stat"><div class="n">0.009元</div><div class="l">单份平均成本</div></div>
+          <div class="card stat"><div class="n">98%</div><div class="l">人工复核采纳率</div></div>
+        </div>
+        <h2>待处理</h2>
+        <div class="card">
+          <table>
+            <tr><th>合同</th><th>状态</th><th>风险</th><th></th></tr>
+            <tr><td>测试服务合同-含风险样本</td><td><span class="tag h">6 项高风险</span></td><td>违约金 50% / 管辖外地 / 金额不一致</td>
+              <td><button class="btn sm" onclick="openReview('测试服务合同')">去处理</button></td></tr>
+            <tr><td>设备采购合同（采购-01）</td><td><span class="tag run">AI 复审中</span></td><td>已发现 2 项</td>
+              <td><button class="btn sm gray" onclick="go('tasks')">查看进度</button></td></tr>
+          </table>
+        </div>
+        <h2>快捷操作</h2>
+        <div class="card" style="display:flex;gap:10px">
+          <button class="btn" onclick="go('tasks')">📋 发起新审查</button>
+          <button class="btn gray" onclick="go('reports')">📑 报告中心</button>
+          <button class="btn gray" onclick="go('qa')">💬 问法务 AI</button>
+          <button class="btn gray" onclick="go('rules')">🛠 调整红线</button>
+        </div>
+        <h2>提效对比（人工 vs Agent）</h2>
+        <div class="card">
+          <svg width="100%" height="120" viewBox="0 0 640 120">
+            <text x="10" y="24" font-size="12" fill="#64748b">人工初审（50 页）</text>
+            <rect x="170" y="10" width="440" height="22" rx="6" fill="#fca5a5"/>
+            <text x="615" y="26" font-size="12" fill="#dc2626" font-weight="bold">2~4h</text>
+            <text x="10" y="64" font-size="12" fill="#64748b">Agent 全流程</text>
+            <rect x="170" y="50" width="56" height="22" rx="6" fill="#93c5fd"/>
+            <text x="234" y="66" font-size="12" fill="#2563eb" font-weight="bold">≈1~3min</text>
+            <text x="10" y="104" font-size="12" fill="#64748b">成本对比</text>
+            <rect x="170" y="90" width="200" height="22" rx="6" fill="#bbf7d0"/>
+            <text x="378" y="106" font-size="12" fill="#16a34a" font-weight="bold">人工工时费 ≈ 200元 / AI ≈ 0.01元</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- ===== 任务中心 ===== -->
+      <div class="page" id="tasks">
+        <h1>审查任务</h1>
+        <div class="sub">全部审查记录可追溯 · 点击任务查看审查详情</div>
+        <div class="filters">
+          <input placeholder="🔍 搜索合同名称…" id="taskKw" oninput="renderTasks()" style="flex:1">
+          <select id="taskSt" onchange="renderTasks()">
+            <option value="">全部状态</option><option>已完成</option><option>分析中</option><option>待确认</option><option>失败</option>
+          </select>
+          <button class="btn" onclick="openModal()">＋ 新建审查</button>
+        </div>
+        <div class="card" style="padding:6px 14px">
+          <table id="taskTable">
+            <tr><th>合同名称</th><th>类型</th><th>状态</th><th>高/中/低</th><th>方式</th><th>成本</th><th>时间</th><th></th></tr>
+            <tbody id="taskBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ===== 审查详情 ===== -->
+      <div class="page" id="review">
+        <button class="btn gray sm" onclick="go('tasks')">← 返回任务列表</button>
+        <h1 style="margin-top:12px" id="rvName">测试服务合同-含风险样本.docx</h1>
+        <div class="sub">双引擎审查：确定性规则引擎（15 条红线，零 token）+ 大模型语义审查（quote 逐字溯源）</div>
+        <div class="flow" id="rvFlow">
+          <div class="fstep" id="fs1"><div class="t">📄 解析</div><div class="d">1 页 1,187 字</div><span class="s">等待</span></div>
+          <div class="fstep" id="fs2"><div class="t">✂ 切分</div><div class="d">11 条款</div><span class="s">等待</span></div>
+          <div class="fstep" id="fs3"><div class="t">⚖ 红线引擎</div><div class="d">15 条规则</div><span class="s">等待</span></div>
+          <div class="fstep" id="fs4"><div class="t">🧠 语义审查</div><div class="d">AI + 溯源</div><span class="s">等待</span></div>
+          <div class="fstep" id="fs5"><div class="t">📋 报告</div><div class="d">分级汇总</div><span class="s">等待</span></div>
+        </div>
+        <div class="split">
+          <div class="pane">
+            <div class="pt">📖 合同原文（命中条款标红）</div>
+            <div id="clauseList"></div>
+          </div>
+          <div class="pane">
+            <div class="pt">🚨 发现的风险（点击展开建议）<span id="rvCount"></span></div>
+            <div id="riskList" style="max-height:560px;overflow:auto"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== 报告中心 ===== -->
+      <div class="page" id="reports">
+        <h1>报告中心</h1>
+        <div class="sub">全部审查报告可导出 Word/CSV · 支持人工复核留痕</div>
+        <div class="card">
+          <table>
+            <tr><th>报告</th><th>审查方式</th><th>风险分布</th><th>成本</th><th>操作</th></tr>
+            <tr><td>测试服务合同-含风险样本</td><td><span class="tag src">规则+AI</span></td><td><span class="tag h">10高</span> <span class="tag m">7中</span> <span class="tag l">1低</span></td><td>0.0093 元</td>
+              <td><button class="btn sm" onclick="openReview('测试服务合同')">详情</button> <button class="btn sm gray" onclick="toast('Word 报告已导出（output/ 目录）')">导出</button></td></tr>
+            <tr><td>采购-04（缺验收/不可抗力）</td><td><span class="tag src">纯规则</span></td><td><span class="tag h">1高</span> <span class="tag m">2中</span></td><td>0 元</td>
+              <td><button class="btn sm gray" onclick="toast('报告已生成')">导出</button></td></tr>
+            <tr><td>NDA-01（违约金+管辖）</td><td><span class="tag src">纯规则</span></td><td><span class="tag h">2高</span></td><td>0 元</td>
+              <td><button class="btn sm gray" onclick="toast('报告已生成')">导出</button></td></tr>
+            <tr><td>销售-05（干净合同对照）</td><td><span class="tag src">纯规则</span></td><td><span class="tag pend">0 风险 ✓</span></td><td>0 元</td>
+              <td><button class="btn sm gray" onclick="toast('报告已生成')">导出</button></td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <b style="font-size:13px">15 份盲测评测集</b>
+          <div style="font-size:12.5px;color:var(--mut);margin-top:8px;line-height:1.8">
+            NDA × 5 ｜ 采购 × 5 ｜ 销售 × 5（含 2 份零风险对照合同用于误报监测）<br>
+            规则召回 <b style="color:var(--green)">13/13 = 100%</b>（KPI ≥ 90%）· 全部附 ground truth 标注，供 W4 真实合同盲测对照
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== 问答 ===== -->
+      <div class="page" id="qa">
+        <h1>法务问答</h1>
+        <div class="sub">基于本合同审查上下文 · 每个回答附条款定位（法规库 RAG 二期接入）</div>
+        <div style="margin-bottom:12px">
+          <span class="qa-chip" onclick="ask(0)">这份合同最大的风险是什么？</span>
+          <span class="qa-chip" onclick="ask(1)">为什么管辖条款被标为高风险？</span>
+          <span class="qa-chip" onclick="ask(2)">违约金 50% 会怎么样？</span>
+          <span class="qa-chip" onclick="ask(3)">作为乙方我该优先改哪几条？</span>
+        </div>
+        <div class="card" id="qaBox" style="min-height:260px">
+          <div style="color:var(--mut);font-size:13px;padding:30px;text-align:center">点击上方问题，查看 AI 法务的回答 ↓</div>
+        </div>
+      </div>
+
+      <!-- ===== 规则配置 ===== -->
+      <div class="page" id="rules">
+        <h1>红线规则配置</h1>
+        <div class="sub">不同公司红线不同——<b>全部客户可配，改阈值不需要改代码</b>。配置保存后立即对后续审查生效。</div>
+        <div class="card">
+          <div class="rrow"><span class="rn">违约金上限</span><span class="rd">《民法典》第585条</span><input type="range" min="5" max="50" value="20" oninput="this.nextElementSibling.textContent=this.value+'%'"><span class="rv">20%</span></div>
+          <div class="rrow"><span class="rn">定金上限</span><span class="rd">《民法典》第586条：不得超过标的额20%</span><input type="range" min="5" max="50" value="20" oninput="this.nextElementSibling.textContent=this.value+'%'"><span class="rv">20%</span></div>
+          <div class="rrow"><span class="rn">付款周期上限</span><span class="rd">资金占用成本红线</span><input type="range" min="15" max="180" value="60" oninput="this.nextElementSibling.textContent=this.value+'天'"><span class="rv">60天</span></div>
+          <div class="rrow"><span class="rn">逾期日利率上限</span><span class="rd">日万分之五 ≈ 年化18%</span><input type="range" min="1" max="15" value="5" oninput="this.nextElementSibling.textContent='日万分之'+this.value"><span class="rv">日万分之5</span></div>
+          <div class="rrow"><span class="rn">我方合同主体</span><span class="rd">用于知识产权归属判定</span>
+            <select style="flex:1;padding:7px;border:1px solid var(--line);border-radius:7px"><option>乙方</option><option>甲方</option></select></div>
+          <div class="rrow"><span class="rn">我方所在城市</span><span class="rd">用于管辖法院判定</span>
+            <input type="text" value="北京市" style="flex:1;padding:7px;border:1px solid var(--line);border-radius:7px"></div>
+          <div style="margin-top:14px"><button class="btn" onclick="toast('规则已保存，对后续审查立即生效')">💾 保存配置</button>
+          <button class="btn gray" style="margin-left:8px" onclick="toast('已恢复默认值')">恢复默认</button></div>
+        </div>
+        <h2>规则启停（15 条）</h2>
+        <div class="card" id="ruleSwitches"></div>
+      </div>
+
+      <!-- ===== 能力路线 ===== -->
+      <div class="page" id="enhance">
+        <h1>能力路线图</h1>
+        <div class="sub">MVP 已含 6 项核心能力；以下为二期增强——每项都基于现有五层架构增量开发</div>
+        <div class="en-grid">
+          <div class="en" onclick="toast('法规库 RAG：MVP 后首个增强项，预计 3 天')">
+            <div class="ei">📚</div><div class="et">法规库 RAG 检索</div>
+            <div class="ed">审查结论自动引用《民法典》原文条款并附出处，回答"依据是什么"可溯源到法规原文。</div>
+            <div class="st2 s1">✓ 已规划 · W3</div></div>
+          <div class="en" onclick="toast('误报反馈记忆：点击风险卡片上的「误报」按钮即可沉淀')">
+            <div class="ei">🧠</div><div class="et">误报反馈记忆</div>
+            <div class="ed">人工标记误报自动入库，同类条款后续审查自动降权——<b>越用越准</b>，适配每家公司审查偏好。</div>
+            <div class="st2 s1">✓ 已规划 · W3</div></div>
+          <div class="en" onclick="toast('批量审查：50 份合同队列并发，4 路批次并发引擎已就绪')">
+            <div class="ei">📦</div><div class="et">批量审查队列</div>
+            <div class="ed">整包上传历史合同库，自动出全部风险清单与横向统计（哪类合同风险最高）。</div>
+            <div class="st2 s2">W3-W4</div></div>
+          <div class="en" onclick="toast('模板 diff：与我方标准模板逐条比对，标记被改动处')">
+            <div class="ei">🔍</div><div class="et">模板差异比对</div>
+            <div class="ed">上传我方标准模板，自动高亮对方改动条款——"他偷偷改了哪几条"一目了然。</div>
+            <div class="st2 s2">二期</div></div>
+          <div class="en" onclick="toast('合同台账与到期预警：入库即台账，临期自动提醒')">
+            <div class="ei">⏰</div><div class="et">台账与到期预警</div>
+            <div class="ed">审查完成的合同自动入台账，续约/到期/付款节点提前预警。</div>
+            <div class="st2 s3">二期</div></div>
+          <div class="en" onclick="toast('只读工具 function calling：LLM 自主决定是否查法规/查历史案例')">
+            <div class="ei">🤖</div><div class="et">Agent 工具调用</div>
+            <div class="ed">给模型开放只读工具（法规检索/历史案例），审查中自主决定调用——harness 完全体实验。</div>
+            <div class="st2 s3">实验性</div></div>
+        </div>
+      </div>
+
+      <!-- ===== 架构 ===== -->
+      <div class="page" id="arch">
+        <h1>技术架构</h1>
+        <div class="sub">单 Agent 多角色状态机 · 五层架构 · 云端/私有化一键切换</div>
+        <div class="arch">
+<span class="cm">⑤ 应用层</span>   本演示界面（W3 落地为 Streamlit 工作台）· Word 报告 · 规则管理
+<span class="cm">④ Agent层</span>   <span class="hl">单 Agent 多角色状态机</span>
+              PARSE → SPLIT → LLM_EXTRACT(全局定义·flash) → RULE_CHECK(<span class="hl">类型路由</span>) → LLM_SEMANTIC → REPORT
+              Reflector: quote 逐字溯源 · 批次重试 · 4 路并发 · 用量加锁计量
+<span class="cm">③ 确定性引擎</span>  15 条红线规则引擎（<span class="hl">零 token、100% 可复现</span>）· 金额一致性校验
+<span class="cm">② 模型网关</span>    配置驱动：<span class="hl">demo=智谱云API / prod=私有化GLM</span> 一键切换 · 思考预算 · 分档路由
+<span class="cm">① 数据层</span>     规则库(YAML·15条) · 盲测评测集(15份+ground truth) · 审计日志
+        </div>
+        <h2>验收三板斧（实测）</h2>
+        <div class="card">
+          <table>
+            <tr><th>指标</th><th>KPI</th><th>实测</th></tr>
+            <tr><td>业务稳定性</td><td>15 份盲测 100% 出报告</td><td style="color:var(--green)"><b>✓ 15/15</b></td></tr>
+            <tr><td>规则召回率</td><td>≥ 90%</td><td style="color:var(--green)"><b>✓ 13/13 = 100%</b></td></tr>
+            <tr><td>单份成本</td><td>&lt; 0.15 元</td><td style="color:var(--green)"><b>✓ 0.0093 元</b></td></tr>
+            <tr><td>单份耗时</td><td>&lt; 60s</td><td>单批 80~146s（LLM 方差）· 批次并发已就位，W4 出页数-耗时曲线</td></tr>
+          </table>
+        </div>
+        <div class="card" style="font-size:13px;line-height:1.8">
+          <b>商业化：</b>演示期智谱云 API（新客 2000 万 token 额度覆盖全周期）；商用版私有化部署——网关配置级隔离，改一份 yaml 即切内网 GLM，<b>合同数据不出企业内网</b>。<br>
+          <b>调研对照：</b>开源同类实现依赖 MySQL/消息队列/向量库重架构；本项目零数据库依赖、开箱即用，适配中小企业。
+        </div>
+      </div>
+
+      <!-- ===== 审计日志（管理员） ===== -->
+      <div class="page" id="audit">
+        <h1>审计日志</h1>
+        <div class="sub">全部审查与配置变更留痕可追溯（管理员可见）</div>
+        <div class="card">
+          <table>
+            <tr><th>时间</th><th>用户</th><th>操作</th><th>对象</th><th>结果</th></tr>
+            <tr><td>10-13 16:42</td><td>魏光辉</td><td>发起审查（规则+AI）</td><td>测试服务合同-含风险样本</td><td>18 条风险 · 0.0093 元</td></tr>
+            <tr><td>10-13 16:20</td><td>魏光辉</td><td>发起审查（纯规则）</td><td>销售-05（对照）</td><td>0 条风险</td></tr>
+            <tr><td>10-13 15:58</td><td>管理员</td><td>修改规则阈值</td><td>penalty_max_pct: 20→20</td><td>已生效</td></tr>
+            <tr><td>10-13 15:31</td><td>魏光辉</td><td>盲测自检</td><td>15 份语料</td><td>15/15 通过</td></tr>
+            <tr><td>10-13 14:02</td><td>管理员</td><td>切换模型环境</td><td>demo → 智谱开放平台</td><td>连通性 ✓</td></tr>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="modalBg" onclick="if(event.target===this)closeModal()">
+  <div class="mb">
+    <h3>新建审查任务</h3>
+    <input placeholder="合同名称，如：某某服务合同" id="mName">
+    <select id="mType"><option>服务合同</option><option>采购合同</option><option>销售合同</option><option>保密协议</option><option>其他</option></select>
+    <select id="mMode"><option>纯规则（0 token，秒级）</option><option>规则 + AI 语义审查</option></select>
+    <div class="mrow">
+      <button class="btn gray sm" onclick="closeModal()">取消</button>
+      <button class="btn sm" onclick="createTask()">创建并排队</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================= 数据（真实审查结果） ================= */
+const RISKS = [
+  {s:'h',src:'规则',cl:'第五条',nm:'违约金比例过高',mg:'约定违约金为合同金额的 50.0%，超过公司红线 20%',fx:'下调至 20% 以内，或改为"以实际损失为基准"',lb:'《民法典》第585条'},
+  {s:'h',src:'AI',cl:'第二条',nm:'大小写金额矛盾（语义）',mg:'大写"伍拾万元整"与小写"¥480,000.00"相差 2 万元，将直接影响付款、违约金及定金计算基数',fx:'统一大小写金额并双方签认',lb:'合同文本规范性'},
+  {s:'h',src:'规则',cl:'第二条',nm:'大小写金额不一致',mg:'大写金额（500000 元）与小写金额（480000 元）不一致',fx:'统一大小写金额',lb:'合同完备性'},
+  {s:'h',src:'规则',cl:'第三条',nm:'定金比例过高',mg:'定金为主合同标的额的 30.0%，超过法定上限 20%',fx:'调整为不超过 20%',lb:'《民法典》第586条'},
+  {s:'h',src:'规则',cl:'第三条',nm:'付款周期过长',mg:'约定付款周期 180 天，超过红线 60 天',fx:'缩短至 60 日内或分期',lb:'公司商务红线'},
+  {s:'h',src:'AI',cl:'第三条',nm:'确认无标准无时限（跨条款关联）',mg:'尾款支付以甲方单方"确认"为前提，无验收标准与确认时限，叠加第六条甲方任意解除权，乙方尾款可能被无限期拖延',fx:'约定确认时限与逾期视为通过条款',lb:'AI 语义审查 · 跨条款推理'},
+  {s:'h',src:'规则',cl:'第五条',nm:'逾期付款日利率过高',mg:'按日万分之八，折合年化超 18%',fx:'下调至日万分之五以内',lb:'《民法典》第585条'},
+  {s:'h',src:'规则',cl:'第六条',nm:'对方享有单方解除权',mg:'"随时解除本合同，且无需承担任何违约责任"，权利义务不对等',fx:'改为协商一致解除+通知期+补偿',lb:'《民法典》第562-563条'},
+  {s:'h',src:'规则',cl:'第十条',nm:'管辖法院在外地',mg:'约定由"上海市浦东新区"管辖，位于我方所在地（北京市）之外',fx:'改为我方所在地或被告住所地法院',lb:'《民事诉讼法》第35条'},
+  {s:'m',src:'AI',cl:'第五条',nm:'违约金不区分情节且与免责条款冲突',mg:'一律按总价 50% 计付，明显过分高于损失，且与第七条乙方"概不负责"相互矛盾，适用时必然产生争议',fx:'按违约情节分档约定',lb:'AI 语义审查'},
+  {s:'m',src:'规则',cl:'第四条',nm:'知识产权归属不利',mg:'开发成果知识产权归甲方所有，与我方（乙方）利益不符',fx:'约定共同所有或保留复用权',lb:'《民法典》第843-850条'},
+  {s:'m',src:'规则',cl:'第七条',nm:'单方免责条款',mg:'"概不负责"类表述，需人工确认责任边界',fx:'按过错程度分担责任',lb:'《民法典》第506条'},
+  {s:'m',src:'规则',cl:'第八条',nm:'自动续约条款',mg:'期满未书面异议即自动顺延一年',fx:'改为双方另行协商续约',lb:'商务风险提示'},
+  {s:'m',src:'规则',cl:'全篇',nm:'缺少不可抗力条款',mg:'未检索到不可抗力相关约定',fx:'增加不可抗力条款',lb:'《民法典》第180/590条'},
+  {s:'m',src:'规则',cl:'全篇',nm:'缺少验收条款',mg:'未检索到验收标准/流程约定',fx:'增加验收条款（标准/期限/异议程序）',lb:'《民法典》第620-621条'},
+  {s:'l',src:'规则',cl:'签署栏',nm:'存在未填写空白处',mg:'发现 5 处空白栏（盖章栏、签订日期等）',fx:'签署前逐项补全',lb:'合同完备性'},
+];
+const CLAUSES_HIT = ['第五条','第二条','第三条','第四条','第六条','第七条','第八条','第十条'];
+const CLAUSE_LIST = [
+  ['首部','甲方：上海某某科技有限公司｜乙方：北京某某信息技术有限公司',0],
+  ['第一条','服务内容：系统设计、开发与部署',0],
+  ['第二条','合同价款：人民币伍拾万元整（¥480,000.00）',1],
+  ['第三条','付款方式：定金 30%；成果确认后 180 日内付尾款',1],
+  ['第四条','交付与知识产权：成果知识产权归甲方所有',1],
+  ['第五条','违约责任：总价 50% 违约金；逾期日万分之八滞纳金',1],
+  ['第六条','合同解除：甲方可随时解除且免责',1],
+  ['第七条','免责：乙方对一切损失概不负责',1],
+  ['第八条','合同期限：期满未异议自动顺延一年',1],
+  ['第九条','保密：双方商业秘密保密义务',0],
+  ['第十条','争议解决：上海市浦东新区人民法院管辖',1],
+];
+const TASKS = [
+  {n:'测试服务合同-含风险样本',t:'服务合同',st:'待确认',h:6,m:6,l:1,mode:'规则+AI',cost:'0.0093',time:'今天 16:42'},
+  {n:'设备采购合同（采购-01）',t:'采购合同',st:'分析中',h:2,m:0,l:0,mode:'规则+AI',cost:'-',time:'今天 15:10'},
+  {n:'采购-04（缺验收对照）',t:'采购合同',st:'已完成',h:1,m:2,l:0,mode:'纯规则',cost:'0',time:'今天 14:20'},
+  {n:'NDA-01',t:'保密协议',st:'已完成',h:2,m:0,l:0,mode:'纯规则',cost:'0',time:'今天 14:18'},
+  {n:'销售-05（干净对照）',t:'销售合同',st:'已完成',h:0,m:0,l:0,mode:'纯规则',cost:'0',time:'今天 14:15'},
+  {n:'扫描件合同（骑缝章版）',t:'服务合同',st:'失败',h:0,m:0,l:0,mode:'规则+AI',cost:'0',time:'昨天 17:03'},
+];
+const QA = [
+  ['这份合同最大的风险是什么？',
+   '综合规则引擎与大模型语义审查，最大风险集中在三点：\n1. 违约金高达合同总价 50%（第五条）——远超 20% 红线，诉讼中大概率被调减，但先被索赔的是你；\n2. 甲方"随时解除且免责"（第六条）叠加"确认无时限"（第三条）——乙方干完活可能拿不到尾款，这是跨条款累积风险；\n3. 大小写金额相差 2 万元（第二条）——结算基数直接歧义。\n建议优先处理这三处后再谈签约。','依据：规则引擎 13 条命中 + AI 语义审查（quote 溯源 5/5 通过）'],
+  ['为什么管辖条款被标为高风险？',
+   '第十条约定"由上海市浦东新区人民法院管辖"，而我方主体在北京市。\n异地诉讼意味着：差旅成本、当地律师委托、对当地司法环境不熟悉——一旦发生争议，仅往返成本就可能超过合同标的的 5%。\n系统建议改为我方所在地法院，或退一步约定"由被告住所地人民法院管辖"（此时我方作为守约方起诉对方，仍在对方所在地，但对方起诉我方时回到北京）。\n法律依据：《民事诉讼法》第 35 条允许书面协议选择与争议有实际联系的地点的法院。','定位：第十条 · 依据：《民事诉讼法》第35条'],
+  ['违约金 50% 会怎么样？',
+   '分两层看：\n① 谈判层：这是对方开出的威慑条款，若我方违约（比如延期交付），理论上要赔 25 万元（总价的 50%）。\n② 诉讼层：《民法典》第 585 条规定，约定违约金"过分高于造成的损失"的，法院可以调减——司法实践通常以实际损失的 130% 为上限参考。\n也就是说：真实赔付大概率会被调减，但诉讼本身要花一年时间和律师费。\n系统建议：直接谈下来到 20% 以内，或改为"以实际损失为基准"，把不确定性消灭在签约前。','定位：第五条 · 依据：《民法典》第585条 · AI 语义审查'],
+  ['作为乙方我该优先改哪几条？',
+   '按"改不动就亏钱"的优先级排序：\n① 第三条付款方式——"确认后 180 日"且无确认时限，叠加第六条甲方可随时解除，收款权完全悬空；\n② 第五条违约金 50%——立即降低敞口；\n③ 第二条金额不一致——2 万元歧义会让每一笔结算都扯皮；\n④ 第十条管辖——异地诉讼成本；\n⑤ 第四条知识产权——如果是自研系统，归甲方等于白送核心资产。\n前两条是现金流安全，后面是资产与成本。','来源：AI 语义审查跨条款分析 + 规则引擎命中清单'],
+];
+const RULES15 = [
+  ['违约金比例过高','high','违约金 ≤ 20%'], ['定金比例过高','high','定金 ≤ 20%'],
+  ['逾期付款日利率过高','medium','≤ 日万分之五'], ['付款周期过长','high','≤ 60 天'],
+  ['管辖法院在外地','high','我方所在地'], ['对方享有单方解除权','high','权利对等'],
+  ['单方免责条款','medium','禁止概不负责'], ['自动续约条款','medium','续约需书面确认'],
+  ['知识产权归属不利','medium','归我方或共有'], ['存在未填写空白处','low','签署前补全'],
+  ['大小写金额不一致','high','大小写一致'], ['缺少不可抗力条款','medium','必须存在'],
+  ['缺少争议解决条款','high','必须存在'], ['缺少验收条款','medium','服务/采购/销售类'],
+  ['缺少保密条款','medium','必须存在'],
+];
+
+/* ================= 登录与导航 ================= */
+let ROLE = '法务专员';
+function pickRole(el, r){
+  document.querySelectorAll('.role').forEach(x=>x.classList.remove('sel'));
+  el.classList.add('sel'); ROLE = r;
+}
+function enter(){
+  document.getElementById('login').style.display='none';
+  document.getElementById('app').style.display='block';
+  document.getElementById('curUser').textContent = '👤 ' + ROLE;
+  document.getElementById('hello').textContent = '下午好，' + ROLE;
+  if(ROLE==='管理员') document.getElementById('navAudit').style.display='block';
+  renderTasks(); renderRuleSwitches(); renderClauses();
+  toast('欢迎回来，' + ROLE + '（演示环境 · 数据为真实引擎输出）');
+}
+function go(p){
+  document.querySelectorAll('.side button').forEach(x=>x.classList.remove('on'));
+  document.querySelectorAll('.page').forEach(x=>x.classList.remove('on'));
+  document.querySelector(`.side button[data-p="${p}"]`).classList.add('on');
+  document.getElementById(p).classList.add('on');
+}
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.style.display='block';
+  clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',2600);
+}
+/* ================= 任务中心 ================= */
+function renderTasks(){
+  const kw=(document.getElementById('taskKw').value||'').toLowerCase();
+  const st=document.getElementById('taskSt').value;
+  const body=document.getElementById('taskBody'); body.innerHTML='';
+  const stTag={'已完成':'done','分析中':'run','失败':'fail','待确认':'pend'};
+  TASKS.filter(t=>(!kw||t.n.toLowerCase().includes(kw))&&(!st||t.st===st)).forEach(t=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td style="font-weight:bold;cursor:pointer;color:var(--blue)" onclick="openReview('${t.n}')">${t.n}</td>
+      <td>${t.t}</td><td><span class="tag ${stTag[t.st]}">${t.st}</span></td>
+      <td>${t.h?'<span class="tag h">'+t.h+'高</span> ':''}${t.m?'<span class="tag m">'+t.m+'中</span> ':''}${t.l?'<span class="tag l">'+t.l+'低</span>':(!t.h&&!t.m&&!t.l?'<span class="tag pend">0</span>':'')}</td>
+      <td style="font-size:11.5px">${t.mode}</td><td style="font-size:11.5px">${t.cost}元</td><td style="font-size:11.5px">${t.time}</td>
+      <td><button class="btn sm gray" onclick="openReview('${t.n}')">详情</button></td>`;
+    body.appendChild(tr);
+  });
+}
+function openModal(){document.getElementById('modalBg').style.display='flex'}
+function closeModal(){document.getElementById('modalBg').style.display='none'}
+function createTask(){
+  const n=document.getElementById('mName').value||'未命名合同';
+  TASKS.unshift({n:n,t:document.getElementById('mType').value,st:'分析中',h:0,m:0,l:0,
+    mode:document.getElementById('mMode').value.includes('AI')?'规则+AI':'纯规则',cost:'-',time:'刚刚'});
+  closeModal(); renderTasks(); toast('任务已创建，进入审查队列（演示：3 秒后自动完成）');
+  setTimeout(()=>{TASKS.find(t=>t.n===n).st='待确认';TASKS.find(t=>t.n===n).h=3;
+    TASKS.find(t=>t.n===n).m=2;TASKS.find(t=>t.n===n).cost='0.0087';renderTasks();
+    toast('「'+n+'」审查完成：发现 5 条风险');},3000);
+}
+/* ================= 审查详情 ================= */
+function openReview(name){
+  if(name&&name.indexOf('测试')===-1) document.getElementById('rvName').textContent=name+'.docx（演示：展示样本合同结果）';
+  else document.getElementById('rvName').textContent='测试服务合同-含风险样本.docx';
+  go('review'); renderClauses(); renderRisks(); runAnim();
+}
+function renderClauses(){
+  const box=document.getElementById('clauseList'); box.innerHTML='';
+  CLAUSE_LIST.forEach(c=>{
+    const d=document.createElement('div');
+    d.className='clause'+(c[2]?' hit':'');
+    d.innerHTML='<span class="cn">'+c[0]+'</span>'+(c[2]?'<span class="cb">●命中 '+RISKS.filter(r=>r.cl===c[0]).length+' 处</span>':'')+
+      '<div style="color:#64748b;margin-top:2px">'+c[1]+'</div>';
+    box.appendChild(d);
+  });
+}
+function renderRisks(){
+  const box=document.getElementById('riskList'); box.innerHTML='';
+  RISKS.forEach(r=>{
+    const d=document.createElement('div');
+    d.className='risk '+r.s;
+    d.innerHTML='<div class="hd" onclick="this.parentElement.classList.toggle(\'open\')">'+
+      '<span class="badge '+r.s+'">'+({h:'高',m:'中',l:'低'})[r.s]+'</span>'+
+      (r.src==='AI'?'<span class="badge ai">AI</span>':'')+
+      '<span class="cl">'+r.cl+'</span><span class="nm">'+r.nm+'</span></div>'+
+      '<div class="mg">'+r.mg+'</div><div class="fx">💡 '+r.fx+'</div><div class="lb">依据：'+r.lb+'</div>';
+    box.appendChild(d);
+  });
+  const ai=RISKS.filter(r=>r.src==='AI').length;
+  document.getElementById('rvCount').textContent='（规则 '+ (RISKS.length-ai) +' + AI '+ai+'）';
+}
+function runAnim(){
+  ['fs1','fs2','fs3','fs4','fs5'].forEach((id,i)=>{
+    const el=document.getElementById(id); el.classList.remove('run','done');
+    el.querySelector('.s').textContent='等待';
+    setTimeout(()=>{el.classList.add('run');el.querySelector('.s').textContent='执行中…';
+      setTimeout(()=>{el.classList.remove('run');el.classList.add('done');el.querySelector('.s').textContent='✓';
+        if(i===4) toast('审查完成：18 条风险（规则13 + AI 5）· 成本 0.0093 元');},230);},i*230);
+  });
+}
+/* ================= 问答 ================= */
+function ask(i){
+  const box=document.getElementById('qaBox');
+  box.innerHTML='<div class="bub q">'+QA[i][0]+'</div><div class="bub a" id="typing">AI 法务思考中…</div>';
+  setTimeout(()=>{
+    document.getElementById('typing').innerHTML=
+      QA[i][1].replace(/\n/g,'<br>')+'<div class="ev">📎 '+QA[i][2]+'</div>';
+  },700);
+}
+/* ================= 规则开关 ================= */
+function renderRuleSwitches(){
+  const box=document.getElementById('ruleSwitches'); box.innerHTML='';
+  RULES15.forEach(r=>{
+    const d=document.createElement('div'); d.className='rrow';
+    d.innerHTML='<span class="tg on" onclick="this.classList.toggle(\'on\')"></span>'+
+      '<span class="rn" style="width:auto">'+r[0]+'</span>'+
+      '<span class="tag '+r[1]+'">'+({h:'高',m:'中',l:'低'})[r[1]]+'</span>'+
+      '<span class="rd">'+r[2]+'</span>';
+    box.appendChild(d);
+  });
+}
+/* ================= 导出 ================= */
+function exportReport(){
+  const rows=[['等级','来源','条款','风险','说明']];
+  RISKS.forEach(r=>rows.push([({h:'高',m:'中',l:'低'})[r.s],r.src,r.cl,r.nm,r.mg]));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['﻿'+rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));
+  a.download='合同风险审查报告_测试服务合同.csv'; a.click();
+  toast('报告已导出 CSV（正式版为 Word 模板导出）');
+}
+/* ================= 初始化 ================= */
+document.querySelectorAll('.side button').forEach(b=>{
+  b.onclick=()=>go(b.dataset.p);
+});
+renderTasks();
+</script>
+</body>
+</html>

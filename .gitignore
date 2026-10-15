@@ -7,3 +7,4 @@ output/
 .idea/
 data/feedback.db
 data/real_contracts/
+.workbuddy/
