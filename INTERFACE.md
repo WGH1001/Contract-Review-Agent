@@ -128,6 +128,37 @@ def inject_pdf_highlights(src_pdf_path: str, findings: list[Finding],
                           out_pdf_path: str = None, author: str = 'AI法务初审员') -> bytes:
     """PDF 高危红/中危橙/低危黄高亮 + 弹窗批注副本；全文缺失类在首页顶部插入汇总批注。"""
 
+# ── T16 core/tools.py（ReAct 工具层，签名由 T16 任务卡定桩）──────────
+TOOL_SPECS: dict   # 工具说明书注册表：name -> {'description', 'params'}，供 react_agent 渲染进系统提示词
+
+def run_tool(tool_name: str, tool_input: dict, tenant_id: str = 'default') -> str:
+    """统一分发入口。成功返回 Observation 文本；工具内部失败返回
+    '工具调用失败：{原因}'（不中断 ReAct）；tool_name 未知抛 ValueError，
+    tool_input 非 dict 抛 TypeError。"""
+
+def tool_search_statutes(query: str, top_k: int = 3) -> str:
+    """Tool 1 法规检索（包装 core.rag.search_statutes）。"""
+
+def tool_diff_template(contract_type: str, clause_text: str) -> str:
+    """Tool 2 模板比对（包装 core.rag.diff_with_template）。"""
+
+def tool_calc_exposure(contract_amount: float, penalty_pct: float = None,
+                       overdue_rate_wanfen: float = None, overdue_days: int = None,
+                       payment_days: int = None,
+                       annual_capital_cost_pct: float = 8.0) -> str:
+    """Tool 3 违约敞口确定性沙盒计算器（纯算术）。
+    口径写死：违约金敞口=金额×比例；逾期利息=金额×万分之几/10000×天数；
+    账期资金占用=金额×年化/100×天数/365；年化逾期成本率=万分之几/10000×365。"""
+
+def tool_query_memory(rule_id: str = None, keyword: str = None,
+                      tenant_id: str = 'default', db_path: str = None) -> str:
+    """Tool 4 误报记忆检索（包装 core.feedback；tenant_id 先行占位，
+    T18 透传、T19 后扩展历史判例）。"""
+
+# ── T16 core/react_agent.py ───────────────────────────────────────────
+# ReActStep / QAResponse 数据类与 run_legal_qa 签名见上方"模块接口（V2.0 新增）"
+# 表；规格全文以 HANDOVER_V2.md §4.3 与 core/react_agent.py stub docstring 为准。
+
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。
