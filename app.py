@@ -222,15 +222,24 @@ def clear_review():
 
 
 def _ensure_upload_tmp(file_bytes: bytes, file_name: str) -> str:
-    """上传内容落盘为临时文件（保留扩展名供 parser 识别），返回路径。"""
-    path = st.session_state.get('upload_path')
-    if path and os.path.exists(path):
-        return path
-    fd, path = tempfile.mkstemp(prefix='cra_', suffix=Path(file_name).suffix or '.txt')
-    with os.fdopen(fd, 'wb') as f:
-        f.write(file_bytes)
-    st.session_state['upload_path'] = path
-    return path
+  """上传内容落盘为临时文件（保留扩展名供 parser 识别），返回路径。"""
+  sig = (file_name, len(file_bytes))
+  old_path = st.session_state.get('upload_path')
+  if old_path and os.path.exists(old_path):
+    if st.session_state.get('_upload_sig') == sig:
+      return old_path
+    try:
+      os.remove(old_path)
+    except OSError:
+      pass
+  fd, path = tempfile.mkstemp(
+      prefix='cra_', suffix=Path(file_name).suffix or '.txt'
+  )
+  with os.fdopen(fd, 'wb') as f:
+    f.write(file_bytes)
+  st.session_state['upload_path'] = path
+  st.session_state['_upload_sig'] = sig
+  return path
 
 
 # ---------------------------------------------------------------- 审查执行
@@ -240,12 +249,19 @@ def execute_review(upload_path: str, use_llm: bool):
     try:
         with st.status('Agent 审查执行中…', expanded=True) as box:
             rows = {}
-            for step in ('PARSE', 'SPLIT', 'LLM_EXTRACT', 'RULE_CHECK', 'LLM_SEMANTIC', 'REPORT'):
+            for step in (
+                    'PARSE',
+                    'SPLIT',
+                    'LLM_EXTRACT',
+                    'RULE_CHECK',
+                    'LLM_SEMANTIC',
+                    'REPORT',
+            ):
                 ph = st.empty()
                 if step in ('LLM_EXTRACT', 'LLM_SEMANTIC') and not use_llm:
-                    ph.markdown(f"· **{STEP_LABELS[step]}** — 跳过（纯规则模式）")
+                    ph.markdown(f'· **{STEP_LABELS[step]}** — 跳过（纯规则模式）')
                 else:
-                    ph.markdown(f"· **{STEP_LABELS[step]}** — 待执行")
+                    ph.markdown(f'· **{STEP_LABELS[step]}** — 待执行')
                 rows[step] = ph
 
             t0 = time.perf_counter()
@@ -255,9 +271,18 @@ def execute_review(upload_path: str, use_llm: bool):
             except Exception as e:
                 box.update(label='审查失败', state='error', expanded=True)
                 st.error(f'{e}')
+                bad_path = st.session_state.pop('upload_path', None)
+                st.session_state.pop('_upload_sig', None)
+                if bad_path:
+                    try:
+                        os.remove(bad_path)
+                    except OSError:
+                        pass
                 if use_llm:
-                    st.info('提示：AI 语义审查需要环境变量 ZHIPU_API_KEY（智谱开放平台）。'
-                            '可先切到"纯规则"模式验证链路，或检查 Key 后重试。')
+                    st.info(
+                        '提示：AI 语义审查需要环境变量 ZHIPU_API_KEY（智谱开放平台）。'
+                        '可先切到"纯规则"模式验证链路，或检查 Key 后重试。'
+                    )
                 return
             total = time.perf_counter() - t0
             rows['REPORT'].markdown(f"✅ **{STEP_LABELS['REPORT']}** — 报告数据就绪（{total:.1f}s）")

@@ -1,0 +1,311 @@
+# 合同风险审查 Agent · V2.0 企业级全栈升级规划与接口规范（HANDOVER_V2 终极定稿版）
+
+> 本文档面向本项目的主程 AI（Gemini）与审查/集成 AI（Claude Code）及开发者魏光辉。
+> 读完本文档 + `HANDOVER.md`（V1.0 基线），即可直接按任务卡推进 V2.0 开发，无需任何历史对话上下文。
+> 规划周期：4 周（W5~W8，每日 8 工时：09:00-12:00 [3h] + 13:00-18:00 [5h]，共 20 个工作日 / 160 工时）。
+> 核心基调：**绝不破坏 V1.0 已锁定的 `core/interfaces.py` 与 88 项全绿单测；采用“内核增量升级（受控 ReAct + 双路 RAG + Word/PDF 原生批注回写 Redline）+ 外围全栈重构（FastAPI + 关系型数据库 + 异步任务队列 + Vue3 九模块前端）”演进至生产级系统。**
+
+---
+
+## 一、为什么要从 V1.0 升级到 V2.0（痛点与立项依据）
+
+V1.0 MVP 已完成确定性红线（15条）+ LLM 语义审查 + quote 逐字溯源闭环（88 项测试全绿，盲测人工复核有效率 94.8%）。但在正式上线与商业化交付前，V1.0 存在以下 **6 个必须攻克的工程与算法瓶颈**：
+
+1. **并发状态串扰（Monkey-Patch 隐患）**：`app.py` 的 `progress_observer` 通过在运行期动态 `setattr` 替换 `core.parser` 等全局模块函数来捕获进度。单份真实合同耗时约 90s~288s，多人同时发起审查时会导致全局函数指针互相覆盖崩溃。
+2. **缺乏受控 ReAct 与外部知识工具链**：V1.0 为保交付砍掉了 ReAct 与法规 RAG（`prompts/` 目录为空），模型仅靠内参记忆输出“经验判断”，无法自主检索《民法典》原文、无法比对公司标准合同模板差异（Diff）、无法精确计算复利违约敞口，也未实现多轮法务问答。
+3. **无持久化台账与多租户隔离**：审查结果仅驻留浏览器 `session_state`（刷新即丢）；`rules.yaml` 与 `feedback.db` 全局共享，销售部（乙方视角）标记的误报或修改的阈值会直接污染采购部（甲方视角）的审查基线，且无操作审计留痕。
+4. **真实业务脏文档适应性不足**：盲测中 #11/#58 误报源于上市公司 PDF 混入董事会公告头尾说明文字；第 1 份政府采购合同因扫描件被直接拦截退出，缺乏公告噪音自动剥离与轻量 OCR 兜底。
+5. **法务交付“最后一公里”割裂**：`report.py` 仅输出独立报告文档，法务仍需人工对照原合同逐条修改，未实现在原版 `.docx` 合同上直接插入 **Word 原生修订批注气泡**，也未提供 **PDF 原文高亮批注副本（Redline）**。
+6. **前端产品形态差距**：`合同风险审查Agent-演示Demo-v2.html` 设计了完整的 9 大商业模块（角色登录门/工作台大盘/任务队列/审查分屏/报告中心/法务问答/规则独立开关/能力路线/审计日志），而现有 `app.py` 仅为 Streamlit 单页脚本。
+
+---
+
+## 二、V2.0 核心技术架构与选型（五层生产级架构）
+
+> **本地零门槛与生产高可用兼顾原则**：
+> 为保证在 Windows 11 + PyCharm（Python 3.12）本地开发环境下**无需繁琐安装外部中间件即可一键跑通全栈与 pytest**，同时支持生产环境容器化高并发，V2.0 数据库与队列层采用**“双驱动自适应配置”**：
+> - **数据库**：基于 `SQLAlchemy 2.0` ORM，本地开发默认挂载 `sqlite:///data/enterprise.db`（开启 WAL 并发模式），生产环境通过环境变量 `DATABASE_URL` 一键切换 `PostgreSQL 16`。
+> - **异步队列**：本地开发默认使用内置线程安全的 `AsyncTaskQueue (ThreadPool + Queue)`，生产环境通过配置切换 `Redis + Celery/ARQ`。
+
+~~~text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ ⑤ 前端工程层 (frontend/ —— Vue 3 + TypeScript + Vite + Pinia + Element Plus + ECharts) │
+│    1:1 真实还原演示原型 9 大模块：JWT角色登录 · 数据大盘 · 异步任务队列 · 左右分屏联动 │
+│    (点击风险卡片自动滚动高亮原文 quote) · 报告中心 · ReAct法务问答 · 规则开关 · 审计表 │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │ RESTful API (JSON) + SSE (Server-Sent Events)
+┌───────────────────────────────────────────▼────────────────────────────────────────────┐
+│ ④ 服务网关与异步调度层 (backend/ —— FastAPI + Pydantic v2 + SSE + TaskWorker)          │
+│    - 认证与审计中间件：JWT 角色鉴权（法务专员 / 管理员）+ 敏感操作自动写 audit_logs    │
+│    - 异步任务与批量队列：上传秒回 task_id，支持单份后台审查与多文件批量并发排队        │
+│    - 线程安全进度流：基于 on_step 回调事件总线推送 SSE 实时状态，彻底废弃 Monkey-Patch │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │
+┌───────────────────────────────────────────▼────────────────────────────────────────────┐
+│ ③ 混合智能体编排层 (core/ —— 确定性 Workflow 主干 + Bounded ReAct 局部推理循环)        │
+│    - 主干状态机：PREPROCESS(噪音剥离/OCR) → PARSE → SPLIT → LLM_EXTRACT → RULE_CHECK   │
+│                  → LLM_SEMANTIC(含疑难条款 ReAct 深审) → REDLINE & REPORT              │
+│    - 受控 ReAct 引擎 (core/react_agent.py, max_steps=3)：驱动疑难复核与【法务问答】    │
+│      🛠️ Tool 1 [search_statutes]: 《民法典》与司法解释 BM25+关键词混合检索 RAG         │
+│      🛠️ Tool 2 [diff_template]:   我方标准合同模板（采购/销售/NDA）条款级 Diff 比对    │
+│      🛠️ Tool 3 [calc_exposure]:   违约金/逾期日利率/账期资金占用成本确定性沙盒计算器   │
+│      🛠️ Tool 4 [query_memory]:    按 tenant_id 隔离的部门误报记忆与历史审查判例检索    │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │
+┌───────────────────────────────────────────▼────────────────────────────────────────────┐
+│ ② 深度文档工程层 (core/preprocessor.py & core/redline.py)                              │
+│    - 非标语料清洗：自动识别并剥离公告头尾非合同文本（消除 #11/#58 误报）+ 可选 OCR     │
+│    - 双格式批注回写 (Redline)：Word 输出原生 OOXML 修订批注气泡；PDF 输出高亮批注副本  │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │
+┌───────────────────────────────────────────▼────────────────────────────────────────────┐
+│ ① 企业级持久化数据层 (backend/models.py + data/knowledge/)                             │
+│    - 关系型数据库 6 张表：tenants, users, review_tasks, review_findings,               │
+│                           rule_configs(含15条独立开关), audit_logs                     │
+│    - 法务知识资产库：data/knowledge/statutes.json (民法典库) + templates/ (标准模板库) │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+~~~
+
+---
+
+## 三、V2.0 完整目录结构树（增量扩展，零破坏 V1.0）
+
+~~~text
+Contract-Review-Agent/
+├── HANDOVER.md                  ← V1.0 交接基线（保留不动）
+├── HANDOVER_V2.md               ← ★ 本文档：V2.0 架构规范与任务卡基准
+├── INTERFACE.md                 ← 接口规范（V2.0 在其末尾追加新模块签名，原签名禁改）
+├── requirements.txt             ← 新增 fastapi, uvicorn, sqlalchemy, pydantic, python-multipart, httpx
+├── docker-compose.yml           ← [W8] 生产级容器编排（FastAPI + Vue Nginx + PostgreSQL）
+├── Dockerfile                   ← [W8] 多阶段构建镜像
+├── config/
+│   ├── rules.yaml               ← V1.0 默认红线库（作为初始化种子数据）
+│   └── models.yaml              ← 模型网关配置（demo=智谱 / prod=内网私有化）
+├── core/                        ← ★ 核心算法包（100% 兼容 V1.0，增量新增 5 个硬核模块）
+│   ├── interfaces.py            ← 【禁改】V1.0 五大数据类保持原样
+│   ├── parser.py                ← [V1.0 已锁定] T14 联动可选 OCR 降级分支
+│   ├── splitter.py              ← [V1.0 已锁定]
+│   ├── rule_engine.py           ← [V1.0 兼容升级] T18 支持 disabled_rule_ids 与 tenant_id 参数
+│   ├── llm_gateway.py           ← [V1.0 已锁定]
+│   ├── llm_review.py            ← [V1.0 已锁定]
+│   ├── quote_verifier.py        ← [V1.0 已锁定]
+│   ├── report.py                ← [V1.0 已锁定]
+│   ├── feedback.py              ← [V1.0 兼容升级] T18 扩展 tenant_id='default' 默认参数
+│   ├── orchestrator.py          ← [V1.0 兼容升级] T18 新增 on_step, preprocess, tenant_id, disabled_rule_ids
+│   ├── preprocessor.py          ← ★ [新增 T14] 公告头尾非合同噪音剥离器 + 可选 OCR 兜底
+│   ├── rag.py                   ← ★ [新增 T15] 民法典法规库检索 + 标准合同模板 Diff 比对引擎
+│   ├── tools.py                 ← ★ [新增 T16] Agent 四大标准工具封装（供 ReAct 调用）
+│   ├── react_agent.py           ← ★ [新增 T16] 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核）
+│   └── redline.py               ← ★ [新增 T17] Word 原生 OOXML 批注气泡 + PDF 高亮批注副本双引擎
+├── data/
+│   ├── knowledge/               ← ★ [新增 T15] 法务知识库资产
+│   │   ├── statutes.json        ← 《民法典》合同编及司法解释核心条文结构化库（≥60条高频法条）
+│   │   └── templates/           ← 我方标准合同模板（标准采购合同.md / 标准销售合同.md / 标准NDA.md）
+│   └── enterprise.db            ← ★ [新增 T19] SQLAlchemy 生产级多租户关系型数据库
+├── backend/                     ← ★ [新增 W6] FastAPI 企业级异步后端
+│   ├── __init__.py
+│   ├── main.py                  ← FastAPI 应用入口、CORS、全局异常处理、静态挂载
+│   ├── database.py              ← SQLAlchemy Engine / SessionLocal / 初始化种子数据
+│   ├── models.py                ← 6 张核心 ORM 表定义
+│   ├── schemas.py               ← Pydantic v2 请求/响应强类型契约（含 SSE 消息模型）
+│   ├── auth.py                  ← 角色鉴权依赖与审计日志自动记录器
+│   ├── worker.py                ← 异步任务队列调度器 + SSE 状态流广播总线
+│   └── routers/
+│       ├── dashboard.py         ← GET /api/dashboard/stats (大盘统计与提效数据)
+│       ├── tasks.py             ← POST /api/tasks (单份/批量创建), GET /api/tasks/{id}/stream (SSE)
+│       ├── reports.py           ← GET /api/reports/{id}/docx | /redline | /csv (多格式导出)
+│       ├── qa.py                ← POST /api/qa/ask (基于合同上下文的 ReAct 法务问答)
+│       ├── rules.py             ← GET/PUT /api/rules (部门级阈值滑块 + 15条规则独立启停)
+│       └── audit.py             ← GET /api/audit/logs (管理员审计日志查询)
+├── frontend/                    ← ★ [新增 W7] Vue 3 + TypeScript + Vite 独立前端工程
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── index.html
+│   └── src/
+│       ├── api/                 ← Axios 封装与 SSE EventSource 客户端
+│       ├── stores/              ← Pinia 状态管理（当前用户角色/租户/当前任务）
+│       ├── views/               ← 9 大模块视图（Login, Dashboard, Tasks, ReviewSplit, Reports, QaChat, RuleConfig, Roadmap, AuditLog）
+│       └── components/          ← ClauseViewer.vue(原文高亮滚动), RiskCard.vue, FlowStepper.vue
+└── tests/                       ← 自动化测试套件（V1.0 基线 88 项 → W5 达 124+ 项 → W6 终态突破 140+ 项）
+    ├── (V1.0 原有 10 个测试文件保持 100% 通过)
+    ├── test_preprocessor.py     ← ★ [新增 T14] 公告头尾剥离、OCR 兜底与合同正文保留测试
+    ├── test_rag_and_diff.py     ← ★ [新增 T15] 法规检索召回率与模板 Diff 准确性测试
+    ├── test_react_agent.py      ← ★ [新增 T16] FakeLLM 下 ReAct 工具调用循环、步数上限与防幻觉测试
+    ├── test_redline.py          ← ★ [新增 T17] Word 原生批注 XML 注入、PDF 高亮批注与可打开性测试
+    └── test_backend_api.py      ← ★ [新增 W6] FastAPI TestClient 全接口、SSE 流、多租户隔离与审计测试
+~~~
+
+---
+
+## 四、V2.0 新增与扩展核心接口规范（写死签名，严禁漂移）
+
+### 4.1 `core/preprocessor.py`（T14：非标语料清洗、公告头尾剥离与可选 OCR 兜底）
+
+~~~python
+def strip_announcement_noise(text: str, enable_ocr: bool = False,
+                             ocr_image_path: str = None) -> tuple[str, dict]:
+    """剥离上市公司公告类 PDF 头尾的非合同正文噪音（如董事会决议说明、证券代码头、保荐核查意见尾），
+    并在文本为空/扫描件且 enable_ocr=True 时调用轻量级 OCR 兜底提取文本。
+    返回: (cleaned_text, meta_info)
+    meta_info 含 {
+        'stripped_head_chars': int,
+        'stripped_tail_chars': int,
+        'is_announcement': bool,
+        'ocr_used': bool,
+    }
+    约束: 若输入为标准合同（无公告特征且无需 OCR），必须原样返回
+          (text, {'stripped_head_chars': 0, 'stripped_tail_chars': 0, 'is_announcement': False, 'ocr_used': False})，零误伤！
+    """
+~~~
+
+### 4.2 `core/rag.py`（T15：法规库混合检索与标准模板 Diff 引擎）
+
+~~~python
+def search_statutes(query: str, top_k: int = 3) -> list[dict]:
+    """从 data/knowledge/statutes.json 检索最相关的《民法典》及司法解释条文。
+    返回: [{'law': '《民法典》', 'article': '第五百八十五条', 'title': '违约金调减', 'content': '...', 'score': float}]
+    """
+
+
+def diff_with_template(contract_type: str, clause_text: str) -> dict:
+    """将待审合同条款与 data/knowledge/templates/ 下对应类型的我方标准模板条款进行比对。
+    返回: {'matched_template_clause': str, 'similarity': float, 'deviations': list[str], 'risk_hint': str}
+    """
+~~~
+
+### 4.3 `core/react_agent.py`（T16：受控 ReAct 循环与多轮法务问答引擎）
+
+~~~python
+@dataclass
+class ReActStep:
+    step_no: int
+    thought: str
+    action: str          # 'search_statutes' | 'diff_template' | 'calc_exposure' | 'query_memory' | 'finish'
+    action_input: dict
+    observation: str
+
+
+@dataclass
+class QAResponse:
+    answer: str
+    citations: list[str]         # 引用的合同条款号与法条名
+    steps: list[ReActStep]       # 完整的 ReAct 思考与工具调用轨迹（供前端展示思维链）
+    prompt_tokens: int
+    completion_tokens: int
+    cost_estimate: float
+
+
+def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
+                 client=None, max_steps: int = 3, tenant_id: str = 'default') -> QAResponse:
+    """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问。
+    每步工具调用结果作为 Observation 注入上下文，最多循环 max_steps 步必定收敛输出答案。
+    """
+~~~
+
+### 4.4 `core/redline.py`（T17：Word 原生批注气泡 + PDF 高亮批注副本双格式引擎）
+
+> **双格式覆盖策略**：Word 格式（`.docx`）直接操作 OOXML 注入原生右侧修订批注气泡；PDF 格式（`.pdf`）利用 `PyMuPDF (fitz)` 坐标定位并输出带彩色高亮与悬浮批注弹窗（Highlight Annotation）的 PDF 副本，两种格式并行覆盖企业全部主流场景。
+
+~~~python
+def inject_word_comments(src_docx_path: str, findings: list[Finding],
+                         out_docx_path: str = None, author: str = 'AI法务初审员') -> bytes:
+    """在原版 .docx 合同中按 Finding.quote 精确定位文本，直接写入 Word 原生修订批注气泡（Comments）。
+    - 支持单个 Run 内定位与跨多个 Run 节点的文本对齐与 Run 切分；
+    - 批注内容格式：'【{severity}风险 · {rule_name}】{message}\n修改建议：{suggestion}\n依据：{legal_basis}'；
+    - 若某条 Finding 为'全篇'缺失类风险或 quote 未匹配到段落，自动挂载于文档首段标题处作为全局批注，绝不丢失；
+    - 返回生成的 .docx 字节流（若指定 out_docx_path 则同时落盘）。
+    """
+
+
+def inject_pdf_highlights(src_pdf_path: str, findings: list[Finding],
+                          out_pdf_path: str = None, author: str = 'AI法务初审员') -> bytes:
+    """在原版 .pdf 合同中按 Finding.quote 检索文本坐标，注入高危红/中危橙/低危黄高亮标注与弹窗批注内容。
+    - 若为全文缺失类风险，在 PDF 首页顶部插入汇总批注图标（Text Annotation）；
+    - 返回生成的带批注 .pdf 字节流（若指定 out_pdf_path 则同时落盘）。
+    """
+~~~
+
+### 4.5 核心编排与多租户扩展签名（T18：100% 向后兼容 V1.0）
+
+~~~python
+# core/orchestrator.py —— 新增默认参数，不传参时行为与 V1.0 完全一致
+def run_review(file_path: str, config_dir: str = None, use_llm: bool = False,
+               on_step: callable = None, preprocess: bool = False,
+               tenant_id: str = 'default', disabled_rule_ids: list[str] = None) -> ReviewResult:
+    """on_step 回调签名: on_step(step_name: str, status: str, detail: str, elapsed: float)
+    status 枚举: 'running' | 'done' | 'skipped' | 'failed'
+    """
+
+# core/rule_engine.py —— 新增 disabled_rule_ids 可选过滤
+def run_rules(text: str, clauses: list[Clause], config: dict = None,
+              contract_type: str = None, disabled_rule_ids: list[str] = None) -> list[Finding]:
+    """若规则 id 在 disabled_rule_ids 中则跳过，实现 15 条规则独立启停。"""
+
+# core/feedback.py —— 所有函数扩展 tenant_id: str = 'default'
+def add_feedback(rule_id: str, clause_text: str, action: str,
+                 db_path: str = None, tenant_id: str = 'default') -> int: ...
+def apply_feedback(findings: list[Finding], db_path: str = None,
+                   tenant_id: str = 'default') -> tuple[list[Finding], list[Finding]]: ...
+~~~
+
+### 4.6 SSE 实时进度流消息协议（T20：`GET /api/tasks/{task_id}/stream`）
+
+后端通过 `text/event-stream` 推送给 Vue3 前端的每条标准 JSON 数据帧结构写死如下，前端 `FlowStepper.vue` 据此实时渲染节点动画：
+
+~~~json
+{
+  "task_id": 101,
+  "status": "running",
+  "current_step": "LLM_SEMANTIC",
+  "step_status": "running",
+  "progress": 75,
+  "detail": "正在执行大模型语义审查与 quote 逐字溯源（4路并发）…",
+  "elapsed_sec": 18.4,
+  "error": null
+}
+~~~
+- `status`（任务总状态）：`'pending' | 'running' | 'confirming' | 'done' | 'failed'`
+- `current_step`（当前节点）：`'PREPROCESS' | 'PARSE' | 'SPLIT' | 'LLM_EXTRACT' | 'RULE_CHECK' | 'LLM_SEMANTIC' | 'REPORT'`
+- `step_status`（节点状态）：`'waiting' | 'running' | 'done' | 'skipped' | 'failed'`
+- `progress`（总进度百分比）：`0 ~ 100`
+
+### 4.7 `backend/models.py`（T19：企业级关系型数据库 6 张核心表）
+
+1. `Tenant`（租户/部门表）：`id, code('dept_procurement'/'dept_sales'/'dept_legal'), name, created_at`
+2. `User`（用户表）：`id, username, display_name, role('specialist'|'admin'), tenant_id`
+3. `ReviewTask`（审查任务台账表）：`id, title, file_name, file_path, contract_type, mode('rules'|'llm'), status('pending'|'running'|'confirming'|'done'|'failed'), current_step, pages, chars, high_count, medium_count, low_count, cost, elapsed_sec, error_msg, tenant_id, creator_id, created_at`
+4. `ReviewFinding`（风险发现明细表）：`id, task_id, rule_id, rule_name, severity, category, legal_basis, clause_no, quote, message, suggestion, pos, status('active'|'suppressed'|'confirmed')`
+5. `RuleConfig`（部门级红线配置表）：`id, tenant_id, penalty_max_pct, deposit_max_pct, payment_max_days, overdue_max_wanfen, our_side, our_city, disabled_rule_ids(JSON列表，支持15条规则独立开关), updated_at`
+6. `AuditLog`（安全审计日志表）：`id, user_name, role, tenant_id, action, target, detail, created_at`
+
+---
+
+## 五、四周开发排期与任务卡拆解（W5~W8，共 20 工作日 / 160 工时）
+
+### 第一周（W5）：Agent 大脑进化与深度文档工程（内核层，40 工时）
+- **Day 1（8h）· 任务卡 T14**：实现 `core/preprocessor.py`（上市公司公告头尾剥离器 + 可选 OCR 兜底接口），在盲测集 #11/#58 样本上验证误报消除，编写 `tests/test_preprocessor.py`（≥8 个用例）。
+- **Day 2（8h）· 任务卡 T15**：构建 `data/knowledge/statutes.json`（《民法典》合同编 60 条核心法条）与 3 份标准合同模板；实现 `core/rag.py`（法规检索 + 模板条款级 Diff），编写 `tests/test_rag_and_diff.py`（≥10 个用例）。
+- **Day 3（8h）· 任务卡 T16**：实现 `core/tools.py`（4 大工具含财务敞口计算器）与 `core/react_agent.py`（受控 ReAct 循环引擎 + 法务多轮问答），编写 `tests/test_react_agent.py`（FakeLLM 零 token 测试 ReAct 多步调用、上限截断、异常降级，≥10 个用例）。
+- **Day 4（8h）· 任务卡 T17**：攻坚 `core/redline.py`（Word 原生 OOXML `comments.xml` 批注气泡回写 + PDF 原文高亮批注副本双引擎），编写 `tests/test_redline.py`（验证单 Run、跨 Run、缺失条款挂载、PDF 批注生成及 XML 结构合法性，≥8 个用例）。
+- **Day 5（8h）· 任务卡 T18**：升级 `core/orchestrator.py`、`core/rule_engine.py` 与 `core/feedback.py`（穿透 `on_step` 线程安全回调、`preprocess`、`tenant_id` 多租户隔离、`disabled_rule_ids` 规则独立启停），确保 V1.0 原有 88 项单测 + W5 新增 36+ 项单测（阶段累计 **124+ 项单测**）100% 全绿。
+
+### 第二周（W6）：FastAPI 企业级异步后端与多租户数据库（服务层，40 工时）
+- **Day 6（8h）· 任务卡 T19**：搭建 `backend/database.py` 与 `backend/models.py`（SQLAlchemy 6 张表 + 默认种子数据：自动将 V1.0 样本合同与盲测结果导入台账，开箱即有丰富大盘数据）。
+- **Day 7（8h）· 任务卡 T20**：实现 `backend/worker.py`（后台异步任务队列 + 批量审查并发调度器 + 遵循 4.6 协议的 SSE 状态机实时进度广播器），彻底替代 Streamlit Monkey-Patch。
+- **Day 8（8h）· 任务卡 T21**：开发核心业务路由 `routers/tasks.py`（上传单份/批量合同、查询任务列表、获取审查详情、标记误报/确认联动多租户记忆库）与 `routers/dashboard.py`（大盘统计与提效计算）。
+- **Day 9（8h）· 任务卡 T22**：开发 `routers/reports.py`（支持导出独立报告 `.docx`、**带原生批注原合同 Redline `.docx`/`.pdf`**、CSV 明细）、`routers/qa.py`（ReAct 法务问答接口）与 `routers/rules.py`（部门级阈值与 15 条规则独立开关）。
+- **Day 10（8h）· 任务卡 T23**：实现 `backend/auth.py` 与 `routers/audit.py`（角色切换鉴权、全自动审计日志埋点），编写 `tests/test_backend_api.py`（FastAPI TestClient 端到端测试 ≥16 项，全项目累计单测突破 **140+ 项终态目标**）。
+
+### 第三周（W7）：Vue3 + TypeScript 现代前端重构（应用层，40 工时）
+- **Day 11（8h）· 任务卡 T24**：初始化 `frontend/`（Vue3 + TS + Vite + Pinia）工程骨架，实现【登录门（法务专员/管理员双角色选择 + 部门租户切换）】、顶栏环境标识与左侧 9 模块导航栏。
+- **Day 12（8h）· 任务卡 T25**：开发【🏠 工作台大盘】（4 大核心指标卡、待处理高危合同表、人工 vs Agent 提效对比 SVG/图表）与【📋 审查任务中心】（搜索过滤、新建单份/批量审查弹窗、队列状态实时刷新）。
+- **Day 13（8h）· 任务卡 T26**：开发核心视图【🔍 审查详情页】：顶部 5 节点流式进度条（SSE 驱动）+ 左条款原文（命中标红）+ 右风险卡片（展开建议/依据、点击卡片左侧原文平滑滚动并高亮 `quote`、误报/确认按钮）。
+- **Day 14（8h）· 任务卡 T27**：开发【💬 法务问答页】（预设问题 Chip + 自由追问、展示 ReAct 思考步骤折叠面板与法条引用证据卡）与【🛠 红线规则配置页】（4 项滑块 + 主体/城市 + **15 条规则独立 Toggle 开关**）。
+- **Day 15（8h）· 任务卡 T28**：开发【📑 报告中心】（一键下载标准报告 / **Redline 原生批注合同 Word & PDF** / CSV）、【🚀 能力路线图】、【🏛 技术架构】与管理员专属【🧾 审计日志页】。
+
+### 第四周（W8）：容器化部署、全链路压测与终极交付（交付层，40 工时）
+- **Day 16（8h）**：前后端全链路联调，实现 FastAPI 静态托管 Vue3 构建产物（`frontend/dist`），做到生产环境单端口一键启动。
+- **Day 17（8h）**：编写 `Dockerfile`、`docker-compose.yml`（FastAPI + PostgreSQL + Redis + Nginx）与内网私有化一键部署脚本。
+- **Day 18（8h）**：执行批量合同并发压测（15 份语料一键入队并发审查）与 Redline 批注回写专项评测，输出《V2.0 生产级压测与红线批注验收报告》。
+- **Day 19（8h）**：更新全套交付文档（`HANDOVER.md` 终版、Swagger/OpenAPI 接口手册、运维手册）。
+- **Day 20（8h）**：Git 版本封板（V2.0 Release），整理最终答辩演示材料。
