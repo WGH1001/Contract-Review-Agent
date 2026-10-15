@@ -159,6 +159,30 @@ def tool_query_memory(rule_id: str = None, keyword: str = None,
 # ReActStep / QAResponse 数据类与 run_legal_qa 签名见上方"模块接口（V2.0 新增）"
 # 表；规格全文以 HANDOVER_V2.md §4.3 与 core/react_agent.py stub docstring 为准。
 
+# ── T19 backend/models.py + backend/database.py（表结构 = §4.7 契约）──
+# models.py：6 张 ORM 表字段在 stub 中完整写死（tenants/users/review_tasks/
+#            review_findings/rule_configs/audit_logs），Gemini 只实现两个辅助：
+def get_default_database_url() -> str:
+    """DATABASE_URL 环境变量优先，否则 sqlite:///data/enterprise.db（项目根推导）。"""
+
+def apply_sqlite_pragmas(engine) -> None:
+    """仅 sqlite 方言注册 WAL + 外键 PRAGMA（连接池每个新连接生效）。"""
+
+# database.py（函数体由 Gemini 实现，签名定桩）：
+def get_engine(database_url: str = None):
+    """双驱动 Engine：sqlite 加 check_same_thread=False + PRAGMA；其余原样。"""
+
+def get_session_factory(engine=None):
+    """sessionmaker（expire_on_commit=False），engine=None 用默认引擎。"""
+
+def seed_demo_data(session) -> dict:
+    """幂等种子：3 租户 + 2 用户（SEED_TENANTS/SEED_USERS 常量）+ 每租户
+    RuleConfig（阈值读 rules.yaml meta，disabled_rule_ids=[]）+ ≥6 条演示
+    台账（多状态多 mode，findings 从 ground_truth 组装）。返回新建行数统计。"""
+
+def init_db(database_url: str = None, seed: bool = True):
+    """create_all 全部 6 表 +（seed=True）写种子，整体幂等，返回 Engine。"""
+
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。

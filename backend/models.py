@@ -1,0 +1,164 @@
+# -*- coding: utf-8 -*-
+"""T19 · 企业级关系型数据库 6 张核心 ORM 表（SQLAlchemy 2.0）。
+
+表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
+Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改字段）。
+
+双驱动：SQLite（本地默认，开 WAL）/ PostgreSQL（生产，DATABASE_URL 切换），
+模型层必须只用两者都支持的类型（String/Integer/Float/Text/DateTime/JSON）。
+"""
+import os
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import (JSON, CheckConstraint, Column, DateTime, Float,
+                        ForeignKey, Integer, String, Text, create_engine, event)
+from sqlalchemy.orm import DeclarativeBase, relationship, sessionmaker
+
+# ORM 基类（表名/字段定义见各模型；Gemini 不得增删字段）
+class Base(DeclarativeBase):
+    pass
+
+
+class Tenant(Base):
+    """租户/部门表：部门级隔离的根（采购部/销售部/法务部…）。"""
+    __tablename__ = 'tenants'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(64), nullable=False, unique=True)   # 'dept_procurement'/'dept_sales'/'dept_legal'
+    name = Column(String(128), nullable=False)               # 显示名，如 '采购部'
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+    users = relationship('User', back_populates='tenant')
+    tasks = relationship('ReviewTask', back_populates='tenant')
+    rule_config = relationship('RuleConfig', back_populates='tenant', uselist=False)
+
+
+class User(Base):
+    """用户表：双角色（法务专员/管理员），归属一个租户。"""
+    __tablename__ = 'users'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(64), nullable=False, unique=True)
+    display_name = Column(String(128), nullable=False)
+    role = Column(String(16), nullable=False)                # 'specialist' | 'admin'
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False)
+
+    tenant = relationship('Tenant', back_populates='users')
+    tasks = relationship('ReviewTask', back_populates='creator')
+
+
+class ReviewTask(Base):
+    """审查任务台账表：一次审查的全生命周期记录（大盘统计的数据源）。"""
+    __tablename__ = 'review_tasks'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(256), nullable=False)
+    file_name = Column(String(256), nullable=False)
+    file_path = Column(String(512), nullable=False)
+    contract_type = Column(String(64), nullable=True)        # LLM_EXTRACT 识别结果，纯规则模式可空
+    mode = Column(String(8), nullable=False, default='rules')            # 'rules' | 'llm'
+    status = Column(String(16), nullable=False, default='pending')       # 'pending'|'running'|'confirming'|'done'|'failed'
+    current_step = Column(String(32), nullable=True)         # 'PREPROCESS'|'PARSE'|...|'REPORT'（SSE 协议 §4.6）
+    pages = Column(Integer, nullable=True)
+    chars = Column(Integer, nullable=True)
+    high_count = Column(Integer, nullable=False, default=0)
+    medium_count = Column(Integer, nullable=False, default=0)
+    low_count = Column(Integer, nullable=False, default=0)
+    cost = Column(Float, nullable=False, default=0.0)        # 元（与 stats['cost'] 同口径）
+    elapsed_sec = Column(Float, nullable=True)
+    error_msg = Column(Text, nullable=True)                  # status='failed' 时的人话原因
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False)
+    creator_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+    tenant = relationship('Tenant', back_populates='tasks')
+    creator = relationship('User', back_populates='tasks')
+    findings = relationship('ReviewFinding', back_populates='task',
+                            cascade='all, delete-orphan')
+
+
+class ReviewFinding(Base):
+    """风险发现明细表：ReviewTask 的逐条风险落库（status 支持误报工作流）。"""
+    __tablename__ = 'review_findings'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey('review_tasks.id'), nullable=False)
+    rule_id = Column(String(64), nullable=False)             # 规则 id 或 'llm_' 前缀
+    rule_name = Column(String(128), nullable=False)
+    severity = Column(String(8), nullable=False)             # 'high' | 'medium' | 'low'
+    category = Column(String(64), nullable=True)
+    legal_basis = Column(Text, nullable=True)
+    clause_no = Column(String(64), nullable=True)
+    quote = Column(Text, nullable=True)
+    message = Column(Text, nullable=False)
+    suggestion = Column(Text, nullable=True)
+    pos = Column(Integer, nullable=False, default=-1)
+    status = Column(String(16), nullable=False, default='active')        # 'active'|'suppressed'|'confirmed'
+
+    task = relationship('ReviewTask', back_populates='findings')
+
+
+class RuleConfig(Base):
+    """部门级红线配置表：每租户一条（与 config/rules.yaml meta 同构 +
+    15 条规则独立开关；T22 的 PUT /api/rules 写这里）。"""
+    __tablename__ = 'rule_configs'
+    __table_args__ = (
+        CheckConstraint("penalty_max_pct > 0", name='ck_penalty_positive'),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False, unique=True)
+    penalty_max_pct = Column(Float, nullable=False, default=20.0)        # 违约金上限 %
+    deposit_max_pct = Column(Float, nullable=False, default=20.0)        # 定金上限 %
+    payment_max_days = Column(Integer, nullable=False, default=60)       # 账期上限 天
+    overdue_max_wanfen = Column(Float, nullable=False, default=5.0)      # 逾期日利率上限 万分之
+    our_side = Column(String(128), nullable=True)                        # 我方主体（rules.yaml meta）
+    our_city = Column(String(64), nullable=True)                         # 我方城市
+    disabled_rule_ids = Column(JSON, nullable=False, default=list)       # 15 条规则独立开关（禁用清单）
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
+
+    tenant = relationship('Tenant', back_populates='rule_config')
+
+
+class AuditLog(Base):
+    """安全审计日志表：敏感操作自动留痕（登录/改配置/删任务/导出报告…）。"""
+    __tablename__ = 'audit_logs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_name = Column(String(64), nullable=False)
+    role = Column(String(16), nullable=False)                # 'specialist' | 'admin'
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=True)  # 系统级操作可空
+    action = Column(String(64), nullable=False)              # 如 'create_task'/'update_rules'/'login'
+    target = Column(String(256), nullable=True)              # 操作对象（任务 id/规则名…）
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+
+# ── 以下两个辅助函数由 Gemini 实现（T19 验收对象）─────────────────────
+def get_default_database_url() -> str:
+    """解析默认数据库 URL：优先环境变量 DATABASE_URL；否则回退
+    sqlite:///data/enterprise.db（路径用 Path(__file__) 从项目根推导，
+    禁用 cwd——与 core/feedback.py 的 DB_PATH 同风格）。"""
+    env_url = os.environ.get('DATABASE_URL')
+    if env_url and env_url.strip():
+        return env_url.strip()
+    db_file = Path(__file__).resolve().parent.parent / 'data' / 'enterprise.db'
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{db_file.as_posix()}"
+
+
+def apply_sqlite_pragmas(engine) -> None:
+    """为 SQLite 引擎注册连接级 PRAGMA（WAL 并发模式 + 外键开启）。
+    仅对 sqlite 方言生效（生产 PostgreSQL 直接跳过）；用 event.listens_for
+    ('connect') 或等价机制保证连接池中每个新连接都生效。"""
+    if engine is None or getattr(engine.dialect, 'name', '') != 'sqlite':
+        return
+
+    @event.listens_for(engine, 'connect')
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute('PRAGMA journal_mode=WAL')
+        cursor.execute('PRAGMA foreign_keys=ON')
+        cursor.close()
