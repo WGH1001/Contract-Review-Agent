@@ -1,0 +1,22 @@
+services:
+  contract-review-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: contract-review-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - ZHIPU_API_KEY=${ZHIPU_API_KEY:-}
+      - AUTH_SECRET=${AUTH_SECRET:-dev-secret-contract-review-agent}
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/enterprise.db}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped

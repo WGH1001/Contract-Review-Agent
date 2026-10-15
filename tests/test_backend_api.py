@@ -1,0 +1,455 @@
+# -*- coding: utf-8 -*-
+"""T23 单元测试：W6 收官全后端 TestClient 端到端测试套件（共 18 个纯离线用例）。
+
+覆盖：登录与身份探测、RBAC 管理员守卫、审计日志查询与自动埋点中间件、
+端到端审查全链路（登录→上传→执行→详情→Redline/Word/CSV 导出→误报反馈→大盘→规则→QA）。
+"""
+import io
+import json
+from pathlib import Path
+import zipfile
+
+import docx
+from fastapi.testclient import TestClient
+import pytest
+
+from backend.database import get_session_factory, init_db
+from backend.main import create_app
+from backend.models import AuditLog, Tenant
+import backend.routers.tasks as tasks_router_mod
+from backend.worker import TaskWorker, reset_worker
+import core.feedback as feedback_mod
+from core.feedback import init_db as init_fb_db
+from core.interfaces import LLMResponse
+import core.llm_gateway as llm_gateway_mod
+import core.react_agent as react_agent_mod
+
+
+class FakeLLMClient:
+    """零 Token 离线 FakeClient：供端到端 QA 问答测试注入。"""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = []
+
+    def chat(self, messages, model_tier='flash'):
+        self.calls.append({'messages': list(messages), 'model_tier': model_tier})
+        item = self._responses.pop(0)
+        content = json.dumps(item, ensure_ascii=False) if isinstance(item, dict) else str(item)
+        return LLMResponse(
+            content=content,
+            model='fake-glm-flash',
+            prompt_tokens=100,
+            completion_tokens=50,
+            cost_estimate=0.0002,
+        )
+
+
+def _build_contract_docx_bytes() -> bytes:
+    """动态生成一份包含多项确定性风险埋点的 .docx 合同字节流。"""
+    doc = docx.Document()
+    doc.add_paragraph("技术开发与服务合同（2026端到端测试版）")
+    doc.add_paragraph(
+        "第一条 项目内容与价款：乙方为甲方开发企业级合同审查智能体，"
+        "本合同总价为人民币伍拾万元整（¥480,000.00）。"
+    )
+    doc.add_paragraph(
+        "第二条 付款与定金：甲方于签订后支付合同总额30%的定金，尾款于验收后180日内支付。"
+    )
+    doc.add_paragraph(
+        "第三条 知识产权与解除：研发成果知识产权归甲方所有。甲方有权随时解除合同，且对间接损失概不负责。"
+    )
+    doc.add_paragraph(
+        "第五条 违约责任与争议解决：任何一方违约应支付合同总额50%的违约金，"
+        "逾期付款按每日万分之八计息。争议提交上海市浦东新区人民法院诉讼解决。"
+    )
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def e2e_env(tmp_path, monkeypatch):
+    """在 tmp_path 下初始化带种子数据的完整企业库、独立 TaskWorker 与 FastAPI TestClient。"""
+    db_file = tmp_path / "e2e_enterprise.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    engine = init_db(db_url, seed=True)
+    SessionLocal = get_session_factory(engine)
+
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(tasks_router_mod, "_UPLOAD_DIR", upload_dir)
+
+    fb_file = tmp_path / "e2e_feedback.db"
+    init_fb_db(str(fb_file))
+    monkeypatch.setattr(feedback_mod, "DB_PATH", fb_file)
+
+    with SessionLocal() as session:
+        legal_tenant = session.query(Tenant).filter_by(code="dept_legal").first()
+        legal_tenant_id = legal_tenant.id
+
+    worker = TaskWorker(session_factory=SessionLocal, max_workers=2)
+    app = create_app(session_factory=SessionLocal, worker=worker, auto_init_db=False)
+    client = TestClient(app)
+
+    yield {
+        "client": client,
+        "worker": worker,
+        "SessionLocal": SessionLocal,
+        "legal_tenant_id": legal_tenant_id,
+        "tmp_path": tmp_path,
+    }
+
+    worker.shutdown(wait=True)
+    reset_worker()
+    engine.dispose()
+
+
+def _login_and_get_token(client: TestClient, username: str) -> str:
+    resp = client.post("/api/auth/login", json={"username": username})
+    assert resp.status_code == 200
+    return resp.json()["token"]
+
+
+# ---------------------------------------------------------------- 1~5. 鉴权与身份探测测试
+def test_01_health_check(e2e_env):
+    """① 健康检查：GET /api/health -> 200 ok。"""
+    resp = e2e_env["client"].get("/api/health")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok"
+
+
+def test_02_login_specialist_success(e2e_env):
+    """② 法务专员登录：POST /api/auth/login -> 200 返回 token 且 role=='specialist'。"""
+    client = e2e_env["client"]
+    resp = client.post("/api/auth/login", json={"username": "specialist"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data.get("token"), str) and "." in data["token"]
+    assert data["user"]["username"] == "specialist"
+    assert data["user"]["role"] == "specialist"
+    assert data["user"]["tenant_id"] == e2e_env["legal_tenant_id"]
+
+
+def test_03_login_admin_success_and_records_audit(e2e_env):
+    """③ 管理员登录：POST /api/auth/login -> role=='admin'，且在 audit_logs 写入 action='login'。"""
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+
+    resp = client.post("/api/auth/login", json={"username": "admin"})
+    assert resp.status_code == 200
+    assert resp.json()["user"]["role"] == "admin"
+
+    with SessionLocal() as session:
+        login_logs = (
+            session.query(AuditLog)
+            .filter_by(user_name="admin", action="login")
+            .all()
+        )
+        assert len(login_logs) >= 1
+        assert login_logs[-1].target == "user:admin"
+
+
+def test_04_login_unknown_user_404_and_empty_username_422(e2e_env):
+    """④ 登录异常矩阵：未知用户名返回 404（含人话提示）；空或缺失 username 返回 422。"""
+    client = e2e_env["client"]
+
+    r_404 = client.post("/api/auth/login", json={"username": "ghost_user"})
+    assert r_404.status_code == 404
+    assert "specialist" in r_404.json()["detail"]
+
+    r_empty = client.post("/api/auth/login", json={"username": "   "})
+    assert r_empty.status_code == 422
+
+    r_missing = client.post("/api/auth/login", json={})
+    assert r_missing.status_code == 422
+
+
+def test_05_auth_me_with_valid_missing_and_invalid_tokens(e2e_env):
+    """⑤ GET /api/auth/me：有效 token 返回身份；无 token 返回 401；伪造/篡改 token 返回 401。"""
+    client = e2e_env["client"]
+    token = _login_and_get_token(client, "specialist")
+
+    r_ok = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert r_ok.status_code == 200
+    me_data = r_ok.json()
+    assert me_data["username"] == "specialist"
+    assert me_data["role"] == "specialist"
+    assert me_data["tenant_id"] == e2e_env["legal_tenant_id"]
+
+    r_no_auth = client.get("/api/auth/me")
+    assert r_no_auth.status_code == 401
+
+    r_bad_auth = client.get("/api/auth/me", headers={"Authorization": "Bearer invalid.token.sig"})
+    assert r_bad_auth.status_code == 401
+
+
+# ---------------------------------------------------------------- 6~7. 端到端全链路与反馈联动测试
+def test_06_e2e_full_lifecycle_upload_review_detail_and_exports(e2e_env):
+    """⑥ 端到端主链路：admin 登录 -> 上传 .docx 合同 -> wait_all 完成 -> 查详情 -> Redline/Word/CSV 三格式导出。"""
+    client = e2e_env["client"]
+    worker = e2e_env["worker"]
+    tenant_id = e2e_env["legal_tenant_id"]
+
+    admin_token = _login_and_get_token(client, "admin")
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    docx_bytes = _build_contract_docx_bytes()
+    up_resp = client.post(
+        "/api/tasks",
+        data={"mode": "rules", "tenant_id": str(tenant_id)},
+        files=[("files", ("端到端采购合同.docx", docx_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))],
+        headers=headers,
+    )
+    assert up_resp.status_code == 200
+    task_id = up_resp.json()[0]["id"]
+
+    assert worker.wait_all(timeout=15.0) is True
+
+    # 1. 查询详情
+    detail_resp = client.get(f"/api/tasks/{task_id}", headers=headers)
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["task"]["status"] == "done"
+    assert len(detail["findings"]) >= 5
+
+    # 2. 导出 Redline 批注原合同 (.docx)
+    redline_resp = client.get(f"/api/reports/{task_id}/redline", headers=headers)
+    assert redline_resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(redline_resp.content), "r") as zf:
+        assert "word/comments.xml" in zf.namelist()
+
+    # 3. 导出独立审查报告 (.docx)
+    report_resp = client.get(f"/api/reports/{task_id}/docx", headers=headers)
+    assert report_resp.status_code == 200
+    assert report_resp.content[:2] == b"PK"
+
+    # 4. 导出风险明细 (.csv)
+    csv_resp = client.get(f"/api/reports/{task_id}/csv", headers=headers)
+    assert csv_resp.status_code == 200
+    assert csv_resp.content.startswith(b"\xef\xbb\xbf")
+
+
+def test_07_e2e_finding_feedback_false_positive(e2e_env):
+    """⑦ 端到端反馈联动：上传执行后对某条 finding 标记 false_positive -> status 变为 suppressed。"""
+    client = e2e_env["client"]
+    worker = e2e_env["worker"]
+    tenant_id = e2e_env["legal_tenant_id"]
+
+    docx_bytes = _build_contract_docx_bytes()
+    up_resp = client.post(
+        "/api/tasks",
+        data={"mode": "rules", "tenant_id": str(tenant_id)},
+        files=[("files", ("反馈合同.docx", docx_bytes, "application/octet-stream"))],
+    )
+    task_id = up_resp.json()[0]["id"]
+    assert worker.wait_all(timeout=15.0) is True
+
+    findings = client.get(f"/api/tasks/{task_id}").json()["findings"]
+    target_fid = findings[0]["id"]
+
+    fb_resp = client.post(
+        f"/api/tasks/{task_id}/findings/{target_fid}/feedback",
+        data={"action": "false_positive"},
+    )
+    assert fb_resp.status_code == 200
+    assert fb_resp.json()["status"] == "suppressed"
+
+
+# ---------------------------------------------------------------- 8~9. 审计中间件与审计查询测试
+def test_08_audit_middleware_records_authenticated_and_anonymous_writes(e2e_env):
+    """⑧ 审计中间件：带 token 写操作记录真实用户名；不带 token 写操作记录 user_name=='anonymous'。"""
+    client = e2e_env["client"]
+    worker = e2e_env["worker"]
+    SessionLocal = e2e_env["SessionLocal"]
+    tenant_id = e2e_env["legal_tenant_id"]
+
+    spec_token = _login_and_get_token(client, "specialist")
+    sample_txt = ("技术服务合同正文内容，长度超过一百个字符。" * 6).encode("utf-8")
+
+    # 1. 带 specialist token 发起 POST /api/tasks
+    client.post(
+        "/api/tasks",
+        data={"mode": "rules", "tenant_id": str(tenant_id)},
+        files=[("files", ("有身份上传.txt", sample_txt, "text/plain"))],
+        headers={"Authorization": f"Bearer {spec_token}"},
+    )
+    # 2. 匿名（不带 token）发起 POST /api/tasks
+    client.post(
+        "/api/tasks",
+        data={"mode": "rules", "tenant_id": str(tenant_id)},
+        files=[("files", ("匿名上传.txt", sample_txt, "text/plain"))],
+    )
+    worker.wait_all(timeout=15.0)
+
+    with SessionLocal() as session:
+        logs = (
+            session.query(AuditLog)
+            .filter(AuditLog.action.contains("POST /api/tasks"))
+            .all()
+        )
+        recorded_users = {log.user_name for log in logs}
+        assert "specialist" in recorded_users
+        assert "anonymous" in recorded_users
+
+
+def test_09_audit_logs_rbac_admin_200_specialist_403_anonymous_401(e2e_env):
+    """⑨ 审计查询 RBAC 守卫：admin 访问 200；specialist 访问 403；无 token 访问 401。"""
+    client = e2e_env["client"]
+    admin_token = _login_and_get_token(client, "admin")
+    spec_token = _login_and_get_token(client, "specialist")
+
+    # 无 token -> 401
+    r_401 = client.get("/api/audit/logs")
+    assert r_401.status_code == 401
+
+    # specialist -> 403
+    r_403 = client.get(
+        "/api/audit/logs",
+        headers={"Authorization": f"Bearer {spec_token}"},
+    )
+    assert r_403.status_code == 403
+
+    # admin -> 200
+    r_200 = client.get(
+        "/api/audit/logs",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r_200.status_code == 200
+    body = r_200.json()
+    assert body["total"] >= 2
+    assert isinstance(body["items"], list) and len(body["items"]) >= 2
+    assert "created_at" in body["items"][0]
+
+
+def test_10_audit_logs_filtering_and_pagination(e2e_env):
+    """⑨-b 审计查询过滤与分页：按 user_name/action 精确过滤生效，越界 page_size 返回 422。"""
+    client = e2e_env["client"]
+    admin_token = _login_and_get_token(client, "admin")
+    _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    r_user = client.get("/api/audit/logs", params={"user_name": "specialist"}, headers=headers)
+    assert r_user.status_code == 200
+    assert r_user.json()["total"] >= 1
+    assert all(item["user_name"] == "specialist" for item in r_user.json()["items"])
+
+    r_act = client.get("/api/audit/logs", params={"action": "login"}, headers=headers)
+    assert r_act.status_code == 200
+    assert r_act.json()["total"] >= 2
+    assert all(item["action"] == "login" for item in r_act.json()["items"])
+
+    r_bad_page = client.get("/api/audit/logs", params={"page_size": 500}, headers=headers)
+    assert r_bad_page.status_code == 422
+
+
+# ---------------------------------------------------------------- 10~12. 大盘、规则与 QA 集成验证
+def test_11_dashboard_stats_with_seeded_data(e2e_env):
+    """⑩ 大盘统计（开箱种子数据）：done_tasks>=4，tenant_breakdown 长度为 3，各核心指标非零。"""
+    client = e2e_env["client"]
+    resp = client.get("/api/dashboard/stats")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_tasks"] >= 6
+    assert data["done_tasks"] >= 4
+    assert len(data["tenant_breakdown"]) == 3
+    assert data["high_count"] > 0
+    assert data["efficiency"]["manual_review_min_per_page"] == 8.0
+
+
+def test_12_rules_get_and_put_with_specialist_token(e2e_env):
+    """⑪ 规则路由：携带 specialist token 获取 15 条 available_rules 并更新部门阈值。"""
+    client = e2e_env["client"]
+    spec_token = _login_and_get_token(client, "specialist")
+    tenant_id = e2e_env["legal_tenant_id"]
+    headers = {"Authorization": f"Bearer {spec_token}"}
+
+    r_get = client.get("/api/rules", params={"tenant_id": tenant_id}, headers=headers)
+    assert r_get.status_code == 200
+    assert len(r_get.json()["available_rules"]) == 15
+
+    r_put = client.put(
+        "/api/rules",
+        json={
+            "tenant_id": tenant_id,
+            "penalty_max_pct": 18.0,
+            "deposit_max_pct": 20.0,
+            "payment_max_days": 60,
+            "overdue_max_wanfen": 5.0,
+            "our_side": "乙方",
+            "our_city": "北京市",
+            "disabled_rule_ids": ["blank_unfilled"],
+        },
+        headers=headers,
+    )
+    assert r_put.status_code == 200
+    assert r_put.json()["config"]["penalty_max_pct"] == pytest.approx(18.0)
+
+
+def test_13_qa_ask_end_to_end_with_fake_client(e2e_env, monkeypatch):
+    """⑫ 法务问答端到端：对已上传任务发起追问，FakeLLMClient 零真实 token 返回完整解答与思维链。"""
+    client = e2e_env["client"]
+    worker = e2e_env["worker"]
+    tenant_id = e2e_env["legal_tenant_id"]
+
+    docx_bytes = _build_contract_docx_bytes()
+    up_resp = client.post(
+        "/api/tasks",
+        data={"mode": "rules", "tenant_id": str(tenant_id)},
+        files=[("files", ("QA测试合同.docx", docx_bytes, "application/octet-stream"))],
+    )
+    task_id = up_resp.json()[0]["id"]
+    assert worker.wait_all(timeout=15.0) is True
+
+    fake_llm = FakeLLMClient([
+        {
+            "thought": "直接基于第五条回答违约金比例。",
+            "action": "finish",
+            "action_input": {},
+            "answer": "本合同第五条约定了50%的违约金。",
+            "citations": ["第五条"],
+        }
+    ])
+    monkeypatch.setattr(react_agent_mod, "get_llm_client", lambda: fake_llm)
+    monkeypatch.setattr(llm_gateway_mod, "get_llm_client", lambda env=None: fake_llm)
+
+    qa_resp = client.post(
+        "/api/qa/ask",
+        json={"task_id": task_id, "question": "违约金比例是多少？", "max_steps": 2},
+    )
+    assert qa_resp.status_code == 200
+    qa_data = qa_resp.json()
+    assert "50%" in qa_data["answer"]
+    assert qa_data["citations"] == ["第五条"]
+    assert len(qa_data["steps"]) == 1
+
+
+def test_14_require_auth_strict_mode_blocks_unauthenticated(e2e_env, monkeypatch):
+    """⑬ REQUIRE_AUTH=1 严格生产模式下，未携带 Bearer token 访问受 get_optional_user 保护的接口返回 401。"""
+    client = e2e_env["client"]
+    monkeypatch.setenv("REQUIRE_AUTH", "1")
+    r = client.get("/api/auth/me")
+    assert r.status_code == 401
+
+
+def test_15_expired_token_rejected_with_401(e2e_env):
+    """⑭ 过期 token 校验拒绝：expires_hours=-1 生成的已过期 token 访问 /api/auth/me 返回 401。"""
+    from backend.auth import create_token
+    client = e2e_env["client"]
+    expired_tok = create_token("admin", "admin", tenant_id=1, expires_hours=-1)
+    r = client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_tok}"})
+    assert r.status_code == 401
+
+
+def test_16_seeded_tasks_list_and_detail_accessible(e2e_env):
+    """⑮ 种子台账列表与详情可直接查询，且 done 任务下包含真实 ground_truth 风险发现。"""
+    client = e2e_env["client"]
+    list_resp = client.get("/api/tasks", params={"status": "done"})
+    assert list_resp.status_code == 200
+    done_items = list_resp.json()["items"]
+    assert len(done_items) >= 4
+
+    first_done_id = done_items[0]["id"]
+    det_resp = client.get(f"/api/tasks/{first_done_id}")
+    assert det_resp.status_code == 200
+    assert len(det_resp.json()["findings"]) >= 2
