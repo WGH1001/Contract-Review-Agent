@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 
 import { reportsApi, tasksApi } from '@/api'
 import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'

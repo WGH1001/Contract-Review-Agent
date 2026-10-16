@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+
 
 import { rulesApi } from '@/api'
 import type { RuleConfigOut, RuleMetaItem, SeverityLevel } from '@/api/types'

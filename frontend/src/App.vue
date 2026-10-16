@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 

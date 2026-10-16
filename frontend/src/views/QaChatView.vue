@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 
 import { qaApi, tasksApi } from '@/api'
 import type { QaMessage, TaskOut } from '@/api/types'

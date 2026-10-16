@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

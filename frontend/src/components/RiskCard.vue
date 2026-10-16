@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { findingsApi } from '@/api'
 import type { FeedbackAction, FindingOut, SeverityLevel } from '@/api/types'
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type UploadFile, type UploadFiles } from 'element-plus'
+import type { UploadFile, UploadFiles } from 'element-plus'
 
 import { tasksApi } from '@/api'
 import type { TaskMode, TaskOut, TaskStatus } from '@/api/types'
