@@ -1,0 +1,378 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import ReActSteps from './ReActSteps.vue'
+import type { QaMessage } from '@/api/types'
+
+const props = withDefaults(
+  defineProps<{
+    messages: QaMessage[]
+    sending?: boolean
+    presetChips?: string[]
+    placeholder?: string
+  }>(),
+  {
+    sending: false,
+    presetChips: () => [
+      '违约金过高怎么调减？',
+      '定金上限是多少？',
+      '逾期利息怎么算？',
+      '这份合同最危险的三处是？',
+      '对方单方解除权合理吗？',
+    ],
+    placeholder: '输入您的法务追问（Enter 发送，Shift + Enter 换行）…',
+  },
+)
+
+const emit = defineEmits<{
+  (e: 'send', text: string): void
+}>()
+
+const inputText = ref<string>('')
+const scrollBoxRef = ref<HTMLElement | null>(null)
+
+function handleChipClick(chipText: string): void {
+  if (props.sending) return
+  emit('send', chipText)
+}
+
+function handleSend(): void {
+  const clean = inputText.value.trim()
+  if (!clean || props.sending) return
+  inputText.value = ''
+  emit('send', clean)
+}
+
+function handleKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    handleSend()
+  }
+}
+
+function getToolCallCount(msg: QaMessage): number {
+  if (!msg.steps) return 0
+  return msg.steps.filter((s) => s.action && s.action !== 'finish').length
+}
+
+function scrollToBottom(): void {
+  nextTick(() => {
+    if (scrollBoxRef.value) {
+      scrollBoxRef.value.scrollTop = scrollBoxRef.value.scrollHeight
+    }
+  })
+}
+
+watch(
+  () => props.messages.length,
+  () => {
+    scrollToBottom()
+  },
+  { deep: true },
+)
+
+defineExpose({
+  scrollToBottom,
+})
+</script>
+
+<template>
+  <div class="qa-message-list-wrap">
+    <!-- 消息气泡滚动区 -->
+    <div ref="scrollBoxRef" class="chat-messages">
+      <div
+        v-for="(msg, idx) in messages"
+        :key="msg.id || idx"
+        class="msg-row"
+        :class="msg.role === 'user' ? 'user' : 'agent'"
+      >
+        <!-- 用户右侧蓝底气泡 -->
+        <div v-if="msg.role === 'user'" class="msg-bubble user-bubble">
+          {{ msg.text }}
+        </div>
+
+        <!-- Assistant 左侧白底气泡 -->
+        <div
+          v-else
+          class="msg-bubble agent-bubble"
+          :class="{ 'error-bubble': msg.isError }"
+        >
+          <!-- Loading 态：三点跳动动画 + AI 法务思考中… -->
+          <div v-if="msg.loading" class="typing-indicator">
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="typing-text">AI 法务思考中…</span>
+          </div>
+
+          <template v-else>
+            <!-- 回答正文 -->
+            <div class="answer-text">{{ msg.text }}</div>
+
+            <!-- ★ E3：ReAct 推理过程紫色折叠面板 -->
+            <ReActSteps v-if="msg.steps && msg.steps.length > 0" :steps="msg.steps" />
+
+            <!-- ★ E3：citation-bar（虚线分隔 + 蓝色 cit-tag 标签组 + token-meta 等宽尾注） -->
+            <div
+              v-if="
+                (msg.citations && msg.citations.length > 0) ||
+                (msg.steps && msg.steps.length > 0)
+              "
+              class="citation-bar"
+            >
+              <template v-if="msg.citations && msg.citations.length > 0">
+                <span class="cit-prefix">📎 引用依据：</span>
+                <span v-for="cit in msg.citations" :key="cit" class="cit-tag">
+                  {{ cit }}
+                </span>
+              </template>
+
+              <span v-if="msg.steps && msg.steps.length > 0" class="token-meta">
+                本次消耗 ¥{{ Number(msg.cost || 0).toFixed(4) }} · {{ getToolCallCount(msg) }} 次工具调用
+              </span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部输入区：5 预设 qa-chip + textarea + 发送按钮 -->
+    <div class="chat-footer">
+      <div v-if="presetChips && presetChips.length > 0" class="qa-chips">
+        <span
+          v-for="chip in presetChips"
+          :key="chip"
+          class="qa-chip"
+          @click="handleChipClick(chip)"
+        >
+          {{ chip }}
+        </span>
+      </div>
+
+      <div class="chat-input-area">
+        <textarea
+          v-model="inputText"
+          :placeholder="placeholder"
+          :disabled="sending"
+          @keydown="handleKeydown"
+        ></textarea>
+        <el-button
+          type="primary"
+          class="send-btn"
+          :loading="sending"
+          @click="handleSend"
+        >
+          发送 ↑
+        </el-button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.qa-message-list-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 420px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.chat-messages {
+  flex: 1;
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.msg-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 88%;
+}
+
+.msg-row.user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.msg-row.agent {
+  align-self: flex-start;
+  align-items: flex-start;
+  width: 88%;
+}
+
+.msg-bubble {
+  padding: 12px 15px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  box-shadow: var(--shadow-sm);
+  word-break: break-word;
+}
+
+.user-bubble {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #ffffff;
+  border-bottom-right-radius: 3px;
+  white-space: pre-wrap;
+}
+
+.agent-bubble {
+  background: #ffffff;
+  color: var(--txt);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 3px;
+  width: 100%;
+}
+
+.agent-bubble.error-bubble {
+  background: var(--red-soft);
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.answer-text {
+  white-space: pre-wrap;
+}
+
+/* 三点跳动加载动画 */
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--purple);
+  font-weight: 700;
+}
+
+.typing-indicator .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--purple);
+  animation: dotBounce 1.2s infinite ease-in-out;
+}
+
+.typing-indicator .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-indicator .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.typing-text {
+  margin-left: 4px;
+  font-size: 12.5px;
+}
+
+@keyframes dotBounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* ★ E3 citation-bar 旗舰版样式 */
+.citation-bar {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cit-prefix {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--mut);
+}
+
+.cit-tag {
+  font-size: 11px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.token-meta {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--mut);
+  font-family: Consolas, monospace;
+}
+
+.chat-footer {
+  background: #ffffff;
+  border-top: 1px solid var(--line);
+  padding: 10px 14px 12px;
+}
+
+.qa-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+
+/* ★ E2 旗舰版 qa-chip 样式：白底圆角 99px，hover 蓝边蓝字浅蓝底 */
+.qa-chip {
+  border: 1px solid var(--line);
+  background: #ffffff;
+  border-radius: 99px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+  color: var(--txt-sec);
+  font-weight: 500;
+}
+
+.qa-chip:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.chat-input-area {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.chat-input-area textarea {
+  flex: 1;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  resize: none;
+  height: 42px;
+  outline: none;
+  transition: 0.15s;
+}
+
+.chat-input-area textarea:focus {
+  border-color: var(--blue);
+}
+
+.send-btn {
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+</style>

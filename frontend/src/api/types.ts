@@ -17,6 +17,7 @@ export type StepStatus = 'waiting' | 'running' | 'done' | 'skipped' | 'failed'
 export type FindingStatus = 'active' | 'suppressed' | 'confirmed'
 export type SeverityLevel = 'high' | 'medium' | 'low'
 export type TaskMode = 'rules' | 'llm'
+export type FeedbackAction = 'false_positive' | 'confirmed' | 'reset'
 
 export interface UserInfo {
   username: string
@@ -148,6 +149,32 @@ export interface QAResponseOut {
   prompt_tokens: number
   completion_tokens: number
   cost_estimate: number
+}
+
+/**
+ * 前端多轮问答消息对象（T26 QaDrawer 与 T27 QaChatView 共用）
+ */
+export interface QaMessage {
+  id?: string | number
+  role: 'user' | 'assistant'
+  text: string
+  citations?: string[]
+  steps?: ReActStepItem[]
+  cost?: number
+  elapsedSec?: number
+  promptTokens?: number
+  completionTokens?: number
+  loading?: boolean
+  isError?: boolean
+}
+
+/**
+ * 左侧原文窗格条款分块结构（供 ClauseViewer 渲染）
+ */
+export interface ClauseBlock {
+  clause_no: string
+  title: string
+  text: string
 }
 
 export interface RuleConfigOut {

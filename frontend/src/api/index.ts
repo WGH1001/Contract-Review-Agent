@@ -3,6 +3,7 @@ import { downloadBlob, extractBlobErrorDetail, parseContentDisposition } from '.
 import type {
   AuditLogListResponse,
   DashboardStats,
+  FeedbackAction,
   FindingOut,
   LoginResponse,
   MeResponse,
@@ -31,6 +32,18 @@ export const dashboardApi = {
   },
 }
 
+export const findingsApi = {
+  /**
+   * 风险发现反馈：标记误报 (false_positive) / 确认风险 (confirmed) / 恢复显示 (reset)
+   * 对接 POST /api/tasks/{task_id}/findings/{finding_id}/feedback (Form action)
+   */
+  feedback(taskId: number, findingId: number, action: FeedbackAction): Promise<FindingOut> {
+    const fd = new FormData()
+    fd.append('action', action)
+    return post<FindingOut>(`/tasks/${taskId}/findings/${findingId}/feedback`, fd)
+  },
+}
+
 export const tasksApi = {
   list(params?: {
     tenant_id?: number
@@ -49,14 +62,8 @@ export const tasksApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
-  feedback(
-    taskId: number,
-    findingId: number,
-    action: 'false_positive' | 'confirmed' | 'reset',
-  ): Promise<FindingOut> {
-    const fd = new FormData()
-    fd.append('action', action)
-    return post<FindingOut>(`/tasks/${taskId}/findings/${findingId}/feedback`, fd)
+  feedback(taskId: number, findingId: number, action: FeedbackAction): Promise<FindingOut> {
+    return findingsApi.feedback(taskId, findingId, action)
   },
 }
 
@@ -98,7 +105,8 @@ export const reportsApi = {
         responseType: 'blob',
       })
       const cd = response.headers['content-disposition'] as string | undefined
-      const filename = parseContentDisposition(cd, `风险明细_${fallbackFileName}.csv`)
+      const stem = fallbackFileName.replace(/\.[^.]+$/, '') || '合同'
+      const filename = parseContentDisposition(cd, `风险明细_${stem}.csv`)
       downloadBlob(response.data, filename)
       return filename
     } catch (err: unknown) {
