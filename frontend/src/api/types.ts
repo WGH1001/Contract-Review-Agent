@@ -1,5 +1,6 @@
 /**
- * 后端 Pydantic 契约对应 TypeScript 接口定义（对齐 backend/schemas.py 与 backend/routers/auth.py）
+ * 后端 Pydantic 契约与路由返回结构对应的 TypeScript 接口定义
+ * 对齐 backend/schemas.py 与 backend/routers/dashboard.py
  */
 
 export type UserRole = 'specialist' | 'admin'
@@ -92,6 +93,38 @@ export interface TaskListResponse {
 export interface TaskDetailResponse {
   task: TaskOut
   findings: FindingOut[]
+}
+
+export interface TenantBreakdownItem {
+  tenant_id: number
+  name: string
+  tasks: number
+  cost: number
+}
+
+export interface DashboardEfficiency {
+  agent_avg_sec_per_page: number
+  manual_review_min_per_page: number
+  saved_minutes: number
+}
+
+export interface DashboardStats {
+  total_tasks: number
+  done_tasks: number
+  failed_tasks: number
+  running_tasks: number
+  pending_tasks: number
+  total_cost: number
+  avg_elapsed_sec: number
+  total_pages: number
+  high_count: number
+  medium_count: number
+  low_count: number
+  active_findings: number
+  suppressed_findings: number
+  confirmed_findings: number
+  tenant_breakdown: TenantBreakdownItem[]
+  efficiency: DashboardEfficiency
 }
 
 export interface ReActStepItem {

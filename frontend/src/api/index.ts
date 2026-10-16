@@ -1,6 +1,9 @@
-import { get, post, put } from './http'
+import http, { get, post, put } from './http'
+import { downloadBlob, extractBlobErrorDetail, parseContentDisposition } from './download'
 import type {
   AuditLogListResponse,
+  DashboardStats,
+  FindingOut,
   LoginResponse,
   MeResponse,
   QARequest,
@@ -9,6 +12,7 @@ import type {
   RulesResponse,
   TaskDetailResponse,
   TaskListResponse,
+  TaskOut,
 } from './types'
 
 export const authApi = {
@@ -17,6 +21,13 @@ export const authApi = {
   },
   me(): Promise<MeResponse> {
     return get<MeResponse>('/auth/me')
+  },
+}
+
+export const dashboardApi = {
+  stats(tenantId?: number | null): Promise<DashboardStats> {
+    const params = tenantId != null ? { tenant_id: tenantId } : undefined
+    return get<DashboardStats>('/dashboard/stats', { params })
   },
 }
 
@@ -32,6 +43,68 @@ export const tasksApi = {
   },
   detail(taskId: number): Promise<TaskDetailResponse> {
     return get<TaskDetailResponse>(`/tasks/${taskId}`)
+  },
+  create(formData: FormData): Promise<TaskOut[]> {
+    return post<TaskOut[]>('/tasks', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  feedback(
+    taskId: number,
+    findingId: number,
+    action: 'false_positive' | 'confirmed' | 'reset',
+  ): Promise<FindingOut> {
+    const fd = new FormData()
+    fd.append('action', action)
+    return post<FindingOut>(`/tasks/${taskId}/findings/${findingId}/feedback`, fd)
+  },
+}
+
+export const reportsApi = {
+  async downloadRedline(taskId: number, fallbackFileName = '合同.docx'): Promise<string> {
+    try {
+      const response = await http.get<Blob>(`/reports/${taskId}/redline`, {
+        responseType: 'blob',
+      })
+      const cd = response.headers['content-disposition'] as string | undefined
+      const filename = parseContentDisposition(cd, `Redline批注_${fallbackFileName}`)
+      downloadBlob(response.data, filename)
+      return filename
+    } catch (err: unknown) {
+      const detail = await extractBlobErrorDetail(
+        err,
+        '生成或下载 Redline 批注副本失败，请检查源文件是否存在',
+      )
+      throw new Error(detail)
+    }
+  },
+  async downloadDocx(taskId: number, fallbackFileName = '合同.docx'): Promise<string> {
+    try {
+      const response = await http.get<Blob>(`/reports/${taskId}/docx`, {
+        responseType: 'blob',
+      })
+      const cd = response.headers['content-disposition'] as string | undefined
+      const filename = parseContentDisposition(cd, `审查报告_${fallbackFileName}`)
+      downloadBlob(response.data, filename)
+      return filename
+    } catch (err: unknown) {
+      const detail = await extractBlobErrorDetail(err, '下载 Word 审查报告失败')
+      throw new Error(detail)
+    }
+  },
+  async downloadCsv(taskId: number, fallbackFileName = '合同.csv'): Promise<string> {
+    try {
+      const response = await http.get<Blob>(`/reports/${taskId}/csv`, {
+        responseType: 'blob',
+      })
+      const cd = response.headers['content-disposition'] as string | undefined
+      const filename = parseContentDisposition(cd, `风险明细_${fallbackFileName}.csv`)
+      downloadBlob(response.data, filename)
+      return filename
+    } catch (err: unknown) {
+      const detail = await extractBlobErrorDetail(err, '下载 CSV 风险明细失败')
+      throw new Error(detail)
+    }
   },
 }
 
