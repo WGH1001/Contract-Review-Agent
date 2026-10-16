@@ -1,22 +1,62 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 
-const selectedRole = ref<'specialist' | 'admin'>('specialist')
+// T29 生产级表单：用户名 + 密码 + 部门 + 登录按钮；演示快捷填入卡片
+const username = ref<string>('')
+const password = ref<string>('')
 const selectedTenantId = ref<number>(3) // 默认法务部 (id=3)
 const loading = ref<boolean>(false)
 
-async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
+/** 演示快捷填入账号（点击卡片填入表单，一键登录演示用） */
+const DEMO_ACCOUNTS = [
+  {
+    key: 'specialist',
+    icon: '🧑‍💼',
+    title: '法务专员',
+    username: 'specialist',
+    password: '123456',
+    desc: '提交审查 · Redline批注导出 · 标记误报',
+  },
+  {
+    key: 'admin',
+    icon: '🛡️',
+    title: '系统管理员',
+    username: 'admin',
+    password: 'admin123',
+    desc: '全部权限 + 部门红线配置 + 审计日志',
+  },
+] as const
+
+function fillDemo(account: (typeof DEMO_ACCOUNTS)[number]): void {
+  username.value = account.username
+  password.value = account.password
+  ElMessage.info(`已填入「${account.title}」演示账号，点击下方按钮登录`)
+}
+
+async function handleLogin(): Promise<void> {
   if (loading.value) return
-  selectedRole.value = username
+  if (!username.value.trim()) {
+    ElMessage.warning('请输入用户名')
+    return
+  }
+  if (!password.value) {
+    ElMessage.warning('请输入密码')
+    return
+  }
   loading.value = true
   try {
-    const userInfo = await authStore.login(username, selectedTenantId.value)
+    const userInfo = await authStore.login(
+      username.value.trim(),
+      selectedTenantId.value,
+      password.value,
+    )
     ElMessage.success(
       `欢迎回来，${userInfo.display_name}（当前部门：${authStore.tenantName}）`,
     )
@@ -41,12 +81,31 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 
 <template>
   <div class="login-backdrop">
-    <div class="login-card" v-loading="loading" element-loading-text="正在签发安全令牌并同步部门配置…">
+    <div class="login-card" v-loading="loading" element-loading-text="正在校验账号密码并签发安全令牌…">
       <div class="login-logo">⚖️</div>
       <h1>合同风险审查 Agent</h1>
       <div class="ver-pill">V2.0 企业级全栈工作台 · 混合智能体架构</div>
 
-      <div class="sec-label">1. 选择所属业务部门（多租户记忆与红线隔离）</div>
+      <div class="sec-label">1. 登录凭证（生产级账号密码鉴权）</div>
+      <el-input
+        v-model="username"
+        class="form-input"
+        size="large"
+        placeholder="用户名（specialist / admin）"
+        clearable
+        @keyup.enter="handleLogin"
+      />
+      <el-input
+        v-model="password"
+        class="form-input"
+        size="large"
+        type="password"
+        placeholder="密码"
+        show-password
+        @keyup.enter="handleLogin"
+      />
+
+      <div class="sec-label">2. 所属业务部门（多租户记忆与红线隔离）</div>
       <el-select v-model="selectedTenantId" class="dept-select" size="large">
         <el-option
           v-for="item in TENANT_OPTIONS"
@@ -56,32 +115,27 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
         />
       </el-select>
 
-      <div class="sec-label">2. 点击角色卡片直接登录（RBAC 权限隔离）</div>
+      <button
+        class="enter-btn"
+        :disabled="loading || !username || !password"
+        @click="handleLogin"
+      >
+        {{ loading ? '正在进入系统…' : '登 录 →' }}
+      </button>
+
+      <div class="sec-label">⚡ 演示快捷填入（点击自动填入账号密码）</div>
       <div class="role-cards">
         <div
+          v-for="account in DEMO_ACCOUNTS"
+          :key="account.key"
           class="role-card"
-          :class="{ sel: selectedRole === 'specialist' }"
-          @click="triggerLogin('specialist')"
+          @click="fillDemo(account)"
         >
-          <div class="ri">🧑‍💼</div>
-          <div class="rt">法务专员 (specialist)</div>
-          <div class="rd">提交审查 · Redline批注导出 · 标记误报</div>
-        </div>
-
-        <div
-          class="role-card"
-          :class="{ sel: selectedRole === 'admin' }"
-          @click="triggerLogin('admin')"
-        >
-          <div class="ri">🛡️</div>
-          <div class="rt">系统管理员 (admin)</div>
-          <div class="rd">全部权限 + 部门红线配置 + 审计日志</div>
+          <div class="ri">{{ account.icon }}</div>
+          <div class="rt">{{ account.title }} ({{ account.username }} / {{ account.password }})</div>
+          <div class="rd">{{ account.desc }}</div>
         </div>
       </div>
-
-      <button class="enter-btn" :disabled="loading" @click="triggerLogin(selectedRole)">
-        {{ loading ? '正在进入系统…' : `以「${selectedRole === 'admin' ? '管理员' : '法务专员'}」身份进入工作台 →` }}
-      </button>
 
       <div class="login-hint">
         底层已接通 FastAPI 真实鉴权端点 <code>POST /api/auth/login</code> 与审计留痕
@@ -105,8 +159,8 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 .login-card {
   background: rgba(255, 255, 255, 0.98);
   border-radius: 20px;
-  padding: 40px 46px;
-  width: 480px;
+  padding: 34px 46px;
+  width: 520px;
   max-width: 100%;
   box-shadow: var(--shadow-lg);
   text-align: center;
@@ -114,21 +168,21 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 }
 
 .login-logo {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 14px;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 12px;
   background: linear-gradient(135deg, #2563eb, #4f46e5);
-  border-radius: 16px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 32px;
+  font-size: 28px;
   color: #fff;
   box-shadow: 0 10px 25px rgba(37, 99, 235, 0.35);
 }
 
 .login-card h1 {
-  font-size: 22px;
+  font-size: 21px;
   color: var(--navy);
   font-weight: 800;
   letter-spacing: -0.3px;
@@ -136,7 +190,7 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 
 .ver-pill {
   display: inline-block;
-  margin: 6px 0 22px;
+  margin: 5px 0 18px;
   background: #dbeafe;
   color: #1e40af;
   font-size: 11.5px;
@@ -150,25 +204,30 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
   font-size: 12px;
   font-weight: 700;
   color: var(--mut);
-  margin-bottom: 8px;
+  margin: 12px 0 8px;
+}
+
+.form-input {
+  width: 100%;
+  margin-bottom: 10px;
 }
 
 .dept-select {
   width: 100%;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .role-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 22px;
+  margin-bottom: 16px;
 }
 
 .role-card {
   border: 1.5px solid var(--line);
   border-radius: 12px;
-  padding: 15px 12px;
+  padding: 12px;
   cursor: pointer;
   transition: all 0.18s;
   text-align: left;
@@ -177,31 +236,26 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 
 .role-card:hover {
   border-color: var(--blue);
-  background: #f8fafc;
+  background: var(--blue-soft);
   transform: translateY(-1px);
 }
 
-.role-card.sel {
-  border-color: var(--blue);
-  background: var(--blue-soft);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
-}
-
 .role-card .ri {
-  font-size: 24px;
-  margin-bottom: 6px;
+  font-size: 20px;
+  margin-bottom: 4px;
 }
 
 .role-card .rt {
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 800;
   color: var(--navy);
+  line-height: 1.4;
 }
 
 .role-card .rd {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--mut);
-  margin-top: 4px;
+  margin-top: 3px;
   line-height: 1.45;
 }
 
@@ -211,12 +265,13 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
   color: #fff;
   border: none;
   border-radius: 10px;
-  padding: 13px;
+  padding: 12px;
   font-size: 14.5px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.2s;
   box-shadow: 0 6px 18px rgba(37, 99, 235, 0.3);
+  margin-bottom: 4px;
 }
 
 .enter-btn:hover:not(:disabled) {
@@ -225,12 +280,12 @@ async function triggerLogin(username: 'specialist' | 'admin'): Promise<void> {
 }
 
 .enter-btn:disabled {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .login-hint {
-  margin-top: 16px;
+  margin-top: 12px;
   font-size: 11.5px;
   color: var(--mut);
 }

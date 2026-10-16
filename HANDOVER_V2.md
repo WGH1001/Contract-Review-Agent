@@ -309,3 +309,46 @@ def apply_feedback(findings: list[Finding], db_path: str = None,
 - **Day 18（8h）**：执行批量合同并发压测（15 份语料一键入队并发审查）与 Redline 批注回写专项评测，输出《V2.0 生产级压测与红线批注验收报告》。
 - **Day 19（8h）**：更新全套交付文档（`HANDOVER.md` 终版、Swagger/OpenAPI 接口手册、运维手册）。
 - **Day 20（8h）**：Git 版本封板（V2.0 Release），整理最终答辩演示材料。
+---
+
+## 【W8 Day 16 · 任务卡 T29 · 生产级体验补强】实施记录（2026-10-16，架构侧直接实施）
+
+四项改造全部完成，全量回归通过（222 项测试全绿）：
+
+1. **大模型调用提速调优**：config/models.yaml 双档统一 glm-5.3-flash +
+   thinking_budget 1024→256（用户实测调整）；核查确认 llm_gateway 的
+   chat_options 经 extra_body 正确透传（核心/llm_gateway.py L102-107），
+   无阻塞点；前端 http.ts 请求超时 180s→300s 兜底。
+2. **扫描件 PDF 离线 OCR 端到端**：requirements.txt 引入
+   rapidocr-onnxruntime；core/parser.py PDF 分支文本层 <100 字时自动
+   fitz 逐页渲染（dpi200，BGR 连续内存 ndarray）→ RapidOCR 识别；
+   成功后写伴生缓存 <file>.ocr.txt，后续 parse_document（含
+   /api/qa/ask 读源合同）检测到缓存直接秒读，绝不重复 OCR；
+   OCR 后仍 <100 字抛 ValueError（parser 外层 except 对 ValueError
+   放行不包壳）；orchestrator 的 <100 字扫描件防护保留为最终防线。
+   ★ 实施教训：fitz insert_text 默认 helv 字体渲染不了汉字（测试样例
+   位图全白致 OCR 空结果），测试必须用内置中文字体 fontname='china-s'；
+   通道反转切片产生负步长数组，cv2 预处理要求连续内存，必须
+   ascontiguousarray。新增 tests/test_parser_ocr.py 4 用例（图片型提取/
+   缓存复用/空白页 ValueError/文本层跳过 OCR）。
+3. **生产级账号密码登录**：backend/routers/auth.py 预置演示密码映射
+   （specialist:123456 / admin:admin123）；请求体携带 password 字段时
+   严格校验（错则 401 "用户名或密码错误"），未携带（或显式 null）保持
+   免密通过——既有单测与演示模式零破坏。前端 LoginView 升级为
+   用户名+密码(show-password)+部门下拉+登录按钮的生产级表单，保留
+   两张「演示快捷填入」卡片（点击自动填入）；auth store 与 api 层
+   login 签名加可选 password。新增 3 个密码路径测试（test_17~19）。
+4. 依赖白名单新增：rapidocr-onnxruntime>=1.3.0（requirements.txt）。
+
+回归：后端 pytest 222 passed（215 + OCR 4 + 密码 3）；前端
+npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
+后端 + PostgreSQL 三容器）。
+
+### T29 实施修正补充（同日二次回归后定稿）
+- OCR 触发判据从"总量<100 字"细化为：**总量<100 字 且 每一页文本层均
+  <20 字**（max_page_chars<20）——首轮回归暴露 test_parse_pdf 的 22 字
+  合法短文本 PDF 被一刀切误伤，细化后真扫描件（每页 0 文本层）仍命中，
+  短小真实文本型 PDF 不误伤；
+- tests/test_gateway.py::test_get_client_with_fake_key 断言受控演进：
+  models.yaml 双档统一 glm-5.3-flash 后 flagship 断言同步更新；
+- 最终基线：**222 passed 全绿**（215 既有零回归 + OCR 4 + 密码 3）。

@@ -25,11 +25,91 @@
     - 不得修改函数签名与 core/interfaces.py；
     - 不得 print（库模块静默工作）。
 """
+import threading
 from pathlib import Path
 
 from core.interfaces import ParsedDoc
 
 SUPPORTED = {'.docx', '.pdf', '.txt', '.md'}
+
+# ── T29 扫描件离线 OCR（RapidOCR + fitz 渲染）────────────────────────
+# 文本层不足该字数视为扫描件/图片型 PDF，触发 OCR 兜底
+OCR_MIN_CHARS = 100
+
+_OCR_ENGINE = None
+_OCR_LOCK = threading.Lock()
+
+
+def _get_ocr_engine():
+    """懒加载并单例化 RapidOCR 引擎（模型初始化数秒，绝不重复加载）。"""
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        if _OCR_ENGINE is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+            except ImportError as e:
+                raise RuntimeError(
+                    '未安装 OCR 引擎，无法识别扫描件：请在项目环境执行 '
+                    'pip install rapidocr-onnxruntime'
+                ) from e
+            _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _ocr_cache_path(pdf_path: Path) -> Path:
+    """OCR 结果伴生缓存：<原文件路径>.ocr.txt（与源文件同目录）。"""
+    return Path(str(pdf_path) + '.ocr.txt')
+
+
+def _render_page_image(page):
+    """fitz 页面 → ndarray（BGR 连续内存），供 RapidOCR 识别。"""
+    import numpy as np
+    pix = page.get_pixmap(dpi=200)
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
+        pix.height, pix.width, pix.n
+    )
+    if pix.n == 4:
+        img = img[:, :, :3]      # 去 alpha 通道
+    # 反转通道产生负步长视图，cv2 预处理要求连续内存，必须 ascontiguousarray
+    return np.ascontiguousarray(img[:, :, ::-1])
+
+
+def _ocr_pdf_text(pdf_path: Path) -> str:
+    """扫描件 OCR 主流程：缓存秒读 → 逐页渲染识别 → 成功写缓存。
+
+    缓存策略：识别成功才写 <pdf路径>.ocr.txt；后续 parse_document（含
+    /api/qa/ask 读取源合同）检测到缓存直接返回，绝不重复跑 OCR。
+
+    Raises:
+        ValueError: OCR 识别后文本仍不足 OCR_MIN_CHARS（空白页/无效图片）。
+        RuntimeError: OCR 引擎未安装等环境问题。
+    """
+    cache = _ocr_cache_path(pdf_path)
+    if cache.exists():
+        cached = cache.read_text(encoding='utf-8')
+        if cached.strip():
+            return cached
+
+    engine = _get_ocr_engine()
+    ocr_parts = []
+    import fitz
+    with fitz.open(str(pdf_path)) as doc:
+        for page in doc:
+            result, _ = engine(_render_page_image(page))
+            if result:
+                for line in result:
+                    # RapidOCR 返回 [box, text, score]
+                    if len(line) >= 2 and line[1]:
+                        ocr_parts.append(str(line[1]).strip())
+
+    text = '\n'.join(p for p in ocr_parts if p)
+    if len(text.strip()) < OCR_MIN_CHARS:
+        raise ValueError(
+            f'OCR 识别后仍仅得 {len(text.strip())} 字：该 PDF 为空白页或'
+            '图片内容无法识别，请确认上传的是有效合同扫描件'
+        )
+    cache.write_text(text, encoding='utf-8')
+    return text
 
 
 def parse_document(file_path: str) -> ParsedDoc:
@@ -84,11 +164,22 @@ def parse_document(file_path: str) -> ParsedDoc:
             import fitz
             text_parts = []
             pages = 0
+            max_page_chars = 0
             with fitz.open(file_path) as doc:
                 pages = doc.page_count
                 for page in doc:
-                    text_parts.append(page.get_text())
-            return ParsedDoc(text="\n".join(text_parts), source_type=source_type, pages=pages)
+                    page_text = page.get_text()
+                    text_parts.append(page_text)
+                    max_page_chars = max(max_page_chars, len(page_text.strip()))
+            text = "\n".join(text_parts)
+
+            # T29 扫描件兜底：总量 <100 字且**每一页都没有文本层**（单页
+            # 最多文本 <20 字）才判定为图片型 PDF 触发 OCR——短小但真实
+            # 的文本型 PDF 不误伤（配合 orchestrator 终极防护）
+            if len(text.strip()) < OCR_MIN_CHARS and max_page_chars < 20:
+                text = _ocr_pdf_text(path)
+
+            return ParsedDoc(text=text, source_type=source_type, pages=pages)
 
         elif ext in {'.txt', '.md'}:
             raw_bytes = path.read_bytes()
@@ -105,5 +196,8 @@ def parse_document(file_path: str) -> ParsedDoc:
 
             return ParsedDoc(text=text, source_type=source_type, pages=1)
 
+    except ValueError:
+        # OCR 兜底的语义化失败（扫描件仍无有效文本）原样上抛，不包壳
+        raise
     except Exception as e:
         raise RuntimeError(f"解析失败: {type(e).__name__}: {e}") from e

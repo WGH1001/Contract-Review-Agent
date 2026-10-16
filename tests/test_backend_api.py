@@ -453,3 +453,36 @@ def test_16_seeded_tasks_list_and_detail_accessible(e2e_env):
     det_resp = client.get(f"/api/tasks/{first_done_id}")
     assert det_resp.status_code == 200
     assert len(det_resp.json()["findings"]) >= 2
+
+# ── T29 生产级账号密码登录（不带 password 字段保持免密兼容，见上方既有用例）──
+
+
+def test_17_login_with_wrong_password_401(e2e_env):
+    """⑰ T29：携带错误密码 → 401「用户名或密码错误」。"""
+    client = e2e_env["client"]
+    resp = client.post(
+        "/api/auth/login", json={"username": "specialist", "password": "wrong-pass"}
+    )
+    assert resp.status_code == 401
+    assert "用户名或密码错误" in resp.json()["detail"]
+
+
+def test_18_login_with_correct_password_200(e2e_env):
+    """⑱ T29：携带正确密码（specialist/123456）→ 200 签发 token。"""
+    client = e2e_env["client"]
+    resp = client.post(
+        "/api/auth/login", json={"username": "specialist", "password": "123456"}
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["user"]["role"] == "specialist"
+    assert isinstance(data["token"], str) and "." in data["token"]
+
+
+def test_19_login_password_field_null_keeps_free_pass(e2e_env):
+    """⑲ T29：password 字段为 null（显式 None）时保持免密通过——与
+    「未携带 password 字段」语义一致，兼容旧客户端。"""
+    client = e2e_env["client"]
+    resp = client.post("/api/auth/login", json={"username": "specialist", "password": None})
+    assert resp.status_code == 200
+    assert resp.json()["user"]["username"] == "specialist"

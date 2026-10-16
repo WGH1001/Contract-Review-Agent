@@ -4,7 +4,7 @@ const AUTH_STORAGE_KEY = 'cra_auth'
 
 const http: AxiosInstance = axios.create({
   baseURL: '/api',
-  timeout: 30000,
+  timeout: 300000, // 300s：大合同 llm 审查与 ReAct 问答的兜底上限（T29）
 })
 
 // 请求拦截器：从持久化或内存会话中自动挂载 Bearer Token

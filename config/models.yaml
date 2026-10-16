@@ -8,13 +8,13 @@ envs:
     base_url: https://open.bigmodel.cn/api/paas/v4
     api_key_env: ZHIPU_API_KEY
     models:
-      flagship: glm-5.3        # 复杂条款语义比对、修改话术生成
-      flash: glm-5.3-flash     # 全局定义提取、分类、轻量质检
-    chat_options:              # 附加请求参数（经网关透传）
-      thinking_budget: 1024    # 思考预算（token）：该系列模型始终思考不可关闭，预算制控成本与耗时
-    pricing:                    # 元 / 千 token（成本核算口径，以开放平台价格页为准）
-      glm-5.3:       {prompt: 0.02, completion: 0.06}
-      glm-5.3-flash: {prompt: 0.001, completion: 0.002}
+      flagship: glm-5.3-flash        # 统一使用极速 flash 模型，大幅提速语义审查与 ReAct 问答
+      flash: glm-5.3-flash           # 全局定义提取、分类、轻量质检
+    chat_options:                    # 附加请求参数（经网关透传）
+      thinking_budget: 256           # 思考预算从 1024 降为 256，兼顾推理质量与秒级响应
+    pricing:                         # 元 / 千 token
+      glm-5.3-flashx: {prompt: 0.02, completion: 0.06}
+      glm-5.3-flash:  {prompt: 0.001, completion: 0.002}
 
   # 生产环境：公司内网私有化模型（GLM-5.2/5.3，OpenAI 兼容接口）
   prod:
@@ -22,8 +22,10 @@ envs:
     base_url: http://私有化部署地址:8000/v1
     api_key_env: PRIVATE_API_KEY
     models:
-      flagship: GLM-5.3
-      flash: GLM-5.3-Flash
+      flagship: GLM-5.3-flash
+      flash: GLM-5.3-flash
+    chat_options:
+      thinking_budget: 256
     pricing:
-      GLM-5.3:      {prompt: 0.02, completion: 0.06}
-      GLM-5.3-Flash: {prompt: 0.001, completion: 0.002}
+      GLM-5.3-flashx: {prompt: 0.02, completion: 0.06}
+      GLM-5.3-flash:  {prompt: 0.001, completion: 0.002}

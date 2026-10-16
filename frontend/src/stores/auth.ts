@@ -78,8 +78,8 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
   }
 
-  async function login(username: string, preferredTenantId?: number): Promise<UserInfo> {
-    const res = await authApi.login(username)
+  async function login(username: string, preferredTenantId?: number, password?: string): Promise<UserInfo> {
+    const res = await authApi.login(username, password)
     token.value = res.token
     user.value = res.user
 

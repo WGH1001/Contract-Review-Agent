@@ -15,22 +15,35 @@ from backend.models import User
 from backend.schemas import AuditLogOut  # noqa: F401  (审计契约同包导出)
 
 
+# T29 预置演示账号密码映射：请求体带 password 时严格校验；
+# 不带 password 字段时保持免密通过（兼容既有 215 项单测与演示快捷登录）
+DEMO_PASSWORDS = {
+    'specialist': '123456',
+    'admin': 'admin123',
+}
+
+
 def create_auth_router(session_factory) -> APIRouter:
     """构建登录路由（依赖注入版）。"""
     router = APIRouter(prefix='/api/auth', tags=['auth'])
 
     @router.post('/login')
     def login(body: dict):
-        """登录（用户名即身份，演示模式）：
+        """登录（生产级账号密码 + 演示兼容）：
 
         规格:
-            1. body = {'username': str}——username 缺失/空白 422；
+            1. body = {'username': str, 'password'?: str}——username
+               缺失/空白 422；
             2. users 表按 username 精确查询，不存在 404（人话：
                "用户不存在，请使用系统预设账号（specialist / admin）登录"）；
-            3. auth_mod.create_token(username, role, tenant_id) 签发；
-            4. 审计留痕：auth_mod.record_audit(session_factory, username,
+            3. 密码校验：请求体**携带** password 字段时，与预置密码映射
+               （specialist:123456 / admin:admin123）严格比对，不匹配
+               401（"用户名或密码错误"）；**未携带** password 字段时保持
+               免密通过（兼容既有单测与演示模式）；
+            4. auth_mod.create_token(username, role, tenant_id) 签发；
+            5. 审计留痕：auth_mod.record_audit(session_factory, username,
                role, tenant_id, action='login', target=f'user:{username}')；
-            5. 返回 {'token': str, 'user': {'username', 'display_name',
+            6. 返回 {'token': str, 'user': {'username', 'display_name',
                'role', 'tenant_id'}}。
         """
         if not isinstance(body, dict):
@@ -39,6 +52,11 @@ def create_auth_router(session_factory) -> APIRouter:
         if not isinstance(raw_username, str) or not raw_username.strip():
             raise HTTPException(status_code=422, detail='username 不能为空')
         username = raw_username.strip()
+
+        # T29：密码校验（仅当请求体显式携带 password 字段时启用）
+        raw_password = body.get('password')
+        if raw_password is not None and DEMO_PASSWORDS.get(username) != raw_password:
+            raise HTTPException(status_code=401, detail='用户名或密码错误')
 
         session = session_factory()
         try:

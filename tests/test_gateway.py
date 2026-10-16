@@ -25,7 +25,8 @@ def test_missing_key_raises():
 def test_get_client_with_fake_key(monkeypatch):
     monkeypatch.setenv('ZHIPU_API_KEY', 'sk-test-fake')
     c = get_llm_client('demo')
-    assert c.models['flagship'] == 'glm-5.3'
+    # T29 受控演进：models.yaml 双档统一 glm-5.3-flash（提速调优）
+    assert c.models['flagship'] == 'glm-5.3-flash'
     assert c.models['flash'] == 'glm-5.3-flash'
     assert c.total_usage() == {'prompt_tokens': 0, 'completion_tokens': 0, 'cost': 0.0, 'calls': 0}
 

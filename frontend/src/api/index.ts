@@ -17,8 +17,9 @@ import type {
 } from './types'
 
 export const authApi = {
-  login(username: string): Promise<LoginResponse> {
-    return post<LoginResponse>('/auth/login', { username })
+  login(username: string, password?: string): Promise<LoginResponse> {
+    // T29：password 可选——演示快捷登录不传走免密，生产表单传入严格校验
+    return post<LoginResponse>('/auth/login', password ? { username, password } : { username })
   },
   me(): Promise<MeResponse> {
     return get<MeResponse>('/auth/me')
