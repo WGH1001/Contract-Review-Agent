@@ -8,3 +8,7 @@ output/
 data/feedback.db
 data/real_contracts/
 .workbuddy/
+
+# W7 前端工程
+frontend/node_modules/
+frontend/dist/
