@@ -1,22 +1,489 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+
+import { qaApi, tasksApi } from '@/api'
+import type { QaMessage, TaskOut } from '@/api/types'
+import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
+import QaMessageList from '@/components/QaMessageList.vue'
 
 const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
+const appStore = useAppStore()
+
+// 部门过滤范围：默认当前部门，若 query.taskId 指向其他部门任务则自动切换至 'all'
+const scopeMode = ref<'current' | 'all'>('current')
+const loadingTasks = ref<boolean>(true)
+const doneTasks = ref<TaskOut[]>([])
+const selectedTaskId = ref<number | null>(null)
+const sending = ref<boolean>(false)
+
+// 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
+const sessionMap = ref<Record<number, QaMessage[]>>({})
+
+const PRESET_CHIPS: string[] = [
+  '违约金过高怎么调减？',
+  '定金上限是多少？',
+  '逾期利息怎么算？',
+  '这份合同最危险的三处是？',
+  '对方单方解除权合理吗？',
+]
+
+const selectedTask = computed<TaskOut | null>(() => {
+  if (!selectedTaskId.value) return null
+  return doneTasks.value.find((t) => t.id === selectedTaskId.value) || null
+})
+
+function getTenantShortName(tid: number): string {
+  const matched = TENANT_OPTIONS.find((t) => t.id === tid)
+  return matched ? matched.name : `部门#${tid}`
+}
+
+function buildWelcomeMessage(task: TaskOut): QaMessage {
+  return {
+    id: `welcome-${task.id}`,
+    role: 'assistant',
+    text:
+      `您好！我是基于受控 ReAct 循环引擎（core/react_agent.py）的首席 AI 法务顾问。\n` +
+      `当前已挂载合同上下文：《${task.title || task.file_name}》（任务 #${task.id} · 检出高危 ${task.high_count} 处 / 中危 ${task.medium_count} 处 / 低危 ${task.low_count} 处）。\n\n` +
+      `我可以为您执行以下深度法务分析：\n` +
+      `1. 📚 检索《民法典》及司法解释权威条文（search_statutes）；\n` +
+      `2. 🔍 将待审条款与我方标准合同模板做差异比对（diff_template）；\n` +
+      `3. 🧮 精确测算违约金、逾期利息与长账期资金占用敞口（calc_exposure）；\n` +
+      `4. 🧠 检索本部门历史误报记忆库（query_memory）。\n\n` +
+      `请直接点击下方高频法务问题 Chips，或在输入框自由提问！`,
+  }
+}
+
+function ensureSession(task: TaskOut): QaMessage[] {
+  if (!sessionMap.value[task.id]) {
+    sessionMap.value[task.id] = [buildWelcomeMessage(task)]
+  }
+  return sessionMap.value[task.id]
+}
+
+const currentMessages = computed<QaMessage[]>(() => {
+  if (!selectedTask.value) return []
+  return ensureSession(selectedTask.value)
+})
+
+async function fetchDoneTasks(preferQueryTaskId?: number | null): Promise<void> {
+  loadingTasks.value = true
+  try {
+    const res = await tasksApi.list({
+      tenant_id: scopeMode.value === 'current' ? authStore.tenantId : undefined,
+      status: 'done',
+      page: 1,
+      page_size: 50,
+    })
+    let list = res.items || []
+
+    // 若 URL 携带了 ?taskId=N，但当前部门过滤下未找到该任务，尝试拉取全部部门或单条详情以保证下拉回显
+    const targetQueryId =
+      preferQueryTaskId !== undefined
+        ? preferQueryTaskId
+        : route.query.taskId
+          ? Number(route.query.taskId)
+          : null
+
+    if (
+      targetQueryId &&
+      !Number.isNaN(targetQueryId) &&
+      !list.some((t) => t.id === targetQueryId) &&
+      scopeMode.value === 'current'
+    ) {
+      const allRes = await tasksApi.list({
+        status: 'done',
+        page: 1,
+        page_size: 50,
+      })
+      if ((allRes.items || []).some((t) => t.id === targetQueryId)) {
+        scopeMode.value = 'all'
+        list = allRes.items || []
+      }
+    }
+
+    doneTasks.value = list
+
+    if (list.length === 0) {
+      selectedTaskId.value = null
+      return
+    }
+
+    // 1. 优先匹配 query.taskId
+    if (targetQueryId && list.some((t) => t.id === targetQueryId)) {
+      selectedTaskId.value = targetQueryId
+    } else if (selectedTaskId.value && list.some((t) => t.id === selectedTaskId.value)) {
+      // 2. 保持当前已选中的合法任务
+    } else {
+      // 3. 默认选中第一份 done 任务
+      selectedTaskId.value = list[0].id
+    }
+
+    if (selectedTask.value) {
+      ensureSession(selectedTask.value)
+      appStore.setCurrentTaskContext({
+        taskId: selectedTask.value.id,
+        title: selectedTask.value.title,
+        fileName: selectedTask.value.file_name,
+      })
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || '加载已完成合同列表失败')
+  } finally {
+    loadingTasks.value = false
+  }
+}
+
+function handleTaskSelectChange(newId: number): void {
+  selectedTaskId.value = newId
+  const found = doneTasks.value.find((t) => t.id === newId)
+  if (found) {
+    ensureSession(found)
+    appStore.setCurrentTaskContext({
+      taskId: found.id,
+      title: found.title,
+      fileName: found.file_name,
+    })
+    router.replace({ path: '/qa', query: { taskId: String(newId) } })
+  }
+}
+
+function handleClearCurrentSession(): void {
+  if (!selectedTask.value || sending.value) return
+  sessionMap.value[selectedTask.value.id] = [buildWelcomeMessage(selectedTask.value)]
+  ElMessage.info('已重置当前合同的问答会话上下文')
+}
+
+async function handleSendQuestion(question: string): Promise<void> {
+  const clean = question.trim()
+  if (!clean || sending.value || !selectedTask.value) return
+
+  const activeTask = selectedTask.value
+  const list = ensureSession(activeTask)
+
+  list.push({
+    id: `u-${Date.now()}`,
+    role: 'user',
+    text: clean,
+  })
+
+  const placeholderId = `a-${Date.now()}`
+  list.push({
+    id: placeholderId,
+    role: 'assistant',
+    text: '',
+    loading: true,
+  })
+
+  sending.value = true
+  const startMs = performance.now()
+  try {
+    const res = await qaApi.ask({
+      task_id: activeTask.id,
+      question: clean,
+      max_steps: 3,
+    })
+    const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
+    const target = list.find((m) => m.id === placeholderId)
+    if (target) {
+      target.loading = false
+      target.text = res.answer
+      target.citations = res.citations || []
+      target.steps = res.steps || []
+      target.cost = res.cost_estimate || 0
+      target.elapsedSec = elapsedSec
+      target.promptTokens = res.prompt_tokens
+      target.completionTokens = res.completion_tokens
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as {
+      response?: { status?: number; data?: { detail?: string } }
+      message?: string
+    }
+    const status = axiosErr?.response?.status
+    const detail =
+      axiosErr?.response?.data?.detail ||
+      axiosErr?.message ||
+      '问答服务暂不可用，请检查后端模型网关配置'
+    const target = list.find((m) => m.id === placeholderId)
+    if (target) {
+      target.loading = false
+      target.isError = true
+      target.text = `⚠️ 问答服务响应提示（HTTP ${status || '异常'}）：${detail}`
+    }
+  } finally {
+    sending.value = false
+  }
+}
+
+watch(
+  () => authStore.tenantId,
+  () => {
+    if (scopeMode.value === 'current') {
+      fetchDoneTasks(null)
+    }
+  },
+)
+
+watch(
+  () => route.query.taskId,
+  (newQueryId) => {
+    if (newQueryId) {
+      const qid = Number(newQueryId)
+      if (!Number.isNaN(qid) && qid !== selectedTaskId.value) {
+        fetchDoneTasks(qid)
+      }
+    }
+  },
+)
+
+onMounted(() => {
+  const initQueryId = route.query.taskId ? Number(route.query.taskId) : null
+  fetchDoneTasks(initQueryId)
+})
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container qa-full-page">
+    <!-- 顶部页面标题与合同上下文选择条 -->
     <div class="page-hd">
       <div>
-        <h1>💬 受控 ReAct 法务问答中心 (QaChatView)</h1>
+        <h1>💬 受控 ReAct 法务多轮问答中心</h1>
         <div class="sub">
-          真多轮对话 + 预设高频问题 Chips + 紫色系 ReAct 思维链折叠面板 + 防幻觉引用标签
-          <span v-if="route.query.taskId">（当前关联任务 ID: #{{ route.query.taskId }}）</span>
+          有界（Bounded max_steps=3）Thought-Action-Observation 推理循环 · 四大确定性工具调用 ·
+          法条与条款引用 100% 防幻觉校验
+        </div>
+      </div>
+
+      <div class="context-selector-bar">
+        <el-radio-group v-model="scopeMode" size="small" @change="fetchDoneTasks(null)">
+          <el-radio-button value="current">当前部门 ({{ authStore.tenantName }})</el-radio-button>
+          <el-radio-button value="all">全部部门</el-radio-button>
+        </el-radio-group>
+
+        <div class="select-wrap">
+          <span class="ctx-label">📄 合同上下文：</span>
+          <el-select
+            :model-value="selectedTaskId"
+            placeholder="请选择已完成的审查合同…"
+            style="width: 340px"
+            :loading="loadingTasks"
+            @change="handleTaskSelectChange"
+          >
+            <el-option
+              v-for="item in doneTasks"
+              :key="item.id"
+              :label="`#${item.id} ${item.title || item.file_name}`"
+              :value="item.id"
+            >
+              <div class="task-opt-row">
+                <span class="opt-title">#{{ item.id }} {{ item.title || item.file_name }}</span>
+                <span class="opt-meta">
+                  {{ getTenantShortName(item.tenant_id) }} · {{ item.high_count }}高/{{
+                    item.medium_count
+                  }}中
+                </span>
+              </div>
+            </el-option>
+          </el-select>
         </div>
       </div>
     </div>
-    <div class="cra-card">
-      <el-empty description="💬 法务问答视图 —— 将于【任务卡 T27】实装（对接 POST /api/qa/ask 与四大标准工具轨迹展示）" />
+
+    <!-- 加载骨架 -->
+    <div v-if="loadingTasks" class="cra-card">
+      <el-skeleton :rows="8" animated />
+    </div>
+
+    <!-- 无已完成任务时的引导空态 -->
+    <div v-else-if="!selectedTask" class="cra-card empty-guide-card">
+      <el-empty description="当前范围内暂无已完成的合同审查任务，请先前往审查任务中心上传并完成一次合同审查">
+        <el-button type="primary" @click="router.push('/tasks')">
+          📋 前往审查任务中心 →
+        </el-button>
+      </el-empty>
+    </div>
+
+    <!-- 问答主工作区（复用 QaMessageList） -->
+    <div v-else class="qa-workspace-card cra-card">
+      <!-- 旗舰版顶部工具能力提示条与当前合同徽标 -->
+      <div class="chat-toolbar">
+        <div class="toolbar-left">
+          <span class="contract-context-badge">
+            📑 当前挂载合同：<b>#{{ selectedTask.id }} {{ selectedTask.title || selectedTask.file_name }}</b>
+          </span>
+          <span class="tag-pill high">{{ selectedTask.high_count }} 高危</span>
+          <span class="tag-pill medium">{{ selectedTask.medium_count }} 中危</span>
+          <span class="tag-pill low">{{ selectedTask.low_count }} 低危</span>
+        </div>
+
+        <div class="toolbar-tools">
+          <span class="tools-title">🛠 已挂载 ReAct 四大标准工具：</span>
+          <span class="tool-pill">① 法条检索 (search_statutes)</span>
+          <span class="tool-pill">② 模板比对 (diff_template)</span>
+          <span class="tool-pill">③ 敞口计算器 (calc_exposure)</span>
+          <span class="tool-pill">④ 部门记忆 (query_memory)</span>
+        </div>
+
+        <div class="toolbar-actions">
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            @click="router.push(`/tasks/${selectedTask.id}`)"
+          >
+            🔍 查看审查报告详情
+          </el-button>
+          <el-button
+            size="small"
+            :disabled="sending"
+            @click="handleClearCurrentSession"
+          >
+            🗑 清空会话
+          </el-button>
+        </div>
+      </div>
+
+      <!-- 多轮消息与输入组件（撑满视口剩余高度） -->
+      <div class="chat-body-holder">
+        <QaMessageList
+          :messages="currentMessages"
+          :sending="sending"
+          :preset-chips="PRESET_CHIPS"
+          @send="handleSendQuestion"
+        />
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.qa-full-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 106px);
+  min-height: 620px;
+}
+
+.context-selector-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctx-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.task-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.opt-title {
+  font-weight: 700;
+  color: var(--navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opt-meta {
+  font-size: 11px;
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.empty-guide-card {
+  padding: 56px 20px;
+}
+
+.qa-workspace-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.chat-toolbar {
+  background: #ffffff;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.contract-context-badge {
+  font-size: 12.5px;
+  background: var(--blue-soft);
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  padding: 3px 10px;
+  border-radius: 8px;
+}
+
+.toolbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tools-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.tool-pill {
+  font-size: 11px;
+  background: #f1f5f9;
+  color: var(--txt-sec);
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-body-holder {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+</style>
