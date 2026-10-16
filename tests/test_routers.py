@@ -497,3 +497,262 @@ def test_dashboard_stats_empty_and_populated(api_env):
     assert eff["agent_avg_sec_per_page"] == pytest.approx(3.0)  # 15.0s / 5 pages
     assert eff["manual_review_min_per_page"] == 8.0
     assert eff["saved_minutes"] == pytest.approx(39.8, abs=0.1)  # 5 * 8 - 15/60 = 39.75 -> 39.8
+
+# ── T30 失败任务重试 / 删除记录 ──────────────────────────────────────
+
+def _make_failed_task(api_env, file_in_uploads: bool = True):
+    """辅助：直接插一条 failed 任务行（可选指向 uploads 内真实文件）。"""
+    upload_dir = api_env["upload_dir"]
+    if file_in_uploads:
+        f = upload_dir / "扫描件重试样本.txt"
+        f.write_text(SAMPLE_CONTRACT_TEXT, encoding="utf-8", newline="\n")
+        fpath = f.resolve().as_posix()
+    else:
+        fpath = "E:/nonexistent/虚构路径.pdf"
+    SessionLocal = api_env["SessionLocal"]
+    with SessionLocal() as session:
+        row = ReviewTask(
+            title="数据中心机房设备采购补充协议（扫描件异常）",
+            file_name="扫描件重试样本.txt" if file_in_uploads else "虚构.pdf",
+            file_path=fpath,
+            mode="rules",
+            status="failed",
+            error_msg="审查中断于 PARSE：解析所得文本仅 18 字，疑似扫描件",
+            tenant_id=api_env["t1_id"],
+            creator_id=api_env["u1_id"],
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+def test_retry_failed_task_requeues_and_completes(api_env):
+    """⑭ T30：failed 任务 retry → 重置 pending 重新入队 → 审查跑完 done。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    tid = _make_failed_task(api_env)
+
+    resp = client.post(f"/api/tasks/{tid}/retry")
+    assert resp.status_code == 200
+    out = resp.json()
+    assert out["status"] == "pending"
+    assert out["error_msg"] is None
+
+    worker.wait_all(timeout=60)
+    detail = client.get(f"/api/tasks/{tid}").json()
+    assert detail["task"]["status"] == "done"
+    assert len(detail["findings"]) > 0
+    assert detail["task"]["error_msg"] is None
+
+
+def test_retry_non_failed_and_missing_file_422(api_env):
+    """⑮ T30：done 任务重试 422；源文件不存在的 failed 任务重试 422。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    # done 任务不可重试
+    files = [("files", ("正常合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    done_tid = resp.json()[0]["id"]
+    worker.wait_all(timeout=60)
+    resp = client.post(f"/api/tasks/{done_tid}/retry")
+    assert resp.status_code == 422
+    assert "failed" in resp.json()["detail"]
+    # 文件缺失的 failed 任务不可重试
+    ghost_tid = _make_failed_task(api_env, file_in_uploads=False)
+    resp = client.post(f"/api/tasks/{ghost_tid}/retry")
+    assert resp.status_code == 422
+    assert "源文件已不存在" in resp.json()["detail"]
+
+
+def test_delete_task_removes_row_and_uploads_file(api_env):
+    """⑯ T30：删除 done 任务 → 行消失（findings 级联）+ uploads 文件与
+    .ocr.txt 伴生缓存被清理；重复删除 404。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    upload_dir = api_env["upload_dir"]
+    files = [("files", ("待删除合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    tid = resp.json()[0]["id"]
+    worker.wait_all(timeout=60)
+    # 手工造一个 .ocr.txt 伴生缓存模拟 T29 OCR 产物
+    uploaded = next(p for p in upload_dir.iterdir() if p.name == "待删除合同.txt")
+    ocr_cache = uploaded.with_name(uploaded.name + ".ocr.txt")
+    ocr_cache.write_text("OCR 缓存", encoding="utf-8")
+
+    resp = client.delete(f"/api/tasks/{tid}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert set(data["removed_files"]) == {"待删除合同.txt", "待删除合同.txt.ocr.txt"}
+    assert not uploaded.exists() and not ocr_cache.exists()
+    # 行与级联 findings 均已删除
+    detail = client.get(f"/api/tasks/{tid}")
+    assert detail.status_code == 404
+    SessionLocal = api_env["SessionLocal"]
+    with SessionLocal() as session:
+        assert session.query(ReviewFinding).filter_by(task_id=tid).count() == 0
+    # 重复删除 404
+    assert client.delete(f"/api/tasks/{tid}").status_code == 404
+
+
+def test_delete_running_pending_422_and_reference_file_kept(api_env):
+    """⑰ T30：pending 任务删除 422；uploads 目录外的参照文件删除任务后
+    文件保留（防种子/样本误删）。"""
+    client = api_env["client"]
+    SessionLocal = api_env["SessionLocal"]
+    # pending 任务 → 422
+    with SessionLocal() as session:
+        row = ReviewTask(title="在途任务", file_name="a.txt", file_path="E:/x/a.txt",
+                         mode="rules", status="pending", tenant_id=api_env["t1_id"])
+        session.add(row)
+        session.commit()
+        pending_id = row.id
+    resp = client.delete(f"/api/tasks/{pending_id}")
+    assert resp.status_code == 422
+    assert "暂不能删除" in resp.json()["detail"]
+    # uploads 外的参照文件：任务删除但文件保留
+    outside = api_env["tmp_path"] / "样本参照.docx"
+    outside.write_text("样本文本", encoding="utf-8")
+    with SessionLocal() as session:
+        row = ReviewTask(title="种子任务", file_name="样本参照.docx",
+                         file_path=outside.as_posix(), mode="rules", status="failed",
+                         tenant_id=api_env["t1_id"])
+        session.add(row)
+        session.commit()
+        seed_id = row.id
+    resp = client.delete(f"/api/tasks/{seed_id}")
+    assert resp.status_code == 200
+    assert resp.json()["removed_files"] == []
+    assert outside.exists()
+
+
+# ── T30 失败任务重试 / 删除记录 ──────────────────────────────────────
+
+def _make_failed_task(api_env, file_in_uploads: bool = True):
+    """辅助：直接插一条 failed 任务行（可选指向 uploads 内真实文件）。"""
+    upload_dir = api_env["upload_dir"]
+    if file_in_uploads:
+        f = upload_dir / "扫描件重试样本.txt"
+        f.write_text(SAMPLE_CONTRACT_TEXT, encoding="utf-8", newline="\n")
+        fpath = f.resolve().as_posix()
+    else:
+        fpath = "E:/nonexistent/虚构路径.pdf"
+    SessionLocal = api_env["SessionLocal"]
+    with SessionLocal() as session:
+        row = ReviewTask(
+            title="数据中心机房设备采购补充协议（扫描件异常）",
+            file_name="扫描件重试样本.txt" if file_in_uploads else "虚构.pdf",
+            file_path=fpath,
+            mode="rules",
+            status="failed",
+            error_msg="审查中断于 PARSE：解析所得文本仅 18 字，疑似扫描件",
+            tenant_id=api_env["t1_id"],
+            creator_id=api_env["u1_id"],
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+def test_retry_failed_task_requeues_and_completes(api_env):
+    """⑭ T30：failed 任务 retry → 重置 pending 重新入队 → 审查跑完 done。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    tid = _make_failed_task(api_env)
+
+    resp = client.post(f"/api/tasks/{tid}/retry")
+    assert resp.status_code == 200
+    out = resp.json()
+    assert out["status"] == "pending"
+    assert out["error_msg"] is None
+
+    worker.wait_all(timeout=60)
+    detail = client.get(f"/api/tasks/{tid}").json()
+    assert detail["task"]["status"] == "done"
+    assert len(detail["findings"]) > 0
+    assert detail["task"]["error_msg"] is None
+
+
+def test_retry_non_failed_and_missing_file_422(api_env):
+    """⑮ T30：done 任务重试 422；源文件不存在的 failed 任务重试 422。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    # done 任务不可重试
+    files = [("files", ("正常合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    done_tid = resp.json()[0]["id"]
+    worker.wait_all(timeout=60)
+    resp = client.post(f"/api/tasks/{done_tid}/retry")
+    assert resp.status_code == 422
+    assert "failed" in resp.json()["detail"]
+    # 文件缺失的 failed 任务不可重试
+    ghost_tid = _make_failed_task(api_env, file_in_uploads=False)
+    resp = client.post(f"/api/tasks/{ghost_tid}/retry")
+    assert resp.status_code == 422
+    assert "源文件已不存在" in resp.json()["detail"]
+
+
+def test_delete_task_removes_row_and_uploads_file(api_env):
+    """⑯ T30：删除 done 任务 → 行消失（findings 级联）+ uploads 文件与
+    .ocr.txt 伴生缓存被清理；重复删除 404。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    upload_dir = api_env["upload_dir"]
+    files = [("files", ("待删除合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    tid = resp.json()[0]["id"]
+    worker.wait_all(timeout=60)
+    # 手工造一个 .ocr.txt 伴生缓存模拟 T29 OCR 产物
+    uploaded = next(p for p in upload_dir.iterdir() if p.name == "待删除合同.txt")
+    ocr_cache = uploaded.with_name(uploaded.name + ".ocr.txt")
+    ocr_cache.write_text("OCR 缓存", encoding="utf-8")
+
+    resp = client.delete(f"/api/tasks/{tid}")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert set(data["removed_files"]) == {"待删除合同.txt", "待删除合同.txt.ocr.txt"}
+    assert not uploaded.exists() and not ocr_cache.exists()
+    # 行与级联 findings 均已删除
+    detail = client.get(f"/api/tasks/{tid}")
+    assert detail.status_code == 404
+    SessionLocal = api_env["SessionLocal"]
+    with SessionLocal() as session:
+        assert session.query(ReviewFinding).filter_by(task_id=tid).count() == 0
+    # 重复删除 404
+    assert client.delete(f"/api/tasks/{tid}").status_code == 404
+
+
+def test_delete_running_pending_422_and_reference_file_kept(api_env):
+    """⑰ T30：pending 任务删除 422；uploads 目录外的参照文件删除任务后
+    文件保留（防种子/样本误删）。"""
+    client = api_env["client"]
+    SessionLocal = api_env["SessionLocal"]
+    # pending 任务 → 422
+    with SessionLocal() as session:
+        row = ReviewTask(title="在途任务", file_name="a.txt", file_path="E:/x/a.txt",
+                         mode="rules", status="pending", tenant_id=api_env["t1_id"])
+        session.add(row)
+        session.commit()
+        pending_id = row.id
+    resp = client.delete(f"/api/tasks/{pending_id}")
+    assert resp.status_code == 422
+    assert "暂不能删除" in resp.json()["detail"]
+    # uploads 外的参照文件：任务删除但文件保留
+    outside = api_env["tmp_path"] / "样本参照.docx"
+    outside.write_text("样本文本", encoding="utf-8")
+    with SessionLocal() as session:
+        row = ReviewTask(title="种子任务", file_name="样本参照.docx",
+                         file_path=outside.as_posix(), mode="rules", status="failed",
+                         tenant_id=api_env["t1_id"])
+        session.add(row)
+        session.commit()
+        seed_id = row.id
+    resp = client.delete(f"/api/tasks/{seed_id}")
+    assert resp.status_code == 200
+    assert resp.json()["removed_files"] == []
+    assert outside.exists()

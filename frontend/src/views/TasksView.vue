@@ -19,6 +19,8 @@ const keyword = ref<string>('')
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(10)
 const total = ref<number>(0)
+// T30 失败任务重试 / 删除记录
+const retryLoadingId = ref<number | null>(null)
 const tasks = ref<TaskOut[]>([])
 const loading = ref<boolean>(false)
 
@@ -172,6 +174,56 @@ function handleRowClick(row: TaskOut): void {
     fileName: row.file_name,
   })
   router.push(`/tasks/${row.id}`)
+}
+
+// ── T30 失败任务重试 / 删除记录 ──────────────────────────────────
+
+/** 重新扫描：failed 任务重置 pending 重新入队。
+ * T29 后 parser 对扫描件 PDF 自动 OCR，重试即自动走 OCR 兜底，
+ * 无需显式开关。 */
+async function handleRetry(row: TaskOut): Promise<void> {
+  retryLoadingId.value = row.id
+  try {
+    await tasksApi.retry(row.id)
+    ElMessage.success(`任务 #${row.id} 已重新入队，将自动启用 OCR 扫描件兜底`)
+    await fetchTasks(true)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '重新扫描请求失败')
+    ElMessage.error(detail)
+  } finally {
+    retryLoadingId.value = null
+  }
+}
+
+/** 删除任务记录（仅终态可删）：二次确认后删除并刷新列表。 */
+async function handleDeleteTask(row: TaskOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除任务 #${row.id}「${row.title}」吗？` +
+        (row.status === 'done' ? '该任务的风险发现明细将一并删除。' : '') +
+        '上传的原文件（含 OCR 缓存）将同时清理，此操作不可恢复。',
+      '删除审查记录',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return // 用户取消
+  }
+  try {
+    const res = await tasksApi.remove(row.id)
+    ElMessage.success(
+      res.removed_files.length > 0
+        ? `记录已删除，已清理文件：${res.removed_files.join('、')}`
+        : `记录 #${row.id} 已删除`,
+    )
+    await fetchTasks(true)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '删除请求失败')
+    ElMessage.error(detail)
+  }
 }
 
 // 上传文件变更与扩展名拦截校验（仅允许 .docx / .pdf）
@@ -416,11 +468,34 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="168" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" link @click.stop="handleRowClick(row)">
-              查看详情 →
-            </el-button>
+            <div class="op-cell">
+              <el-button size="small" type="primary" link @click.stop="handleRowClick(row)">
+                详情 →
+              </el-button>
+              <!-- T30：failed 行显示重新扫描（parser 自动 OCR 兜底） -->
+              <el-button
+                v-if="row.status === 'failed'"
+                size="small"
+                type="warning"
+                link
+                :loading="retryLoadingId === row.id"
+                @click.stop="handleRetry(row)"
+              >
+                🔄 重新扫描
+              </el-button>
+              <!-- T30：终态行（done/failed）显示删除记录 -->
+              <el-button
+                v-if="row.status === 'done' || row.status === 'failed'"
+                size="small"
+                type="danger"
+                link
+                @click.stop="handleDeleteTask(row)"
+              >
+                🗑️ 删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -648,6 +723,17 @@ onUnmounted(() => {
   font-family: Consolas, monospace;
   font-size: 12px;
   color: var(--txt-sec);
+}
+
+/* T30 操作列：按钮纵向排布避免溢出 */
+.op-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.op-cell .el-button + .el-button {
+  margin-left: 0;
 }
 
 .pagination-bar {

@@ -35,6 +35,10 @@ const qaDrawerVisible = ref<boolean>(false)
 const qaDrawerRef = ref<InstanceType<typeof QaDrawer> | null>(null)
 const clauseViewerRef = ref<InstanceType<typeof ClauseViewer> | null>(null)
 
+// T30 失败任务补救：FlowStepper 重挂载 key + 重试 loading
+const flowKey = ref<number>(0)
+const retrying = ref<boolean>(false)
+
 const isRunningOrPending = computed<boolean>(() => {
   return task.value?.status === 'pending' || task.value?.status === 'running'
 })
@@ -183,6 +187,52 @@ async function handleExportCsv(): Promise<void> {
   }
 }
 
+// ── T30 失败任务补救：重新扫描 / 删除记录 ────────────────────────
+
+/** 开启 OCR 重新扫描：重试成功后 flowKey++ 强制 FlowStepper 重挂载
+ * （重新订阅 SSE），并静默重拉详情渲染 pending 态。 */
+async function handleRetryFromDetail(): Promise<void> {
+  if (!task.value) return
+  retrying.value = true
+  try {
+    await tasksApi.retry(task.value.id)
+    ElMessage.success('已重新入队，扫描件将自动逐页 OCR 识别')
+    await loadTaskDetail(false)
+    flowKey.value++
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '重新扫描请求失败')
+    ElMessage.error(detail)
+  } finally {
+    retrying.value = false
+  }
+}
+
+/** 删除记录：二次确认后删除并返回任务中心。 */
+async function handleDeleteFromDetail(): Promise<void> {
+  if (!task.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除任务 #${task.value.id}「${task.value.title}」吗？上传的原文件（含 OCR 缓存）将同时清理，此操作不可恢复。`,
+      '删除审查记录',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return // 用户取消
+  }
+  try {
+    await tasksApi.remove(task.value.id)
+    ElMessage.success(`记录 #${task.value.id} 已删除`)
+    router.push('/tasks')
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '删除请求失败')
+    ElMessage.error(detail)
+  }
+}
+
 watch(
   () => route.params.id,
   () => {
@@ -278,8 +328,9 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- SSE 实时驱动 4/7 节点进度条 -->
+      <!-- SSE 实时驱动 4/7 节点进度条（flowKey：retry 后 ++ 强制重挂载重新订阅） -->
       <FlowStepper
+        :key="flowKey"
         :task-id="task.id"
         :mode="task.mode"
         :initial-status="task.status"
@@ -288,6 +339,20 @@ onMounted(() => {
         :initial-elapsed-sec="task.elapsed_sec"
         @finished="handleStreamFinished"
       />
+
+      <!-- T30 失败任务补救操作条 -->
+      <div v-if="task.status === 'failed'" class="cra-card failed-action-bar">
+        <span class="failed-hint">
+          💡 该记录审查中断。可开启 <b>OCR 重新扫描</b>（扫描件/图片型 PDF 将自动逐页识别并缓存），
+          或删除记录后重新上传。
+        </span>
+        <div class="failed-actions">
+          <el-button type="warning" :loading="retrying" @click="handleRetryFromDetail">
+            🔄 开启 OCR 重新扫描
+          </el-button>
+          <el-button type="danger" plain @click="handleDeleteFromDetail">🗑️ 删除记录</el-button>
+        </div>
+      </div>
 
       <!-- 审查进行中引导骨架区（done 前展示） -->
       <div v-if="isRunningOrPending" class="cra-card running-guide-card">
@@ -386,6 +451,35 @@ onMounted(() => {
 
 .running-guide-card {
   padding: 24px;
+}
+
+/* T30 失败任务补救操作条 */
+.failed-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-left: 3px solid var(--warn, #d97706);
+}
+.failed-hint {
+  font-size: 13.5px;
+  color: var(--txt-sec);
+  line-height: 1.6;
+}
+.failed-hint b {
+  color: var(--warn, #d97706);
+}
+.failed-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+@media (max-width: 768px) {
+  .failed-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .guide-hd {

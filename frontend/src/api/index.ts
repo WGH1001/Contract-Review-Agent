@@ -1,4 +1,4 @@
-import http, { get, post, put } from './http'
+import http, { del, get, post, put } from './http'
 import { downloadBlob, extractBlobErrorDetail, parseContentDisposition } from './download'
 import type {
   AuditLogListResponse,
@@ -65,6 +65,17 @@ export const tasksApi = {
   },
   feedback(taskId: number, findingId: number, action: FeedbackAction): Promise<FindingOut> {
     return findingsApi.feedback(taskId, findingId, action)
+  },
+  /** T30 失败任务重试：重置 pending 重新入队（可选切换审查模式）。
+   * T29 后 parser 对扫描件自动 OCR，重试即自动走 OCR 兜底。 */
+  retry(taskId: number, mode?: string): Promise<TaskOut> {
+    const fd = new FormData()
+    if (mode) fd.append('mode', mode)
+    return post<TaskOut>(`/tasks/${taskId}/retry`, fd)
+  },
+  /** T30 删除任务记录（仅终态可删），返回清理掉的文件名清单。 */
+  remove(taskId: number): Promise<{ ok: boolean; deleted_task_id: number; removed_files: string[] }> {
+    return del(`/tasks/${taskId}`)
   },
 }
 

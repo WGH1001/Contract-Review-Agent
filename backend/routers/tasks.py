@@ -463,4 +463,135 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         finally:
             session.close()
 
+    # ── T30 失败任务重试 / 删除记录 ──────────────────────────────────
+
+    @router.post('/{task_id}/retry', response_model=TaskOut)
+    def retry_task(task_id: int,
+                   mode: str = Form(None),
+                   current_user: Optional[dict] = Depends(get_optional_user)):
+        """失败任务重试：重置 pending 后按原租户与红线配置重新入队。
+
+        规格:
+            1. 仅 status='failed' 的任务可重试，其余状态 422（人话）；
+            2. 可选 Form 字段 mode：切换审查模式（rules↔llm），缺省沿用原模式；
+            3. 源文件已不存在 → 422（"请删除该记录后重新上传"）；
+            4. 重置 status='pending' / current_step=None / error_msg=None；
+               旧 findings 由 worker 执行时自动清理防翻倍（T20 机制）；
+            5. T29 后 core/parser 对扫描件 PDF 自动 OCR，故无需 enable_ocr
+               参数——重试即自动走 OCR 兜底。
+        """
+        if mode is not None and mode not in TASK_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的审查模式 mode={mode!r}，仅支持 {TASK_MODES}",
+            )
+
+        session = session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（id={task_id}）",
+                )
+            if task.status != 'failed':
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"仅失败（failed）任务可重试，当前状态为 {task.status}",
+                )
+            if not Path(task.file_path).exists():
+                raise HTTPException(
+                    status_code=422,
+                    detail=(f"源文件已不存在（{task.file_path}），无法重试；"
+                            "请删除该记录后重新上传"),
+                )
+            if mode is not None:
+                task.mode = mode
+            task.status = 'pending'
+            task.current_step = None
+            task.error_msg = None
+
+            tenant = session.query(Tenant).filter_by(id=task.tenant_id).first()
+            tenant_code = (tenant.code or 'default') if tenant else 'default'
+            rule_cfg = session.query(RuleConfig).filter_by(tenant_id=task.tenant_id).first()
+            disabled_rule_ids = (
+                list(rule_cfg.disabled_rule_ids)
+                if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
+                else None
+            )
+            # 入队参数在 session 关闭前捕获（commit 后对象属性仍可读，
+            # 但显式捕获更稳，不依赖 expire_on_commit 配置）
+            enqueue = {
+                'task_id': task.id,
+                'file_path': task.file_path,
+                'mode': task.mode,
+                'tenant_db_id': task.tenant_id,
+                'tenant_code': tenant_code,
+                'disabled_rule_ids': disabled_rule_ids,
+            }
+            out = _task_to_out(task)
+            session.commit()
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"重试任务失败：{e}") from e
+        finally:
+            session.close()
+
+        worker.submit_task(**enqueue)
+        return out
+
+    @router.delete('/{task_id}')
+    def delete_task(task_id: int):
+        """删除审查任务记录：删任务行（findings 经 relationship 级联）+ 清理文件。
+
+        规格:
+            1. 仅终态（done/failed）可删；pending/running 422（避免与
+               在途审查线程竞争）；
+            2. 文件清理仅限 data/uploads/ 目录内的上传件（连带
+               <file>.ocr.txt 伴生缓存），种子/样本参照文件绝不误删；
+               清理失败不阻断删除（DB 已删，孤儿文件可手动清理）。
+        """
+        session = session_factory()
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（id={task_id}）",
+                )
+            if task.status not in ('done', 'failed'):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"任务仍在 {task.status}，暂不能删除；请等待终态后再操作",
+                )
+            file_path = task.file_path
+            session.delete(task)
+            session.commit()
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"删除任务失败：{e}") from e
+        finally:
+            session.close()
+
+        # 文件清理：仅删 uploads 目录内的文件（防种子/样本参照文件误删）
+        removed_files: list[str] = []
+        try:
+            src = Path(file_path).resolve()
+            if src.is_file() and _UPLOAD_DIR.resolve() in src.parents:
+                src.unlink()
+                removed_files.append(src.name)
+                ocr_cache = src.with_name(src.name + '.ocr.txt')
+                if ocr_cache.is_file():
+                    ocr_cache.unlink()
+                    removed_files.append(ocr_cache.name)
+        except OSError:
+            pass
+        return {'ok': True, 'deleted_task_id': task_id, 'removed_files': removed_files}
+
     return router
