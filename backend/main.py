@@ -65,6 +65,42 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     app.include_router(create_qa_router(session_factory))
     app.include_router(create_rules_router(session_factory))
     # T23 挂载：auth / audit
+    from backend import auth as auth_mod
+    from backend.routers.audit import create_audit_router
+    from backend.routers.auth import create_auth_router
+    app.include_router(create_auth_router(session_factory))
+    app.include_router(create_audit_router(session_factory))
+
+    # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
+    # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），
+    # 失败静默（审计绝不阻断主流程）。login 端点自身也会写 'login' 日志，
+    # 此处记录的是请求级操作轨迹（如 POST /api/tasks）。
+    from fastapi import Request
+
+    @app.middleware('http')
+    async def audit_write_operations(request: Request, call_next):
+        response = await call_next(request)
+        try:
+            if request.method in ('POST', 'PUT', 'DELETE') and \
+                    request.url.path.startswith('/api/') and \
+                    not request.url.path.startswith('/api/auth/login'):
+                payload = auth_mod.verify_token(
+                    (request.headers.get('authorization') or '')[7:].strip()
+                    if (request.headers.get('authorization') or '').lower().startswith('bearer ')
+                    else ''
+                )
+                auth_mod.record_audit(
+                    session_factory,
+                    user_name=(payload or {}).get('sub', 'anonymous'),
+                    role=(payload or {}).get('role', 'anonymous'),
+                    tenant_id=(payload or {}).get('tenant_id'),
+                    action=f"{request.method} {request.url.path}",
+                    target=request.url.path,
+                    detail=f"HTTP {response.status_code}",
+                )
+        except Exception:
+            pass
+        return response
 
     @app.get('/api/health')
     def health():

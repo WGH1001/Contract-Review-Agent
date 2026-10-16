@@ -229,6 +229,40 @@ create_app(session_factory=None, worker=None, auto_init_db=True) -> FastAPI
     # main.py 工厂：CORS(5173/3000)+lifespan(init_db)+挂 tasks/dashboard+health；
     # 模块级 app = create_app() 供 uvicorn；测试 create_app(tmp, auto_init_db=False)
 
+# ── T22 routers/reports.py + qa.py + rules.py（schemas 追加 6 契约模型）──
+# schemas.py T22 追加（已定桩写死）：RuleConfigOut/RuleConfigUpdateRequest/
+#   RuleMetaItem/RulesResponse/QARequest/QAResponseOut/AuditLogOut
+create_reports_router(session_factory) -> APIRouter
+    # GET /api/reports/{id}/docx    report_bytes 重建 ReviewResult 流式导出
+    #                               （只含 active/confirmed，V1.0 口径）
+    # GET /api/reports/{id}/redline 按源扩展名分派 inject_word_comments/
+    #                               inject_pdf_highlights；源不存在 404
+    # GET /api/reports/{id}/csv     utf-8-sig 九列明细（含 suppressed 标状态）
+create_qa_router(session_factory) -> APIRouter
+    # POST /api/qa/ask  QARequest → 重建 ReviewResult + parse 源合同
+    #                   → run_legal_qa(client=None) → QAResponseOut；
+    #                   源不可读/扫描件 400；网关异常 503
+create_rules_router(session_factory) -> APIRouter
+    # GET /api/rules?tenant_id=    配置+15条规则清单；无配置行时按
+    #                              rules.yaml meta 自愈建行
+    # PUT /api/rules               upsert + disabled ids 验证 422 +
+    #                              AuditLog('update_rules') 留痕
+
+# ── T23 auth.py（完整定桩）+ routers/auth.py + audit.py + 审计中间件 ──
+# backend/auth.py 已由架构侧完整实现（零依赖 HMAC token）：create_token /
+#   verify_token / get_optional_user（宽松模式，REQUIRE_AUTH=1 强制）/
+#   require_admin / record_audit（失败静默不阻断主流程）
+create_auth_router(session_factory) -> APIRouter
+    # POST /api/auth/login  body={'username'}：用户名即身份（users 无密码
+    #   字段，演示模式）→ 404/422 → create_token + AuditLog('login') →
+    #   {'token', 'user': {username, display_name, role, tenant_id}}
+    # GET  /api/auth/me     Bearer 解析（本端点无/坏 token 一律 401）
+create_audit_router(session_factory) -> APIRouter
+    # GET /api/audit/logs   require_admin 守卫（401/403）；user_name/action/
+    #   tenant_id 过滤 + 分页 → {'total', 'items': [AuditLogOut]}
+# main.py 审计 middleware（已写死）：POST/PUT/DELETE /api/* 自动留痕
+#   （token 解析身份，无则 anonymous；login 路径除外），失败静默。
+
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。
