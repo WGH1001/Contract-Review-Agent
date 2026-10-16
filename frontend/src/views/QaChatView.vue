@@ -185,7 +185,7 @@ async function handleSendQuestion(question: string): Promise<void> {
     const res = await qaApi.ask({
       task_id: activeTask.id,
       question: clean,
-      max_steps: 3,
+      max_steps: 2, // T31 提速：默认 2 步（1 次工具 + 收敛），降低串行等待
     })
     const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
     const target = list.find((m) => m.id === placeholderId)
@@ -254,7 +254,7 @@ onMounted(() => {
       <div>
         <h1>💬 受控 ReAct 法务多轮问答中心</h1>
         <div class="sub">
-          有界（Bounded max_steps=3）Thought-Action-Observation 推理循环 · 四大确定性工具调用 ·
+          有界（Bounded max_steps=2）Thought-Action-Observation 推理循环 · 四大确定性工具调用 ·
           法条与条款引用 100% 防幻觉校验
         </div>
       </div>

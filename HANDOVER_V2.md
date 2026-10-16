@@ -352,3 +352,32 @@ npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
 - tests/test_gateway.py::test_get_client_with_fake_key 断言受控演进：
   models.yaml 双档统一 glm-5.3-flash 后 flagship 断言同步更新；
 - 最终基线：**222 passed 全绿**（215 既有零回归 + OCR 4 + 密码 3）。
+
+---
+
+## 【W8 待办锁定】任务卡 T32 · 法务问答流式输出（SSE 逐字打印体验）
+
+背景：实测 glm-5.3-flash 生成速度约 55 tok/s，QA 最终作答 2500+ 字需
+60~110s 生成 + 2~3 次串行调用，总延迟 3~5 分钟。T31 已落地"作答限长
+800 字 + max_steps=2"两项提速（详见 T31 实施记录），本卡为体验根治项：
+
+- 后端：新增 GET（或 POST）`/api/qa/ask/stream`——SSE 帧流式返回：
+  先推 `steps` 事件（每步 Thought/Action/Observation 供前端思维链
+  实时渲染），最终作答阶段以 OpenAI SDK `stream=True` 逐 token 推
+  `answer_delta` 帧，结束推 `done` 帧（含 citations/cost 计量）；
+  react_agent 需拆分"工具循环"与"最终作答"两段，finish 调用改流式
+  （client.chat 增加 stream 参数或新增 chat_stream 方法）；
+- 前端：QaDrawer/QaChatView 改用 fetch+ReadableStream（EventSource
+  不支持 POST），assistant 气泡增量渲染 + 思维链面板逐步点亮；
+- 复用 `src/api/sse.ts` 的解析模式；断线降级为现有同步接口。
+
+## 【W8-T31 实施记录】QA 提速（2026-10-16，架构侧直接实施）
+
+1. core/react_agent.py 输出格式铁律中 answer 键追加作答长度约束：
+   默认 800 字以内精炼（结论先行/分点/保留法条引用），仅用户明确要求
+   "详尽/深度/全面"时放宽至 1500 字——实测根因：glm-5.3-flash 生成
+   速度 ~55 tok/s 且无视字数要求（要求 300 字实测输出 6001 tok），
+   2500+ 字作答单步即 60~110s；
+2. 前端 QaDrawer/QaChatView max_steps 3→2（1 次工具 + 收敛，省一次
+   串行调用），QaChatView 能力条文案同步；
+3. 预期效果：QA 总延迟 3~5 分钟 → 1 分钟内；体验根治待 T32 流式。

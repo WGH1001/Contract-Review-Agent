@@ -88,7 +88,7 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
         '  "thought": "你的法务分析与下一步决策思考",\n'
         '  "action": "工具名（search_statutes / diff_template / calc_exposure / query_memory）或 finish",\n'
         '  "action_input": {"参数名": "参数值"},\n'
-        '  "answer": "当 action 为 finish 时填写完整专业的最终法务解答；否则填空字符串",\n'
+        '  "answer": "当 action 为 finish 时填写最终法务解答；否则填空字符串。默认精炼作答：全文控制在 800 字以内（结论先行、分点陈述、保留关键条款号与法条引用）；仅当用户问题中明确要求详尽/深度/全面分析时才允许放宽至 1500 字",\n'
         '  "citations": ["当 action 为 finish 时列出引用的合同条款号（如 第五条）或工具返回的法条（如 《民法典》第五百八十五条）"]\n'
         "}"
     )

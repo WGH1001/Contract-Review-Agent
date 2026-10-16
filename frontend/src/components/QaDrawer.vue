@@ -72,7 +72,7 @@ async function handleSendQuestion(question: string): Promise<void> {
     const res = await qaApi.ask({
       task_id: props.taskId,
       question: clean,
-      max_steps: 3,
+      max_steps: 2, // T31 提速：默认 2 步（1 次工具 + 收敛），降低串行等待
     })
     const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
     const target = list.find((m) => m.id === placeholderId)
