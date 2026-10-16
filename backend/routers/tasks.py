@@ -16,14 +16,16 @@ import json
 import os
 from pathlib import Path
 import queue
+from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 
 from backend import worker as worker_mod
+from backend.auth import get_optional_user
 from backend.database import get_session_factory
-from backend.models import ReviewFinding, ReviewTask, RuleConfig, Tenant
+from backend.models import ReviewFinding, ReviewTask, RuleConfig, Tenant, User
 from backend.schemas import (
     FINDING_STATUSES,
     TASK_MODES,
@@ -118,10 +120,14 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
     def create_tasks(files: list[UploadFile] = File(...),
                      mode: str = Form('rules'),
                      tenant_id: int = Form(...),
-                     creator_id: int = Form(None)):
+                     current_user: Optional[dict] = Depends(get_optional_user)):
         """单份/批量上传：把每个文件保存到 data/uploads/（保留扩展名，
         重名加时间戳/序号后缀），逐个建 ReviewTask 行（status='pending'），
         全部 submit_task 入队后返回 TaskOut 列表（顺序与上传一致）。
+
+        creator_id 由 Bearer token 解析出的用户名查 users 表取得（修复：
+        V2.0 实测曾因前端错传 tenant_id 导致 FK 约束失败；不信任前端传参，
+        token 无法解析或用户不存在时置 None，列可空）。
         """
         if mode not in TASK_MODES:
             raise HTTPException(
@@ -133,6 +139,15 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
 
         session = session_factory()
         try:
+            # creator_id 从 token 身份解析（review_tasks.creator_id 是
+            # users.id 外键，绝不能使用前端传入的部门/租户 id）
+            resolved_creator_id = None
+            if current_user:
+                user_row = session.query(User).filter_by(
+                    username=current_user.get('sub')
+                ).first()
+                resolved_creator_id = user_row.id if user_row else None
+
             tenant = session.query(Tenant).filter_by(id=tenant_id).first()
             if tenant is None:
                 raise HTTPException(
@@ -158,7 +173,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     mode=mode,
                     status='pending',
                     tenant_id=tenant.id,
-                    creator_id=creator_id,
+                    creator_id=resolved_creator_id,
                 )
                 session.add(task_row)
                 session.flush()

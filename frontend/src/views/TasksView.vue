@@ -212,9 +212,8 @@ async function submitNewTasks(): Promise<void> {
   }
   formData.append('mode', uploadMode.value)
   formData.append('tenant_id', String(authStore.tenantId))
-  if (authStore.user?.tenant_id) {
-    formData.append('creator_id', String(authStore.user.tenant_id))
-  }
+  // creator_id 由后端从 Bearer token 解析（creator_id 是 users.id 外键，
+  // 前端曾错传 tenant_id 导致 FK 约束失败，故不再上传该字段）
 
   submitting.value = true
   try {
