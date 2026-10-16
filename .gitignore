@@ -6,6 +6,12 @@ output/
 .pytest_cache/
 .idea/
 data/feedback.db
+
+# 运行时产物：企业级数据库（后端启动 init_db 自动创建）与用户上传文件
+data/enterprise.db
+data/enterprise.db-shm
+data/enterprise.db-wal
+data/uploads/
 data/real_contracts/
 .workbuddy/
 
