@@ -1,16 +1,255 @@
 <script setup lang="ts">
+interface TimelineNode {
+  version: string
+  date: string
+  title: string
+  status: 'done' | 'in-progress' | 'planned'
+  highlights: string[]
+  metrics: string
+  desc: string
+}
+
+const NODES: TimelineNode[] = [
+  {
+    version: 'V1.0 MVP',
+    date: '2025.11 - 2026.03',
+    title: '单Agent端到端工作台与盲测基线',
+    status: 'done',
+    highlights: [
+      'Streamlit 网页交互工作台与文件上传',
+      'LeNet-5 / ResNet50 图像与文本切片识别',
+      '首版 15 条确定性规则引擎与盲测通过率 100%'
+    ],
+    metrics: '88 项单测全绿 · 盲测 0 误报',
+    desc: '完成了从零到一的架构验证，证明了确定性红线与大模型结合在法务场景的落地可行性。'
+  },
+  {
+    version: 'V2.0 W5 内核层',
+    date: '2026.05 - 2026.07',
+    title: '混合智能体核心：RAG + 受控 ReAct + Redline 双引擎',
+    status: 'done',
+    highlights: [
+      'T14 上市公司公告头尾噪音自动剥离器 (preprocessor.py)',
+      'T15 本地法务 RAG：民法典 65 条 + 3 类我方标准模板 Diff 比对',
+      'T16 受控 ReAct 智能体：max_steps=3 硬上限 + 四大标准工具箱',
+      'T17 Redline 双引擎：Word OOXML 四件套原生批注气泡与 PDF 高亮'
+    ],
+    metrics: '单测从 88 飙升至 155 项全绿',
+    desc: '攻克了法律大模型幻觉难题，建立了兼具工程确定性与大模型推理灵活性的内核架构。'
+  },
+  {
+    version: 'V2.0 W6 服务层',
+    date: '2026.08 - 2026.10',
+    title: '企业级异步服务全栈：FastAPI + 队列 + HMAC + 审计 + Docker',
+    status: 'done',
+    highlights: [
+      'SQLAlchemy 2.0 六张核心 ORM 表（多租户与部门隔离）',
+      'ThreadPool TaskWorker 异步线程池队列与 SSE 7节点实时进度流',
+      'HMAC-SHA256 轻量鉴权与 FastAPI 写操作审计日志自动埋点中间件',
+      'Docker & Docker-Compose 容器化编排雏形'
+    ],
+    metrics: '测试基线冲至 215 项全绿',
+    desc: '完成了后端商业化生产改造，满足企业级安全合规留痕、多租户隔离与高性能并发吞吐。'
+  },
+  {
+    version: 'V2.0 W7 前端攻坚',
+    date: '2026.10 至今',
+    title: '企业级旗舰前端：Vue3 + TS + Vite + Pinia + Element Plus (9大模块)',
+    status: 'done',
+    highlights: [
+      '旗舰版深色侧栏与蓝蓝大厂 SaaS 视觉 Token 1:1 落地',
+      '登录门真连后端 /api/auth/login 与多租户部门实时切换',
+      'SSE 实时进度条、Redline 原生批注气泡预览与右侧 AI 法务追问抽屉',
+      '全页 ReAct 多轮问答中心与管理员安全审计合规日志台'
+    ],
+    metrics: 'npm run build 零错误零警告 (manualChunks 分包)',
+    desc: '实现了前后端完全分离的现代化商业级产品交付形态。'
+  },
+  {
+    version: '未来规划 (W8+)',
+    date: '2026.11 及以后',
+    title: '生产环境强化与私有化容器部署演进',
+    status: 'planned',
+    highlights: [
+      'PostgreSQL 16 生产数据库主从高可用与向量数据库扩展',
+      '大规模合同整包并发压测与模型网关一键私有化切换 (GLM-4)',
+      '合同履约台账与临期履约节点自动化智能预警'
+    ],
+    metrics: '商用级高并发与离线信创适配',
+    desc: '面向大型企事业单位的全国产信创私有化部署与智能化资产演进。'
+  }
+]
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container roadmap-page">
     <div class="page-hd">
       <div>
-        <h1>🚀 能力路线图与五层技术架构 (RoadmapView)</h1>
-        <div class="sub">V2.0 混合智能体架构（Deterministic Workflow + Bounded ReAct）与商业化私有部署矩阵</div>
+        <h1>🚀 项目演进路线图与技术架构叙事</h1>
+        <div class="sub">
+          从 Streamlit MVP 到 V2.0 企业级混合智能体全栈（Deterministic Workflow + Bounded ReAct Agent）的演进历程
+        </div>
       </div>
     </div>
+
+    <!-- 时间轴组件 -->
+    <div class="cra-card timeline-card">
+      <el-timeline style="max-width: 960px; margin: 10px auto">
+        <el-timeline-item
+          v-for="node in NODES"
+          :key="node.version"
+          :timestamp="node.date"
+          :type="node.status === 'done' ? 'success' : 'primary'"
+          :hollow="node.status !== 'done'"
+          placement="top"
+          size="large"
+        >
+          <div class="timeline-box" :class="node.status">
+            <div class="node-hd">
+              <span class="node-ver-badge" :class="node.status">{{ node.version }}</span>
+              <span class="node-title">{{ node.title }}</span>
+              <span class="node-metric-pill">{{ node.metrics }}</span>
+            </div>
+
+            <p class="node-desc">{{ node.desc }}</p>
+
+            <ul class="node-highlights">
+              <li v-for="(h, idx) in node.highlights" :key="idx">{{ h }}</li>
+            </ul>
+          </div>
+        </el-timeline-item>
+      </el-timeline>
+    </div>
+
+    <!-- 四层技术栈架构微卡片组 -->
     <div class="cra-card">
-      <el-empty description="🚀 能力路线图与架构视图 —— 将于【任务卡 T28】实装" />
+      <h2 style="margin-top:0;margin-bottom:14px;color:var(--navy)">🏛️ V2.0 混合智能体四层核心技术栈概览</h2>
+      <div class="arch-cards-grid">
+        <div class="arch-mini-card">
+          <div class="am-title">⑤ 展现与交付层</div>
+          <div class="am-desc">Vue 3 + Element Plus (9大模块) + Redline 气泡与 ReAct 思维链可视化交付。</div>
+        </div>
+        <div class="arch-mini-card">
+          <div class="am-title">④ 企业异步服务层</div>
+          <div class="am-desc">FastAPI + SQLAlchemy 2.0 (6表) + ThreadPool TaskWorker 异步队列与 SSE 推送。</div>
+        </div>
+        <div class="arch-mini-card">
+          <div class="am-title">③ 混合智能体编排层</div>
+          <div class="am-desc">主干确定性工作流状态机 + max_steps=3 受控 ReAct 循环与防幻觉校验。</div>
+        </div>
+        <div class="arch-mini-card">
+          <div class="am-title">② 确定性规则与知识基座</div>
+          <div class="am-desc">15条红线规则引擎 (0 Token) + 本地法务 RAG (民法典65条) + 标准模板 Diff。</div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.timeline-card {
+  padding: 28px 24px;
+}
+
+.timeline-box {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 20px;
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 0.15s;
+}
+
+.timeline-box:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.timeline-box.planned {
+  opacity: 0.8;
+  background: #f8fafc;
+  border-style: dashed;
+}
+
+.node-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.node-ver-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.node-ver-badge.planned {
+  background: #f1f5f9;
+  color: var(--mut);
+}
+
+.node-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.node-metric-pill {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--green-soft);
+  color: var(--green);
+  padding: 2px 10px;
+  border-radius: 99px;
+}
+
+.node-desc {
+  font-size: 13px;
+  color: var(--txt-sec);
+  margin-bottom: 10px;
+}
+
+.node-highlights {
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: #334155;
+  line-height: 1.65;
+}
+
+.arch-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 1024px) {
+  .arch-cards-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.arch-mini-card {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.am-title {
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--navy);
+  margin-bottom: 6px;
+}
+
+.am-desc {
+  font-size: 12px;
+  color: var(--txt-sec);
+  line-height: 1.55;
+}
+</style>

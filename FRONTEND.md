@@ -20,6 +20,12 @@
 | UI 库 | Element Plus（按需手动导入组件即可，不引 unplugin 也可） |
 | 图表 | ECharts 5（大盘提效对比） |
 | HTTP | axios（实例封装）+ 原生 EventSource（SSE） |
+| UI 引入方式 | ★按需引入（T28 起生效）：unplugin-auto-import + unplugin-vue-components
+|  | （devDeps）+ 自研深路径 resolver（官方 ElementPlusResolver 对模板组件
+|  | 与 ElMessage 均从 'element-plus/es' 根 barrel 注入，tree-shake 失效致
+|  | 810kB 全量入库；深路径 resolver 指向 components/<kebab>/index 并带样式
+|  | 副作用，嵌套子组件经 fs 检测 + PARENT_FALLBACK 映射到父模块）。v-loading
+|  | 指令在 main.ts 显式注册，ElMessage/ElMessageBox 样式在 main.ts 手动补齐 |
 | Node | ≥18（本机 22） |
 
 依赖安装：`npm install`（frontend/ 内）；代理：vite.config.ts

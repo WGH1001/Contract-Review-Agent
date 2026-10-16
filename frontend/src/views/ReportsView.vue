@@ -1,18 +1,382 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+
+import { reportsApi, tasksApi } from '@/api'
+import type { TaskOut } from '@/api/types'
+import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const scopeMode = ref<'current' | 'all'>('current')
+const keyword = ref<string>('')
+const loading = ref<boolean>(true)
+const doneTasks = ref<TaskOut[]>([])
+
+// 异步下载 loading 字典映射：{ [taskId_type]: boolean }
+const actionLoadingMap = ref<Record<string, boolean>>({})
+
+const filteredTasks = computed<TaskOut[]>(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  return doneTasks.value.filter((t) => {
+    if (scopeMode.value === 'current' && t.tenant_id !== authStore.tenantId) {
+      return false
+    }
+    if (!kw) return true
+    return (
+      (t.title && t.title.toLowerCase().includes(kw)) ||
+      (t.file_name && t.file_name.toLowerCase().includes(kw))
+    )
+  })
+})
+
+const totalCostSum = computed<number>(() => {
+  return doneTasks.value.reduce((acc, t) => acc + Number(t.cost || 0), 0)
+})
+
+const involvedTenantsCount = computed<number>(() => {
+  const set = new Set(doneTasks.value.map((t) => t.tenant_id))
+  return set.size
+})
+
+function getTenantName(tid: number): string {
+  const found = TENANT_OPTIONS.find((t) => t.id === tid)
+  return found ? found.name : `部门#${tid}`
+}
+
+async function fetchDoneTasks(): Promise<void> {
+  loading.value = true
+  try {
+    const res = await tasksApi.list({
+      status: 'done',
+      page: 1,
+      page_size: 100,
+    })
+    doneTasks.value = res.items || []
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '获取已完成报告列表失败'
+    ElMessage.error(msg)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleDownloadDocx(task: TaskOut): Promise<void> {
+  const key = `${task.id}_docx`
+  if (actionLoadingMap.value[key]) return
+  actionLoadingMap.value[key] = true
+  try {
+    const fn = await reportsApi.downloadDocx(task.id, task.file_name)
+    ElMessage.success(`已成功导出 Word 审查报告：${fn}`)
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '下载 Word 报告失败')
+  } finally {
+    actionLoadingMap.value[key] = false
+  }
+}
+
+async function handleDownloadRedline(task: TaskOut): Promise<void> {
+  const key = `${task.id}_redline`
+  if (actionLoadingMap.value[key]) return
+  actionLoadingMap.value[key] = true
+  try {
+    const fn = await reportsApi.downloadRedline(task.id, task.file_name)
+    ElMessage.success(`已生成并导出 Redline 原合同批注副本：${fn}`)
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '导出 Redline 批注失败')
+  } finally {
+    actionLoadingMap.value[key] = false
+  }
+}
+
+async function handleDownloadCsv(task: TaskOut): Promise<void> {
+  const key = `${task.id}_csv`
+  if (actionLoadingMap.value[key]) return
+  actionLoadingMap.value[key] = true
+  try {
+    const fn = await reportsApi.downloadCsv(task.id, task.file_name)
+    ElMessage.success(`已成功导出风险明细 CSV：${fn}`)
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '下载 CSV 明细失败')
+  } finally {
+    actionLoadingMap.value[key] = false
+  }
+}
+
+onMounted(() => {
+  fetchDoneTasks()
+})
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container reports-page">
+    <!-- 顶部标题与统计条 -->
     <div class="page-hd">
       <div>
-        <h1>📑 报告导出中心 (ReportsView)</h1>
+        <h1>📑 报告交付中心</h1>
         <div class="sub">
-          三格式法定交付导出：Word 独立审查报告 (.docx) / 原合同 Redline 批注副本 / 风险明细 (.csv)
+          全企业已完成审查合同的三格式资产一键交付（Word 独立报告 · Word/PDF 原合同 Redline 批注副本 · CSV 明细）
+        </div>
+      </div>
+
+      <div class="summary-pills-row">
+        <div class="stat-pill-item">
+          <span class="sp-lbl">可导出报告：</span>
+          <span class="sp-val">{{ doneTasks.length }} 份</span>
+        </div>
+        <div class="stat-pill-item">
+          <span class="sp-lbl">涉及部门：</span>
+          <span class="sp-val">{{ involvedTenantsCount }} 个</span>
+        </div>
+        <div class="stat-pill-item">
+          <span class="sp-lbl">累计大模型成本：</span>
+          <span class="sp-val">¥{{ totalCostSum.toFixed(4) }}</span>
         </div>
       </div>
     </div>
-    <div class="cra-card">
-      <el-empty description="📑 报告导出中心视图 —— 将于【任务卡 T28】实装（对接 GET /api/reports/{id}/docx|redline|csv）" />
+
+    <!-- 筛选工具条 -->
+    <div class="cra-card filter-toolbar">
+      <el-radio-group v-model="scopeMode" size="default">
+        <el-radio-button value="current">当前部门 ({{ authStore.tenantName }})</el-radio-button>
+        <el-radio-button value="all">全部部门汇总</el-radio-button>
+      </el-radio-group>
+
+      <el-input
+        v-model="keyword"
+        placeholder="🔍 搜索合同名称或文件名过滤…"
+        clearable
+        style="flex: 1; min-width: 240px"
+      />
+
+      <el-button :loading="loading" @click="fetchDoneTasks">🔄 刷新列表</el-button>
+    </div>
+
+    <!-- 加载骨架 -->
+    <div v-if="loading" class="cra-card">
+      <el-skeleton :rows="6" animated />
+    </div>
+
+    <!-- 空态 -->
+    <div v-else-if="filteredTasks.length === 0" class="cra-card empty-card">
+      <el-empty description="当前范围内暂无已完成审查的合同报告资产">
+        <el-button type="primary" @click="router.push('/tasks')">
+          📋 前往审查任务中心新建任务 →
+        </el-button>
+      </el-empty>
+    </div>
+
+    <!-- 报告卡片矩阵 (Reports Grid) -->
+    <div v-else class="reports-grid">
+      <div v-for="task in filteredTasks" :key="task.id" class="cra-card report-card-item">
+        <div class="rcard-hd">
+          <span class="mono-id">#{{ task.id }}</span>
+          <el-tag size="small" effect="plain">{{ getTenantName(task.tenant_id) }}</el-tag>
+          <span class="mode-badge" :class="task.mode">
+            {{ task.mode === 'llm' ? '规则 + AI' : '纯规则' }}
+          </span>
+        </div>
+
+        <div class="rcard-title" @click="router.push(`/tasks/${task.id}`)">
+          {{ task.title || task.file_name }}
+        </div>
+        <div class="rcard-subtitle">{{ task.file_name }}</div>
+
+        <div class="rcard-risks">
+          <span class="tag-pill high">{{ task.high_count }} 高危</span>
+          <span class="tag-pill medium">{{ task.medium_count }} 中危</span>
+          <span class="tag-pill low">{{ task.low_count }} 低危</span>
+          <span class="meta-cost">成本 ¥{{ Number(task.cost || 0).toFixed(4) }}</span>
+        </div>
+
+        <div class="rcard-actions">
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="Boolean(actionLoadingMap[`${task.id}_docx`])"
+            @click="handleDownloadDocx(task)"
+          >
+            ⬇ 审查报告(.docx)
+          </el-button>
+
+          <el-button
+            size="small"
+            color="#7c3aed"
+            plain
+            :loading="Boolean(actionLoadingMap[`${task.id}_redline`])"
+            @click="handleDownloadRedline(task)"
+          >
+            📝 Redline 批注副本
+          </el-button>
+
+          <el-button
+            size="small"
+            type="success"
+            plain
+            :loading="Boolean(actionLoadingMap[`${task.id}_csv`])"
+            @click="handleDownloadCsv(task)"
+          >
+            📊 CSV 明细
+          </el-button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.summary-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stat-pill-item {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-sm);
+}
+
+.sp-lbl {
+  color: var(--mut);
+  font-weight: 600;
+}
+
+.sp-val {
+  color: var(--navy);
+  font-weight: 800;
+  margin-left: 4px;
+}
+
+.filter-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+}
+
+.empty-card {
+  padding: 48px 20px;
+}
+
+.reports-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 1200px) {
+  .reports-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .reports-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.report-card-item {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.report-card-item:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+
+.rcard-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mono-id {
+  font-family: Consolas, monospace;
+  color: var(--mut);
+  font-weight: 700;
+}
+
+.mode-badge {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-weight: 700;
+}
+
+.mode-badge.llm {
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.mode-badge.rules {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.rcard-title {
+  font-weight: 800;
+  font-size: 14.5px;
+  color: var(--navy);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rcard-title:hover {
+  color: var(--blue);
+}
+
+.rcard-subtitle {
+  font-size: 11.5px;
+  color: var(--mut);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rcard-risks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 14px;
+  flex-wrap: wrap;
+}
+
+.meta-cost {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-family: Consolas, monospace;
+  color: var(--txt-sec);
+  font-weight: 600;
+}
+
+.rcard-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rcard-actions :deep(.el-button) {
+  flex: 1;
+  margin-left: 0 !important;
+}
+</style>
