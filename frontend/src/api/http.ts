@@ -1,0 +1,66 @@
+import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios'
+
+const AUTH_STORAGE_KEY = 'cra_auth'
+
+const http: AxiosInstance = axios.create({
+  baseURL: '/api',
+  timeout: 30000,
+})
+
+// 请求拦截器：从持久化或内存会话中自动挂载 Bearer Token
+http.interceptors.request.use(
+  (config) => {
+    try {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { token?: string }
+        if (parsed.token && config.headers) {
+          config.headers.Authorization = `Bearer ${parsed.token}`
+        }
+      }
+    } catch {
+      // 忽略损坏的本地存储
+    }
+    return config
+  },
+  (error) => Promise.reject(error),
+)
+
+// 响应拦截器：401 自动清除本地会话并跳转 /login
+http.interceptors.response.use(
+  (response: AxiosResponse) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      localStorage.removeItem(AUTH_STORAGE_KEY)
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
+    }
+    return Promise.reject(error)
+  },
+)
+
+export async function get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const response = await http.get<T>(url, config)
+  return response.data
+}
+
+export async function post<T>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig,
+): Promise<T> {
+  const response = await http.post<T>(url, data, config)
+  return response.data
+}
+
+export async function put<T>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig,
+): Promise<T> {
+  const response = await http.put<T>(url, data, config)
+  return response.data
+}
+
+export default http

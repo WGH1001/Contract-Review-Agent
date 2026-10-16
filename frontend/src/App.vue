@@ -1,0 +1,340 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
+
+const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
+const appStore = useAppStore()
+
+const isLoginPage = computed(() => route.path === '/login')
+
+const activeMenuPath = computed(() => {
+  if (route.path.startsWith('/tasks/')) {
+    return route.path
+  }
+  return route.path
+})
+
+const currentDetailMenuPath = computed(() => {
+  if (route.path.startsWith('/tasks/')) {
+    return route.path
+  }
+  const fallbackId = appStore.currentTaskContext?.taskId || 1
+  return `/tasks/${fallbackId}`
+})
+
+function handleTenantCommand(tid: number): void {
+  authStore.setTenant(tid)
+  const found = TENANT_OPTIONS.find((t) => t.id === tid)
+  ElMessage.success(`已切换当前业务部门至：${found?.name || '法务部'}（数据与误报记忆实时隔离）`)
+}
+
+function handleUserCommand(cmd: string): void {
+  if (cmd === 'logout') {
+    authStore.logout()
+    ElMessage.info('已安全退出登录')
+    router.push('/login')
+  }
+}
+</script>
+
+<template>
+  <!-- 登录页全屏渲染 -->
+  <router-view v-if="isLoginPage" />
+
+  <!-- 主应用框架：白底顶栏 + Navy 深色左侧 9 模块导航栏 + 主内容区 -->
+  <div v-else class="app-shell">
+    <header class="app-header">
+      <div class="brand-area" @click="router.push('/dashboard')">
+        <span class="brand-logo">⚖️</span>
+        <span class="brand-title">合同风险审查 Agent</span>
+        <span class="env-badge">{{ appStore.envBadge }}</span>
+      </div>
+
+      <div class="header-spacer"></div>
+
+      <!-- 多租户部门切换下拉 -->
+      <el-dropdown trigger="click" @command="handleTenantCommand">
+        <div class="tenant-dropdown-trigger" title="切换部门租户（数据与红线配置隔离）">
+          <span class="tenant-icon">🏢</span>
+          <span class="tenant-text">当前部门：<b>{{ authStore.tenantName }}</b></span>
+          <span class="caret">▾</span>
+        </div>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="item in TENANT_OPTIONS"
+              :key="item.id"
+              :command="item.id"
+              :disabled="item.id === authStore.tenantId"
+            >
+              {{ item.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+
+      <!-- 当前登录用户下拉 -->
+      <el-dropdown trigger="click" @command="handleUserCommand">
+        <div class="user-dropdown-trigger">
+          <span class="role-icon">{{ authStore.isAdmin ? '🛡️' : '🧑‍💼' }}</span>
+          <span class="user-name">{{ authStore.user?.display_name || authStore.user?.username }}</span>
+          <span class="role-tag" :class="authStore.isAdmin ? 'admin' : 'spec'">
+            {{ authStore.isAdmin ? '管理员' : '法务专员' }}
+          </span>
+          <span class="caret">▾</span>
+        </div>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item disabled>
+              账号：{{ authStore.user?.username }}（{{ authStore.tenantCode }}）
+            </el-dropdown-item>
+            <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+    </header>
+
+    <div class="app-body">
+      <!-- 深色侧栏（9 模块导航） -->
+      <aside class="app-sidebar">
+        <el-menu
+          :default-active="activeMenuPath"
+          router
+          background-color="#0f172a"
+          text-color="#cbd5e1"
+          active-text-color="#ffffff"
+          class="cra-side-menu"
+        >
+          <div class="menu-group-label">核心审查工作流</div>
+          <el-menu-item index="/dashboard">
+            <span>🏠 工作台大盘</span>
+          </el-menu-item>
+          <el-menu-item index="/tasks">
+            <span>📋 审查任务中心</span>
+          </el-menu-item>
+          <el-menu-item :index="currentDetailMenuPath">
+            <span>🔍 审查详情与批注</span>
+          </el-menu-item>
+          <el-menu-item index="/qa">
+            <span>💬 法务问答 (ReAct)</span>
+          </el-menu-item>
+
+          <div class="menu-group-label">配置与交付资产</div>
+          <el-menu-item index="/rules">
+            <span>🛠 红线规则配置</span>
+          </el-menu-item>
+          <el-menu-item index="/reports">
+            <span>📑 报告中心</span>
+          </el-menu-item>
+
+          <div class="menu-group-label">架构与合规治理</div>
+          <el-menu-item index="/roadmap">
+            <span>🚀 能力路线与架构</span>
+          </el-menu-item>
+          <el-menu-item v-if="authStore.isAdmin" index="/audit">
+            <span>🧾 审计日志 (Admin)</span>
+          </el-menu-item>
+        </el-menu>
+
+        <div class="sidebar-footer">
+          <div><b>内核基线：</b>215 passed 全绿</div>
+          <div><b>双路 RAG：</b>民法典 65 条 + 3 模板</div>
+          <div><b>Redline：</b>Word OOXML / PDF 高亮</div>
+        </div>
+      </aside>
+
+      <!-- 主内容视图区 -->
+      <main class="app-main">
+        <router-view />
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.app-header {
+  height: 58px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  gap: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  box-shadow: var(--shadow-sm);
+}
+
+.brand-area {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.brand-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--blue), var(--indigo));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  color: #fff;
+}
+
+.brand-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--navy);
+  letter-spacing: -0.2px;
+}
+
+.env-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1px solid #bfdbfe;
+  padding: 2px 10px;
+  border-radius: 99px;
+}
+
+.header-spacer {
+  flex: 1;
+}
+
+.tenant-dropdown-trigger,
+.user-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--txt);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tenant-dropdown-trigger:hover,
+.user-dropdown-trigger:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.user-name {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.role-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-weight: 700;
+}
+
+.role-tag.admin {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.role-tag.spec {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.caret {
+  color: var(--mut);
+  font-size: 11px;
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: calc(100vh - 58px);
+}
+
+.app-sidebar {
+  width: 224px;
+  background: var(--navy);
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 12px 10px;
+}
+
+.cra-side-menu {
+  border-right: none !important;
+  flex: 1;
+}
+
+.menu-group-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  padding: 14px 14px 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+:deep(.el-menu-item) {
+  height: 42px;
+  line-height: 42px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+:deep(.el-menu-item.is-active) {
+  background: var(--blue) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+:deep(.el-menu-item:hover) {
+  background: var(--navy-light) !important;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.65;
+}
+
+.sidebar-footer b {
+  color: #e2e8f0;
+}
+
+.app-main {
+  flex: 1;
+  padding: 24px 32px;
+  max-width: 1380px;
+  overflow-x: hidden;
+}
+</style>

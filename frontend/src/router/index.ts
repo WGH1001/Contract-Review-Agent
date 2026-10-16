@@ -1,0 +1,106 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+
+import LoginView from '@/views/LoginView.vue'
+import DashboardView from '@/views/DashboardView.vue'
+import TasksView from '@/views/TasksView.vue'
+import ReviewDetailView from '@/views/ReviewDetailView.vue'
+import QaChatView from '@/views/QaChatView.vue'
+import RuleConfigView from '@/views/RuleConfigView.vue'
+import ReportsView from '@/views/ReportsView.vue'
+import RoadmapView from '@/views/RoadmapView.vue'
+import AuditLogView from '@/views/AuditLogView.vue'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { public: true, title: '登录门' },
+  },
+  {
+    path: '/',
+    redirect: '/dashboard',
+  },
+  {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: DashboardView,
+    meta: { title: '工作台大盘' },
+  },
+  {
+    path: '/tasks',
+    name: 'tasks',
+    component: TasksView,
+    meta: { title: '审查任务中心' },
+  },
+  {
+    path: '/tasks/:id',
+    name: 'review-detail',
+    component: ReviewDetailView,
+    meta: { title: '审查详情与批注' },
+  },
+  {
+    path: '/qa',
+    name: 'qa',
+    component: QaChatView,
+    meta: { title: 'ReAct 法务问答' },
+  },
+  {
+    path: '/rules',
+    name: 'rules',
+    component: RuleConfigView,
+    meta: { title: '红线规则配置' },
+  },
+  {
+    path: '/reports',
+    name: 'reports',
+    component: ReportsView,
+    meta: { title: '报告中心' },
+  },
+  {
+    path: '/roadmap',
+    name: 'roadmap',
+    component: RoadmapView,
+    meta: { title: '能力路线图' },
+  },
+  {
+    path: '/audit',
+    name: 'audit',
+    component: AuditLogView,
+    meta: { title: '安全审计日志', requiresAdmin: true },
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach((to) => {
+  const authStore = useAuthStore()
+
+  // 1. 已登录状态下访问 /login → 重定向至 /dashboard
+  if (to.path === '/login') {
+    if (authStore.isAuthenticated) {
+      return { path: '/dashboard' }
+    }
+    return true
+  }
+
+  // 2. 未登录访问受保护路由 → 重定向至 /login
+  if (!authStore.isAuthenticated) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  // 3. 访问管理员专属路由（/audit）但角色非 admin → 拦截并重定向 /dashboard
+  if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
+    ElMessage.warning('安全审计日志仅限系统管理员（admin）访问')
+    return { path: '/dashboard' }
+  }
+
+  return true
+})
+
+export default router
