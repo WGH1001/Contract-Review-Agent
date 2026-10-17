@@ -1,25 +1,35 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管）。
 
-职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库。
+职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
 便于 TestClient 注入 tmp 隔离库；模块级 app = create_app() 供 uvicorn 生产。
 """
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.database import get_session_factory, init_db
 from backend.routers.dashboard import create_dashboard_router
 from backend.routers.tasks import create_tasks_router
 from backend.worker import TaskWorker, get_worker
 
-# 前端开发服务器跨域白名单（W7 Vite 默认端口；生产同源由 Nginx 反代不依赖此）
+# 前端构建产物目录（基于 __file__ 推导，禁止依赖 cwd；支持测试 monkeypatch）
+DIST_DIR = Path(__file__).resolve().parent.parent / 'frontend' / 'dist'
+
+# 前端开发服务器跨域白名单（W7 Vite 默认端口；生产同源由单端口或 Nginx 反代不依赖此）
 _CORS_ORIGINS = [
     'http://localhost:5173', 'http://127.0.0.1:5173',
     'http://localhost:3000', 'http://127.0.0.1:3000',
 ]
+
+# 禁止被 SPA 兜底吞掉的后端保留路径前缀/名称
+_RESERVED_PREFIXES = ('api/', 'docs/', 'redoc/')
+_RESERVED_EXACT = {'api', 'docs', 'redoc', 'openapi.json'}
 
 
 def create_app(session_factory=None, worker: TaskWorker = None,
@@ -105,6 +115,37 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     @app.get('/api/health')
     def health():
         return {'status': 'ok', 'service': 'contract-review-agent', 'version': '2.0.0'}
+
+    # T33 单端口静态托管：仅当 DIST_DIR/index.html 存在时启用（必须在所有 /api 路由之后注册）
+    dist_dir = Path(DIST_DIR)
+    index_file = dist_dir / 'index.html'
+    if dist_dir.is_dir() and index_file.is_file():
+        assets_dir = dist_dir / 'assets'
+        if assets_dir.is_dir():
+            app.mount(
+                '/assets',
+                StaticFiles(directory=str(assets_dir)),
+                name='frontend_assets',
+            )
+
+        @app.get('/', include_in_schema=False)
+        def serve_spa_root():
+            return FileResponse(str(index_file))
+
+        @app.get('/{full_path:path}', include_in_schema=False)
+        def serve_spa_fallback(full_path: str):
+            normalized = (full_path or '').lstrip('/')
+            # 双保险：绝不吞掉 /api 或 OpenAPI 文档路径
+            if normalized in _RESERVED_EXACT or normalized.startswith(_RESERVED_PREFIXES):
+                raise HTTPException(status_code=404, detail='Not Found')
+
+            # 若请求的是 dist 根目录下的真实静态文件（如 favicon.ico），直接返回该文件
+            candidate = (dist_dir / normalized).resolve()
+            if candidate.is_relative_to(dist_dir.resolve()) and candidate.is_file():
+                return FileResponse(str(candidate))
+
+            # Vue Router History 模式深链兜底：返回 index.html
+            return FileResponse(str(index_file))
 
     return app
 

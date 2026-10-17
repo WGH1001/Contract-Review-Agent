@@ -1,18 +1,28 @@
+# ==============================================================================
+# 合同风险审查 Agent · V2.0 一键容器化编排（FastAPI + Vue3 单端口全栈）
+# 启动步骤：
+#   1. 复制环境变量模板：cp .env.example .env （按需填入 ZHIPU_API_KEY）
+#   2. 一键构建并启动：  docker compose up --build -d
+#   3. 浏览器直接访问：  http://localhost:8000
+# ==============================================================================
+
 services:
-  contract-review-backend:
+  app:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: contract-review-backend
+    container_name: contract-review-agent
     ports:
       - "8000:8000"
-    env_file:
-      - .env
+    # 若本地已从 .env.example 复制创建了 .env，取消下方注释也可直接加载：
+    # env_file:
+    #   - .env
     environment:
       - ZHIPU_API_KEY=${ZHIPU_API_KEY:-}
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-contract-review-agent}
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/enterprise.db}
     volumes:
+      # 持久化数据库台账（enterprise.db）、上传合同原件（uploads/）与 OCR 识别缓存（*.ocr.txt）
       - ./data:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -20,3 +30,21 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # 【可选扩展预留】生产环境高并发 PostgreSQL 16 数据库服务（本期默认使用 SQLite WAL）
+  # 启用方式：取消下方 postgres 服务注释，并将上方 app 的 DATABASE_URL 改为：
+  #   postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review
+  # ----------------------------------------------------------------------------
+  # postgres:
+  #   image: postgres:16-alpine
+  #   container_name: contract-review-postgres
+  #   environment:
+  #     POSTGRES_USER: cra_user
+  #     POSTGRES_PASSWORD: cra_pass
+  #     POSTGRES_DB: contract_review
+  #   volumes:
+  #     - ./data/pgdata:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+  #   restart: unless-stopped

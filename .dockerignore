@@ -1,0 +1,27 @@
+# 前端开发依赖与本地构建产物（由多阶段构建容器内部生成）
+frontend/node_modules
+frontend/dist
+
+# 运行时数据库、用户上传文件、伴生缓存与真实评测语料（严禁打入镜像）
+data/enterprise.db*
+data/uploads
+data/real_contracts
+output/
+*.ocr.txt
+
+# 版本控制、虚拟环境、缓存与测试套件
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+tests/
+.workbuddy
+.idea
+.vscode
+.env

@@ -1,20 +1,22 @@
 __pycache__/
 *.pyc
-output/
 .env
 ~$*
 .pytest_cache/
 .idea/
-data/feedback.db
 
-# 运行时产物：企业级数据库（后端启动 init_db 自动创建）与用户上传文件
-data/enterprise.db
-data/enterprise.db-shm
-data/enterprise.db-wal
+# 运行时数据库（后端启动 init_db 自动创建）与上传/产物
+data/feedback.db
+data/enterprise.db*
 data/uploads/
 data/real_contracts/
-.workbuddy/
+output/
+*.ocr.txt
 
 # W7 前端工程
 frontend/node_modules/
 frontend/dist/
+
+# 容器/本地环境配置
+.env.example.bak
+.workbuddy/
