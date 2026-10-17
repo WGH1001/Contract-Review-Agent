@@ -381,3 +381,79 @@ npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
 2. 前端 QaDrawer/QaChatView max_steps 3→2（1 次工具 + 收敛，省一次
    串行调用），QaChatView 能力条文案同步；
 3. 预期效果：QA 总延迟 3~5 分钟 → 1 分钟内；体验根治待 T32 流式。
+
+---
+
+# ═══════════════════════════════════════════════════════════════
+# V2.0 全线收官记录（2026-10-17 封板）
+# ═══════════════════════════════════════════════════════════════
+
+## 一、总战报（T14 ~ T33 共 20 张任务卡，三周完成）
+
+| 阶段 | 任务卡 | 内容 | 测试基线 |
+|---|---|---|---|
+| 启动 | — | app.py 上传缓存修复 + 本规划文档入库 | 88 绿 |
+| W5 内核层 | T14~T18 | 非标语料清洗 / 法规RAG(65条) / 受控ReAct / Redline双引擎 / 三模块多租户扩展 | 88 → 155 |
+| W6 服务层 | T19~T23 | SQLAlchemy 6表 / 异步队列+SSE / 七组路由 / HMAC鉴权+审计 | 155 → 215 |
+| W7 前端 | T24~T28 | Vue3+TS+Vite+Pinia 九大模块全实装（Element Plus 按需引入 810→336kB） | 215（+前端 build 零错误） |
+| W8 生产补强 | T29~T33 | RapidOCR 扫描件端到端+缓存 / 账号密码登录 / 失败重试+删除 / QA限长提速 / SSE流式问答 / 容器化单端口全栈 | 215 → **240** |
+
+**最终基线：240 项测试全绿（V1.0 的 88 项零回归）+ 前端 vue-tsc/build 零错误。**
+
+## 二、架构终态（五层）
+
+1. **内核层** core/：preprocessor（公告头尾剥离+OCR钩子）→ parser（含扫描件
+   自动OCR+.ocr.txt缓存）→ splitter → rule_engine（15规则+独立启停）→
+   llm_review（语义审查）→ rag（BM25+模板Diff）→ react_agent（受控循环+
+   流式）→ redline（OOXML批注+PDF高亮）→ report → orchestrator（on_step
+   回调+preprocess+tenant穿透）→ feedback（多租户记忆）；
+2. **服务层** backend/：models 6表 / worker 线程池队列+单调progress / 
+   broadcaster / 七组路由（tasks上传列表详情SSE反馈 / dashboard 24键 /
+   reports三格式 / qa同步+流式 / rules / auth / audit）/ auth.py HMAC 
+   token（AUTH_SECRET 环境变量，缺省 dev 值仅限本地）/ main.py 审计
+   middleware + 单端口静态托管；
+3. **前端层** frontend/：Vue3+TS+Vite+Pinia+Element Plus（按需引入）+
+   ECharts，9 大模块全实装，SSE 流式问答（思维链逐步点亮+逐字打印）；
+4. **数据层**：SQLite（enterprise.db 主库 WAL + feedback.db 记忆库），
+   DATABASE_URL 一键切 PostgreSQL（表定义全通用类型）；
+5. **部署层**：多阶段 Dockerfile（node22 builder → py312 slim）+
+   docker-compose（data 卷持久化 + healthcheck）+ nginx.conf 可选
+   （SSE proxy_buffering off 三件套）。
+
+## 三、部署与运行手册（速查）
+
+```bash
+# 方式A·本地开发/演示（双终端）
+cd frontend && npm install && npm run build   # 前端构建一次
+.venv/Scripts/python -m uvicorn backend.main:app --port 8000
+# 浏览器访问 http://127.0.0.1:8000（登录：specialist/123456 或 admin/admin123）
+
+# 方式B·容器化（单命令）
+docker compose up --build -d     # .env 参考 .env.example
+```
+
+生产上线清单：① .env 设独立 AUTH_SECRET（默认 dev-secret 仅限本机）；
+② 修改演示默认密码；③ 需多实例/高并发时切 PostgreSQL（DATABASE_URL）；
+④ 反向代理场景确认 SSE 不缓冲（T32 已响应头预埋 + nginx.conf 可选）。
+
+## 四、已知问题与遗留（按优先级）
+
+1. **AI 语义审查（LLM 模式）耗时较长**：根因是串行大模型调用 × 长上下文
+   × glm 生成速度（~55 tok/s），非系统缺陷；已做 flash+thinking 256+
+   限长+max_steps=2 优化，审查类任务可接受（后台队列+SSE 不阻塞界面）；
+   后续可评估更长思考预算的分档策略；
+2. **fitz → pymupdf API 迁移**：PyMuPDF 已更名，`import fitz` 仍可用但
+   每次启动告警（涉及 core/parser.py、core/redline.py 及测试，约 10 行
+   纯改名，不影响功能），建议下个维护窗口处理；
+3. **app.py（V1.0 Streamlit 入口）**：保留于仓库根作为 V1.0 存档，
+   非主入口，去留待产品决策；
+4. **偶发 LLM 网关超时**：上游偶发抖动可致单次问答失败，重试即恢复
+   （问答有 FakeLLM 降级链路兜底，审查有 failed 状态+人话 error+重试按钮）。
+
+## 五、协作模式归档
+
+本阶段采用"架构侧定桩验收（Claude）+ 实现（Gemini）+ 用户实测"三角色
+协作，一卡一存档（一卡一个 git commit），累计 30+ 存档提交、0 生产事故、
+V1.0 测试零回归。T14~T23 后端卡走 stub docstring 即规格模式；T24~T28 
+前端卡走 FRONTEND.md 工程约定模式；T29+ 生产卡由用户实测驱动、架构侧
+直接实施或出卡给 Gemini，均已在本文件与 .workbuddy 留痕。
