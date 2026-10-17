@@ -1,0 +1,162 @@
+import type { QARequest, ReActStepItem } from './types'
+import { useAuthStore } from '@/stores/auth'
+
+export type StepEvent = ReActStepItem
+
+export interface DoneEvent {
+  answer: string
+  citations: string[]
+  steps: ReActStepItem[]
+  prompt_tokens: number
+  completion_tokens: number
+  cost_estimate: number
+  elapsed_sec?: number
+  model_tier_used?: string
+}
+
+export interface QaStreamHandlers {
+  onStep?: (d: StepEvent) => void
+  onDelta?: (d: { text: string }) => void
+  onDone?: (d: DoneEvent) => void
+  onError?: (d: { detail: string }) => void
+  signal?: AbortSignal
+}
+
+/**
+ * 基于 fetch + ReadableStream 的 POST /api/qa/ask/stream 流式读取器
+ * （原生 EventSource 不支持 POST 与自定义 Authorization 头）
+ */
+export async function streamQaAsk(
+  payload: QARequest,
+  handlers: QaStreamHandlers,
+): Promise<void> {
+  const authStore = useAuthStore()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  }
+  if (authStore.token) {
+    headers.Authorization = `Bearer ${authStore.token}`
+  }
+
+  const response = await fetch('/api/qa/ask/stream', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: handlers.signal,
+  })
+
+  if (!response.ok) {
+    let errDetail = `HTTP ${response.status}`
+    try {
+      const errJson = await response.json()
+      if (errJson && errJson.detail) {
+        errDetail = String(errJson.detail)
+      }
+    } catch {
+      try {
+        const rawText = await response.text()
+        if (rawText) errDetail = rawText
+      } catch {
+        // ignore
+      }
+    }
+    throw new Error(errDetail)
+  }
+
+  if (!response.body) {
+    throw new Error('当前浏览器环境不支持 ReadableStream 流式读取')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+  let terminalFrameReceived = false
+
+  function processEventBlock(block: string): void {
+    const lines = block.split(/\r?\n/)
+    const dataLines: string[] = []
+    for (const line of lines) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim())
+      }
+    }
+    if (dataLines.length === 0) return
+
+    const jsonStr = dataLines.join('\n')
+    if (!jsonStr) return
+
+    let parsed: { type?: string; data?: unknown }
+    try {
+      parsed = JSON.parse(jsonStr)
+    } catch {
+      return
+    }
+
+    const ftype = parsed.type
+    const fdata = (parsed.data || {}) as Record<string, unknown>
+
+    if (ftype === 'step') {
+      handlers.onStep?.({
+        step_no: Number(fdata.step_no || 1),
+        thought: String(fdata.thought || ''),
+        action: String(fdata.action || ''),
+        action_input: (fdata.action_input as Record<string, unknown>) || {},
+        observation: String(fdata.observation || ''),
+      })
+    } else if (ftype === 'answer_delta') {
+      const txt = String(fdata.text || '')
+      if (txt) {
+        handlers.onDelta?.({ text: txt })
+      }
+    } else if (ftype === 'done') {
+      terminalFrameReceived = true
+      handlers.onDone?.({
+        answer: String(fdata.answer || ''),
+        citations: Array.isArray(fdata.citations) ? (fdata.citations as string[]) : [],
+        steps: Array.isArray(fdata.steps) ? (fdata.steps as ReActStepItem[]) : [],
+        prompt_tokens: Number(fdata.prompt_tokens || 0),
+        completion_tokens: Number(fdata.completion_tokens || 0),
+        cost_estimate: Number(fdata.cost_estimate || 0),
+        elapsed_sec: fdata.elapsed_sec != null ? Number(fdata.elapsed_sec) : undefined,
+        model_tier_used: fdata.model_tier_used ? String(fdata.model_tier_used) : undefined,
+      })
+    } else if (ftype === 'error') {
+      terminalFrameReceived = true
+      handlers.onError?.({
+        detail: String(fdata.detail || '法务问答流式生成失败'),
+      })
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      let sepIdx = buffer.indexOf('\n\n')
+      while (sepIdx !== -1) {
+        const block = buffer.slice(0, sepIdx)
+        buffer = buffer.slice(sepIdx + 2)
+        processEventBlock(block)
+        sepIdx = buffer.indexOf('\n\n')
+      }
+    }
+
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      processEventBlock(buffer)
+    }
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!terminalFrameReceived) {
+    throw new Error('SSE 流式连接意外中断（未收到终态帧）')
+  }
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+// ElMessage 由 AutoImport 深路径自动注入（T28 规范：禁止根 barrel 导入）
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

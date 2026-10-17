@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { qaApi, tasksApi } from '@/api'
+import { streamQaAsk } from '@/api/qaStream'
 import type { QaMessage, TaskOut } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -19,6 +20,7 @@ const loadingTasks = ref<boolean>(true)
 const doneTasks = ref<TaskOut[]>([])
 const selectedTaskId = ref<number | null>(null)
 const sending = ref<boolean>(false)
+let activeAbortController: AbortController | null = null
 
 // 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
 const sessionMap = ref<Record<number, QaMessage[]>>({})
@@ -30,6 +32,13 @@ const PRESET_CHIPS: string[] = [
   '这份合同最危险的三处是？',
   '对方单方解除权合理吗？',
 ]
+
+function abortActiveStream(): void {
+  if (activeAbortController) {
+    activeAbortController.abort()
+    activeAbortController = null
+  }
+}
 
 const selectedTask = computed<TaskOut | null>(() => {
   if (!selectedTaskId.value) return null
@@ -80,7 +89,6 @@ async function fetchDoneTasks(preferQueryTaskId?: number | null): Promise<void> 
     })
     let list = res.items || []
 
-    // 若 URL 携带了 ?taskId=N，但当前部门过滤下未找到该任务，尝试拉取全部部门或单条详情以保证下拉回显
     const targetQueryId =
       preferQueryTaskId !== undefined
         ? preferQueryTaskId
@@ -112,13 +120,11 @@ async function fetchDoneTasks(preferQueryTaskId?: number | null): Promise<void> 
       return
     }
 
-    // 1. 优先匹配 query.taskId
     if (targetQueryId && list.some((t) => t.id === targetQueryId)) {
       selectedTaskId.value = targetQueryId
     } else if (selectedTaskId.value && list.some((t) => t.id === selectedTaskId.value)) {
-      // 2. 保持当前已选中的合法任务
+      // 保持当前选中任务
     } else {
-      // 3. 默认选中第一份 done 任务
       selectedTaskId.value = list[0].id
     }
 
@@ -139,6 +145,7 @@ async function fetchDoneTasks(preferQueryTaskId?: number | null): Promise<void> 
 }
 
 function handleTaskSelectChange(newId: number): void {
+  abortActiveStream()
   selectedTaskId.value = newId
   const found = doneTasks.value.find((t) => t.id === newId)
   if (found) {
@@ -176,46 +183,137 @@ async function handleSendQuestion(question: string): Promise<void> {
     id: placeholderId,
     role: 'assistant',
     text: '',
+    steps: [],
     loading: true,
+    streaming: true,
   })
 
   sending.value = true
   const startMs = performance.now()
+  abortActiveStream()
+  const controller = new AbortController()
+  activeAbortController = controller
+
+  const getTarget = () => list.find((m) => m.id === placeholderId)
+  let serverErrorHandled = false
+
   try {
-    const res = await qaApi.ask({
-      task_id: activeTask.id,
-      question: clean,
-      max_steps: 2, // T31 提速：默认 2 步（1 次工具 + 收敛），降低串行等待
-    })
-    const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
-    const target = list.find((m) => m.id === placeholderId)
-    if (target) {
-      target.loading = false
-      target.text = res.answer
-      target.citations = res.citations || []
-      target.steps = res.steps || []
-      target.cost = res.cost_estimate || 0
-      target.elapsedSec = elapsedSec
-      target.promptTokens = res.prompt_tokens
-      target.completionTokens = res.completion_tokens
+    await streamQaAsk(
+      {
+        task_id: activeTask.id,
+        question: clean,
+        max_steps: 2,
+      },
+      {
+        signal: controller.signal,
+        onStep(stepEvt) {
+          const target = getTarget()
+          if (target) {
+            if (!target.steps) target.steps = []
+            target.steps.push(stepEvt)
+          }
+        },
+        onDelta({ text }) {
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.text += text
+          }
+        },
+        onDone(doneEvt) {
+          const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.streaming = false
+            target.text = doneEvt.answer || target.text
+            target.citations = doneEvt.citations || []
+            target.steps = doneEvt.steps || target.steps || []
+            target.cost = doneEvt.cost_estimate || 0
+            target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
+            target.promptTokens = doneEvt.prompt_tokens
+            target.completionTokens = doneEvt.completion_tokens
+          }
+        },
+        onError({ detail }) {
+          serverErrorHandled = true
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.streaming = false
+            target.isError = true
+            target.text = `⚠️ 问答服务响应提示：${detail}`
+          }
+        },
+      },
+    )
+  } catch (streamErr: unknown) {
+    if (controller.signal.aborted || (streamErr instanceof Error && streamErr.name === 'AbortError')) {
+      const target = getTarget()
+      if (target) {
+        target.loading = false
+        target.streaming = false
+        if (!target.text) {
+          target.text = '（已中断当前流式生成）'
+        }
+      }
+      return
     }
-  } catch (err: unknown) {
-    const axiosErr = err as {
-      response?: { status?: number; data?: { detail?: string } }
-      message?: string
+
+    if (serverErrorHandled) {
+      return
     }
-    const status = axiosErr?.response?.status
-    const detail =
-      axiosErr?.response?.data?.detail ||
-      axiosErr?.message ||
-      '问答服务暂不可用，请检查后端模型网关配置'
-    const target = list.find((m) => m.id === placeholderId)
+
+    // ★ 降级兼容路径：流式异常时自动切换原同步 qaApi.ask 重试一次
+    ElMessage.warning('已切换兼容模式')
+    const target = getTarget()
     if (target) {
-      target.loading = false
-      target.isError = true
-      target.text = `⚠️ 问答服务响应提示（HTTP ${status || '异常'}）：${detail}`
+      target.loading = true
+      target.streaming = false
+      target.text = ''
+    }
+
+    try {
+      const res = await qaApi.ask({
+        task_id: activeTask.id,
+        question: clean,
+        max_steps: 2,
+      })
+      const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
+      const fallbackTarget = getTarget()
+      if (fallbackTarget) {
+        fallbackTarget.loading = false
+        fallbackTarget.streaming = false
+        fallbackTarget.text = res.answer
+        fallbackTarget.citations = res.citations || []
+        fallbackTarget.steps = res.steps || []
+        fallbackTarget.cost = res.cost_estimate || 0
+        fallbackTarget.elapsedSec = elapsedSec
+        fallbackTarget.promptTokens = res.prompt_tokens
+        fallbackTarget.completionTokens = res.completion_tokens
+      }
+    } catch (err: unknown) {
+      const axiosErr = err as {
+        response?: { status?: number; data?: { detail?: string } }
+        message?: string
+      }
+      const status = axiosErr?.response?.status
+      const detail =
+        axiosErr?.response?.data?.detail ||
+        axiosErr?.message ||
+        '问答服务暂不可用，请检查后端模型网关配置'
+      const fallbackTarget = getTarget()
+      if (fallbackTarget) {
+        fallbackTarget.loading = false
+        fallbackTarget.streaming = false
+        fallbackTarget.isError = true
+        fallbackTarget.text = `⚠️ 问答服务响应提示（HTTP ${status || '异常'}）：${detail}`
+      }
     }
   } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null
+    }
     sending.value = false
   }
 }
@@ -244,6 +342,10 @@ watch(
 onMounted(() => {
   const initQueryId = route.query.taskId ? Number(route.query.taskId) : null
   fetchDoneTasks(initQueryId)
+})
+
+onUnmounted(() => {
+  abortActiveStream()
 })
 </script>
 
@@ -350,12 +452,7 @@ onMounted(() => {
 
       <!-- 多轮消息与输入组件（撑满视口剩余高度） -->
       <div class="chat-body-holder">
-        <QaMessageList
-          :messages="currentMessages"
-          :sending="sending"
-          :preset-chips="PRESET_CHIPS"
-          @send="handleSendQuestion"
-        />
+        <QaMessageList :messages="currentMessages" :preset-chips="PRESET_CHIPS" :sending="sending" @send="handleSendQuestion"/>
       </div>
     </div>
   </div>

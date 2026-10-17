@@ -1,21 +1,22 @@
 # -*- coding: utf-8 -*-
-"""T22 · ReAct 法务问答路由：POST /api/qa/ask（复用 core/react_agent.py）。
-
-链路：请求校验 → 加载任务与源合同 → 重建 ReviewResult → run_legal_qa
-（client=None 时内部 get_llm_client()，测试用 monkeypatch 注入 FakeClient）
-→ QAResponse 序列化为 QAResponseOut（steps 为 ReActStep.__dict__ 列表，
-前端折叠面板展示思维链）。
+"""T22 / T32 · ReAct 法务问答路由：
+- POST /api/qa/ask        （同步端点，兼容既有单测与降级兜底）
+- POST /api/qa/ask/stream （SSE 流式端点：step -> answer_delta -> done）
 """
+import json
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 
+from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask
 from backend.schemas import QARequest, QAResponseOut
 from core import parser
 from core.interfaces import Finding, ReviewResult
-from core.react_agent import run_legal_qa
+from core.llm_gateway import get_llm_client
+from core.react_agent import run_legal_qa, run_legal_qa_stream
 
 _ROUTER_ROOT = Path(__file__).resolve().parent.parent.parent
 _SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
@@ -34,10 +35,7 @@ def create_qa_router(session_factory) -> APIRouter:
     router = APIRouter(prefix='/api/qa', tags=['qa'])
 
     def _rebuild_review_result(task: ReviewTask, finding_rows: list) -> ReviewResult:
-        """与 reports.py 同口径重建（active/confirmed 才进上下文；
-        stats 组装同 reports——QA 的防幻觉校验依赖 clauses.no，此处
-        clauses=[] 时条款号校验回退到 contract_text 包含判断，符合
-        react_agent 规格第 4 条）。"""
+        """与 reports.py 同口径重建（active/confirmed 才进上下文）。"""
         valid_rows = [
             r for r in (finding_rows or [])
             if (r.status or 'active') in ('active', 'confirmed')
@@ -88,12 +86,15 @@ def create_qa_router(session_factory) -> APIRouter:
             trace=[],
         )
 
-    @router.post('/ask', response_model=QAResponseOut)
-    def ask_legal_question(req: QARequest):
-        """基于合同上下文的 ReAct 法务问答。"""
+    def _preflight_validate_and_load(req: QARequest) -> tuple[str, ReviewResult, str, str]:
+        """进入问答/流式生成前的统一预检（422 / 404 / 400 均在此以 HTTPException 抛出）。"""
         question_clean = (req.question or '').strip()
         if not question_clean:
             raise HTTPException(status_code=422, detail="追问问题不能为空白字符串")
+
+        max_steps = int(req.max_steps if req.max_steps is not None else 2)
+        if max_steps < 1:
+            raise HTTPException(status_code=422, detail="max_steps 必须为大于等于 1 的整数")
 
         session = session_factory()
         try:
@@ -136,6 +137,13 @@ def create_qa_router(session_factory) -> APIRouter:
                 detail=f"源文件解析文本过短（仅 {len(contract_text)} 字，疑似扫描件），无法回答上下文问题",
             )
 
+        return question_clean, review_result, contract_text, tenant_code
+
+    @router.post('/ask', response_model=QAResponseOut)
+    def ask_legal_question(req: QARequest):
+        """基于合同上下文的 ReAct 法务问答（同步端点，零改动保留）。"""
+        question_clean, review_result, contract_text, tenant_code = _preflight_validate_and_load(req)
+
         try:
             qa_resp = run_legal_qa(
                 question=question_clean,
@@ -165,6 +173,45 @@ def create_qa_router(session_factory) -> APIRouter:
             prompt_tokens=int(qa_resp.prompt_tokens or 0),
             completion_tokens=int(qa_resp.completion_tokens or 0),
             cost_estimate=round(float(qa_resp.cost_estimate or 0.0), 6),
+        )
+
+    @router.post('/ask/stream')
+    def ask_legal_question_stream(body: QARequest, user=Depends(get_optional_user)):
+        """基于合同上下文的 ReAct 法务问答 SSE 流式端点（step -> answer_delta -> done）。"""
+        question_clean, review_result, contract_text, tenant_code = _preflight_validate_and_load(body)
+        max_steps = int(body.max_steps or 2)
+
+        def _event_generator():
+            try:
+                for frame in run_legal_qa_stream(
+                    question=question_clean,
+                    review_result=review_result,
+                    contract_text=contract_text,
+                    client=None,
+                    max_steps=max_steps,
+                    tenant_id=tenant_code,
+                    max_answer_tokens=2000,
+                ):
+                    payload_str = json.dumps(frame, ensure_ascii=False)
+                    yield f"data: {payload_str}\n\n"
+                    if frame.get('type') in ('done', 'error'):
+                        return
+            except Exception as exc:
+                err_frame = {
+                    'type': 'error',
+                    'data': {'detail': f"问答服务流式生成异常：{exc}"},
+                }
+                yield f"data: {json.dumps(err_frame, ensure_ascii=False)}\n\n"
+                return
+
+        headers = {
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        }
+        return StreamingResponse(
+            _event_generator(),
+            media_type='text/event-stream',
+            headers=headers,
         )
 
     return router

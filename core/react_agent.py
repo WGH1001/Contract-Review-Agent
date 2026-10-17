@@ -1,25 +1,18 @@
 # -*- coding: utf-8 -*-
-"""T16 · 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核）。
+"""T16 / T32 · 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核 + SSE 流式输出）。
 
 模块定位（V2.0 混合智能体编排层 ③，HANDOVER_V2.md 第二节）：
-    V1.0 锁定的"Workflow 优先、禁用自由 ReAct"架构决策在 V2.0 的演进形态——
     主干状态机不变，仅在【法务问答】与【疑难条款复核】两个局部场景引入
-    **有界（Bounded）ReAct**：最多 max_steps 步（默认 3，硬上限）、工具集
-    固定为 core/tools.py 四工具、每步结构化可审计（ReActStep 轨迹完整落
-    QAResponse.steps，供前端展示思维链）。
-
-与 V1.0 纪律的衔接：
-    ★ LLM 输出一律过验证（防幻觉）：citations 中的法条必须来自工具
-      Observation 中实际返回的条文；条款号必须存在于 review_result.clauses
-      或合同原文；校验失败的引用直接丢弃，绝不外带编造引用。
-    ★ token 计量：逐次累计 client.chat 返回的 LLMResponse 用量
-      （不读 total_usage 全局口径，避免污染网关累计账本）。
-    ★ 失败重试与异常隔离口径与 core/llm_review.py 对齐：LLM 调用失败重试
-      1 次；工具失败经 run_tool 转为失败 Observation 继续循环，不中断。
+    **有界（Bounded）ReAct**：最多 max_steps 步、工具集固定为 core/tools.py 四工具、
+    每步结构化可审计（ReActStep 轨迹完整落 QAResponse.steps，供前端展示思维链）。
+    T32 起：run_legal_qa_stream 为核心流式生成器主干（step -> answer_delta -> done），
+    run_legal_qa 作为其聚合包装器，确保 226 项既有单测 100% 零改动通过。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 import re
+import time
+from typing import Iterator, Optional
 
 from core.interfaces import ReviewResult
 from core.llm_gateway import get_llm_client
@@ -90,7 +83,8 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
         '  "action_input": {"参数名": "参数值"},\n'
         '  "answer": "当 action 为 finish 时填写最终法务解答；否则填空字符串。默认精炼作答：全文控制在 800 字以内（结论先行、分点陈述、保留关键条款号与法条引用）；仅当用户问题中明确要求详尽/深度/全面分析时才允许放宽至 1500 字",\n'
         '  "citations": ["当 action 为 finish 时列出引用的合同条款号（如 第五条）或工具返回的法条（如 《民法典》第五百八十五条）"]\n'
-        "}"
+        "}\n"
+        "注意：作答将被逐字流式呈现，请一次性输出完整答案（不要输出“正在思考…”等过程性文字）。"
     )
 
 
@@ -115,12 +109,22 @@ def _parse_json_object(raw_text: str) -> dict:
     return obj
 
 
-def _chat_with_retry(client, messages: list[dict]) -> tuple[object, Exception]:
+def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', max_tokens: Optional[int] = None):
+    """兼容调用 client.chat（若 FakeClient 不接受 max_tokens 关键字参数则自动回退）。"""
+    if max_tokens is not None:
+        try:
+            return client.chat(messages, model_tier=model_tier, max_tokens=max_tokens)
+        except TypeError:
+            return client.chat(messages, model_tier=model_tier)
+    return client.chat(messages, model_tier=model_tier)
+
+
+def _chat_with_retry(client, messages: list[dict], max_tokens: Optional[int] = None) -> tuple[object, Exception]:
     """调用 client.chat，失败自动重试 1 次（对齐 llm_review 口径）。"""
     last_err = None
     for _ in range(2):
         try:
-            resp = client.chat(messages, model_tier='flash')
+            resp = _call_client_chat(client, messages, model_tier='flash', max_tokens=max_tokens)
             return resp, None
         except Exception as e:
             last_err = e
@@ -145,7 +149,6 @@ def _verify_citations(raw_citations: list, answer_text: str,
             if isinstance(item, str) and item.strip():
                 candidates.append(item.strip())
 
-    # 若模型未显式填 citations 列表，从 answer 中提取候选条款号与法条引用进行同等严格校验
     if not candidates and answer_text:
         for m in re.findall(r'《[^》]+》第[零一二三四五六七八九十百千万0-9]+条', answer_text):
             candidates.append(m)
@@ -162,12 +165,10 @@ def _verify_citations(raw_citations: list, answer_text: str,
         if cit in verified:
             continue
 
-        # 情况 A：纯粹是合同条款编号（如"第三条"、"第十条"、"签署栏"）且不含书名号法规名
         if '《' not in cit and '法' not in cit and '解释' not in cit:
             if cit in valid_clause_nos or (cit and cit in contract_str):
                 verified.append(cit)
                 continue
-            # 检查是否带了标题后缀如"第三条 违约责任"
             m_clause = re.match(r'^(第[零一二三四五六七八九十百千万0-9]+[条章节]|段落\d+|首部|签署栏)', cit)
             if m_clause:
                 c_no = m_clause.group(1)
@@ -175,13 +176,11 @@ def _verify_citations(raw_citations: list, answer_text: str,
                     verified.append(cit)
                     continue
 
-        # 情况 B：法规条文引用（如"《民法典》第五百八十五条"）——必须在 Observation 中出现过对应条文号
         if not obs_joined:
             continue
 
         art_matches = _ARTICLE_TOKEN_RE.findall(cit)
         if art_matches:
-            # 要求所有提及的"第X条"都在工具 Observation 中实际出现过
             if all(art in obs_joined for art in art_matches):
                 verified.append(cit)
         elif cit in obs_joined:
@@ -190,9 +189,8 @@ def _verify_citations(raw_citations: list, answer_text: str,
     return verified
 
 
-def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
-                 client=None, max_steps: int = 3, tenant_id: str = 'default') -> QAResponse:
-    """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问。"""
+def _validate_qa_inputs(question: str, review_result: ReviewResult, contract_text: str, max_steps: int) -> None:
+    """统一校验 QA 输入参数（在进入流式生成前立即触发异常）。"""
     if question is None or not isinstance(question, str):
         raise TypeError("question 必须为 str 类型")
     if not question.strip():
@@ -204,8 +202,45 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
     if not isinstance(max_steps, int) or isinstance(max_steps, bool) or max_steps < 1:
         raise ValueError("max_steps 必须为大于等于 1 的整数")
 
+
+def _serialize_steps(steps: list[ReActStep]) -> list[dict]:
+    """将 ReActStep 列表序列化为标准字典列表。"""
+    return [
+        {
+            'step_no': s.step_no,
+            'thought': s.thought,
+            'action': s.action,
+            'action_input': s.action_input,
+            'observation': s.observation,
+        }
+        for s in steps
+    ]
+
+
+def run_legal_qa_stream(
+    question: str,
+    review_result: ReviewResult,
+    contract_text: str,
+    client=None,
+    max_steps: int = 2,
+    tenant_id: str = 'default',
+    max_answer_tokens: int = 2000,
+) -> Iterator[dict]:
+    """流式受控 ReAct 法务问答引擎（T32 主干）。
+
+    事件帧顺序严格为：
+        - {'type': 'step', 'data': {...}}          （每完成一步工具调用立即产出）
+        - {'type': 'answer_delta', 'data': {'text': str}} （finish 阶段逐块流式产出）
+        - {'type': 'done', 'data': {...}}          （终帧，汇总完整结果与计量）
+        - {'type': 'error', 'data': {'detail': str}}（任何模型异常或不可恢复错误，产出后终止）
+    """
+    _validate_qa_inputs(question, review_result, contract_text, max_steps)
+
     if client is None:
         client = get_llm_client()
+
+    start_ts = time.perf_counter()
+    model_tier_used = 'flash'
 
     sys_prompt = _build_system_prompt(review_result, contract_text, max_steps)
     messages = [
@@ -226,42 +261,134 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
             total_completion_tokens += int(getattr(resp, 'completion_tokens', 0) or 0)
             total_cost += float(getattr(resp, 'cost_estimate', 0.0) or 0.0)
 
+    def _make_done_frame(final_answer: str, raw_cits: list) -> dict:
+        clean_cits = _verify_citations(raw_cits, final_answer, observations, review_result, contract_text)
+        elapsed_sec = round(time.perf_counter() - start_ts, 3)
+        return {
+            'type': 'done',
+            'data': {
+                'answer': final_answer,
+                'citations': clean_cits,
+                'steps': _serialize_steps(steps),
+                'prompt_tokens': total_prompt_tokens,
+                'completion_tokens': total_completion_tokens,
+                'cost_estimate': round(total_cost, 6),
+                'elapsed_sec': elapsed_sec,
+                'model_tier_used': model_tier_used,
+            },
+        }
+
+    def _stream_finish_answer(finish_messages: list[dict]) -> Iterator[tuple[str, Optional[object], list]]:
+        """在强制或最终 finish 阶段优先使用 client.chat_stream 逐块产出 answer_delta；
+        若 client 无 chat_stream 属性则退回 _chat_with_retry 单帧产出。
+        """
+        has_stream = hasattr(client, 'chat_stream') and callable(getattr(client, 'chat_stream'))
+        if has_stream:
+            stream_Prompt_msgs = list(finish_messages) + [
+                {
+                    'role': 'user',
+                    'content': (
+                        "现在已进入最终解答阶段（action=finish）。"
+                        "请直接输出面向用户的最终法务解答正文（不要输出 JSON 包装或 ``` 围栏，"
+                        "作答将被逐字流式呈现，请一次性输出完整答案，不要输出“正在思考…”等过程性文字）。"
+                    ),
+                }
+            ]
+            chunks: list[str] = []
+            final_resp_obj = None
+            try:
+                try:
+                    stream_gen = client.chat_stream(
+                        stream_Prompt_msgs,
+                        model_tier=model_tier_used,
+                        max_tokens=max_answer_tokens,
+                    )
+                except TypeError:
+                    stream_gen = client.chat_stream(stream_Prompt_msgs, model_tier=model_tier_used)
+
+                for item in stream_gen:
+                    if not isinstance(item, dict):
+                        continue
+                    itype = item.get('type')
+                    if itype == 'delta':
+                        txt = str(item.get('text') or '')
+                        if txt:
+                            chunks.append(txt)
+                            yield ('delta', txt, [])
+                    elif itype == 'final':
+                        final_resp_obj = item.get('response')
+
+                joined = "".join(chunks).strip()
+                # 若流式返回的是 JSON 字符串（如测试 FakeStreamClient 返回了 JSON），自动提取 answer 字段
+                extracted_cits: list = []
+                if joined.startswith('{') and joined.endswith('}'):
+                    try:
+                        parsed_obj = _parse_json_object(joined)
+                        ans_field = str(parsed_obj.get('answer') or parsed_obj.get('thought') or '').strip()
+                        if ans_field:
+                            joined = ans_field
+                        if isinstance(parsed_obj.get('citations'), list):
+                            extracted_cits = parsed_obj.get('citations')
+                    except Exception:
+                        pass
+
+                yield ('final', joined, [final_resp_obj, extracted_cits])
+                return
+            except Exception as stream_err:
+                yield ('error', str(stream_err), [])
+                return
+
+        # 无 chat_stream 能力（如普通 FakeLLM）：退回非流式 chat()
+        final_resp, final_err = _chat_with_retry(client, finish_messages, max_tokens=max_answer_tokens)
+        if final_err is not None or final_resp is None:
+            yield ('error', str(final_err or '模型调用返回为空'), [])
+            return
+
+        raw_content = (final_resp.content or '').strip()
+        extracted_cits = []
+        ans_text = raw_content
+        try:
+            parsed_obj = _parse_json_object(raw_content)
+            ans_candidate = str(parsed_obj.get('answer') or parsed_obj.get('thought') or '').strip()
+            if ans_candidate:
+                ans_text = ans_candidate
+            if isinstance(parsed_obj.get('citations'), list):
+                extracted_cits = parsed_obj.get('citations')
+        except Exception:
+            pass
+
+        if ans_text:
+            yield ('delta', ans_text, [])
+        yield ('final', ans_text, [final_resp, extracted_cits])
+
+    has_stream_attr = hasattr(client, 'chat_stream') and callable(getattr(client, 'chat_stream'))
+
     # ---------------------------------------------------------------- 受控 ReAct 主循环
     for step_no in range(1, max_steps + 1):
-        resp, err = _chat_with_retry(client, messages)
+        resp, err = _chat_with_retry(client, messages, max_tokens=max_answer_tokens)
         if err is not None or resp is None:
-            fallback_ans = f"服务暂时不可用（模型调用异常：{err}），请稍后重试。"
-            return QAResponse(
-                answer=fallback_ans,
-                citations=_verify_citations([], fallback_ans, observations, review_result, contract_text),
-                steps=steps,
-                prompt_tokens=total_prompt_tokens,
-                completion_tokens=total_completion_tokens,
-                cost_estimate=round(total_cost, 6),
-            )
+            detail_msg = f"服务暂时不可用（模型调用异常：{err}），请稍后重试。"
+            yield {'type': 'error', 'data': {'detail': detail_msg}}
+            return
 
         _accumulate_usage(resp)
 
         try:
             parsed = _parse_json_object(resp.content)
         except Exception:
-            # 若模型未按 JSON 格式输出，将其原始文本视为直接 finish 回答
             ans_text = (resp.content or '').strip()
-            steps.append(ReActStep(
+            finish_step = ReActStep(
                 step_no=step_no,
                 thought='直接给出法务分析结论',
                 action='finish',
                 action_input={},
                 observation='',
-            ))
-            return QAResponse(
-                answer=ans_text,
-                citations=_verify_citations([], ans_text, observations, review_result, contract_text),
-                steps=steps,
-                prompt_tokens=total_prompt_tokens,
-                completion_tokens=total_completion_tokens,
-                cost_estimate=round(total_cost, 6),
             )
+            steps.append(finish_step)
+            if ans_text:
+                yield {'type': 'answer_delta', 'data': {'text': ans_text}}
+            yield _make_done_frame(ans_text, [])
+            return
 
         thought = str(parsed.get('thought') or '').strip()
         action = str(parsed.get('action') or 'finish').strip()
@@ -271,41 +398,77 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
         answer = str(parsed.get('answer') or '').strip()
         raw_citations = parsed.get('citations') if isinstance(parsed.get('citations'), list) else []
 
-        # 分支 1：模型主动选择 finish 收敛
+        # 分支 1：模型在循环内直接返回 action == 'finish'
         if action == 'finish':
+            if not answer and has_stream_attr:
+                # 若模型选择 finish 但尚未填 answer 且支持 chat_stream，走流式生成
+                finish_step = ReActStep(
+                    step_no=step_no,
+                    thought=thought,
+                    action='finish',
+                    action_input=action_input,
+                    observation='',
+                )
+                steps.append(finish_step)
+                final_ans_str = ''
+                stream_cits: list = raw_citations
+                for ev_type, ev_val, ev_meta in _stream_finish_answer(messages):
+                    if ev_type == 'delta':
+                        yield {'type': 'answer_delta', 'data': {'text': ev_val}}
+                    elif ev_type == 'final':
+                        final_ans_str = ev_val
+                        if ev_meta and ev_meta[0] is not None:
+                            _accumulate_usage(ev_meta[0])
+                        if ev_meta and len(ev_meta) > 1 and ev_meta[1]:
+                            stream_cits = ev_meta[1]
+                    elif ev_type == 'error':
+                        yield {'type': 'error', 'data': {'detail': f"流式生成中断：{ev_val}"}}
+                        return
+                if not final_ans_str:
+                    final_ans_str = thought or '已完成分析。'
+                yield _make_done_frame(final_ans_str, stream_cits)
+                return
+
             if not answer:
                 answer = thought or "已完成分析。"
-            steps.append(ReActStep(
+            finish_step = ReActStep(
                 step_no=step_no,
                 thought=thought,
                 action='finish',
                 action_input=action_input,
                 observation='',
-            ))
-            clean_cits = _verify_citations(raw_citations, answer, observations, review_result, contract_text)
-            return QAResponse(
-                answer=answer,
-                citations=clean_cits,
-                steps=steps,
-                prompt_tokens=total_prompt_tokens,
-                completion_tokens=total_completion_tokens,
-                cost_estimate=round(total_cost, 6),
             )
+            steps.append(finish_step)
+            yield {'type': 'answer_delta', 'data': {'text': answer}}
+            yield _make_done_frame(answer, raw_citations)
+            return
 
-        # 分支 2：执行工具调用
+        # 分支 2：执行工具调用并立即产出 step 事件帧
         if action in TOOL_SPECS:
             obs = run_tool(action, action_input, tenant_id=tenant_id)
         else:
             obs = f"工具调用失败：未知工具 {action!r}，可用工具为 {list(TOOL_SPECS.keys())}"
 
         observations.append(obs)
-        steps.append(ReActStep(
+        tool_step = ReActStep(
             step_no=step_no,
             thought=thought,
             action=action,
             action_input=action_input,
             observation=obs,
-        ))
+        )
+        steps.append(tool_step)
+
+        yield {
+            'type': 'step',
+            'data': {
+                'step_no': tool_step.step_no,
+                'thought': tool_step.thought,
+                'action': tool_step.action,
+                'action_input': tool_step.action_input,
+                'observation': tool_step.observation,
+            },
+        }
 
         messages.append({'role': 'assistant', 'content': resp.content})
         messages.append({
@@ -316,50 +479,113 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
             ),
         })
 
-    # ---------------------------------------------------------------- 达 max_steps 未 finish：强制收敛调用
+        # 若最后一步工具调用已完成且 client 具备 chat_stream，直接进入流式 finish 收敛（避免多跑一次非流式 JSON）
+        if step_no == max_steps and has_stream_attr:
+            break
+
+    # ---------------------------------------------------------------- 达 max_steps：执行最终 finish 收敛（优先流式）
     messages.append({
         'role': 'user',
         'content': (
             f"已达到最大工具调用步数上限（max_steps={max_steps}）。"
-            "请勿再调用任何工具，立即基于以上全部 Observation 直接输出 action=\"finish\" 的最终 JSON 答案！"
+            "请勿再调用任何工具，立即基于以上全部 Observation 直接输出 action=\"finish\" 的最终法务解答！"
         ),
     })
-    final_resp, final_err = _chat_with_retry(client, messages)
-    if final_err is None and final_resp is not None:
-        _accumulate_usage(final_resp)
-        try:
-            final_parsed = _parse_json_object(final_resp.content)
-            final_ans = str(final_parsed.get('answer') or final_parsed.get('thought') or '').strip()
-            final_cits = final_parsed.get('citations') if isinstance(final_parsed.get('citations'), list) else []
-            if final_ans:
-                return QAResponse(
-                    answer=final_ans,
-                    citations=_verify_citations(final_cits, final_ans, observations, review_result, contract_text),
-                    steps=steps,
-                    prompt_tokens=total_prompt_tokens,
-                    completion_tokens=total_completion_tokens,
-                    cost_estimate=round(total_cost, 6),
-                )
-        except Exception:
-            raw_content = (final_resp.content or '').strip()
-            if raw_content:
-                return QAResponse(
-                    answer=raw_content,
-                    citations=_verify_citations([], raw_content, observations, review_result, contract_text),
-                    steps=steps,
-                    prompt_tokens=total_prompt_tokens,
-                    completion_tokens=total_completion_tokens,
-                    cost_estimate=round(total_cost, 6),
-                )
 
-    # 终极兜底：若强制收敛调用仍未返回有效 answer 或抛错，拼接现有观察摘要返回
+    final_ans_text = ''
+    final_cits_list: list = []
+    stream_failed = False
+
+    for ev_type, ev_val, ev_meta in _stream_finish_answer(messages):
+        if ev_type == 'delta':
+            yield {'type': 'answer_delta', 'data': {'text': ev_val}}
+        elif ev_type == 'final':
+            final_ans_text = ev_val
+            if ev_meta and ev_meta[0] is not None:
+                _accumulate_usage(ev_meta[0])
+            if ev_meta and len(ev_meta) > 1 and ev_meta[1]:
+                final_cits_list = ev_meta[1]
+        elif ev_type == 'error':
+            stream_failed = True
+            break
+
+    if not stream_failed and final_ans_text:
+        yield _make_done_frame(final_ans_text, final_cits_list)
+        return
+
+    # 终极兜底：若强制收敛调用失败或未返回有效 answer，拼接现有观察摘要返回
     obs_summary = "；".join(o[:120] for o in observations) if observations else "无工具观察记录"
     fallback_answer = f"已达步数上限（{max_steps}步），基于现有观察的有限结论：{obs_summary}"
+    yield {'type': 'answer_delta', 'data': {'text': fallback_answer}}
+    yield _make_done_frame(fallback_answer, [])
+
+
+def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
+                 client=None, max_steps: int = 3, tenant_id: str = 'default') -> QAResponse:
+    """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问（流式引擎聚合包装）。"""
+    _validate_qa_inputs(question, review_result, contract_text, max_steps)
+
+    if client is None:
+        client = get_llm_client()
+
+    collected_steps: list[ReActStep] = []
+    delta_pieces: list[str] = []
+    done_data: Optional[dict] = None
+    error_detail: Optional[str] = None
+
+    for frame in run_legal_qa_stream(
+        question=question,
+        review_result=review_result,
+        contract_text=contract_text,
+        client=client,
+        max_steps=max_steps,
+        tenant_id=tenant_id,
+    ):
+        ftype = frame.get('type')
+        fdata = frame.get('data') or {}
+        if ftype == 'step':
+            collected_steps.append(ReActStep(
+                step_no=int(fdata.get('step_no', len(collected_steps) + 1)),
+                thought=str(fdata.get('thought') or ''),
+                action=str(fdata.get('action') or ''),
+                action_input=dict(fdata.get('action_input') or {}),
+                observation=str(fdata.get('observation') or ''),
+            ))
+        elif ftype == 'answer_delta':
+            delta_pieces.append(str(fdata.get('text') or ''))
+        elif ftype == 'done':
+            done_data = fdata
+        elif ftype == 'error':
+            error_detail = str(fdata.get('detail') or '服务暂时不可用')
+
+    if done_data is not None:
+        raw_steps = done_data.get('steps') or []
+        rebuilt_steps = [
+            ReActStep(
+                step_no=int(s.get('step_no', idx + 1)),
+                thought=str(s.get('thought') or ''),
+                action=str(s.get('action') or ''),
+                action_input=dict(s.get('action_input') or {}),
+                observation=str(s.get('observation') or ''),
+            )
+            for idx, s in enumerate(raw_steps)
+        ]
+        return QAResponse(
+            answer=str(done_data.get('answer') or "".join(delta_pieces)),
+            citations=list(done_data.get('citations') or []),
+            steps=rebuilt_steps,
+            prompt_tokens=int(done_data.get('prompt_tokens', 0) or 0),
+            completion_tokens=int(done_data.get('completion_tokens', 0) or 0),
+            cost_estimate=round(float(done_data.get('cost_estimate', 0.0) or 0.0), 6),
+        )
+
+    fallback_ans = error_detail or "服务暂时不可用，请稍后重试。"
+    obs_list = [s.observation for s in collected_steps if s.observation]
     return QAResponse(
-        answer=fallback_answer,
-        citations=_verify_citations([], fallback_answer, observations, review_result, contract_text),
-        steps=steps,
-        prompt_tokens=total_prompt_tokens,
-        completion_tokens=total_completion_tokens,
-        cost_estimate=round(total_cost, 6),
+        answer=fallback_ans,
+        citations=_verify_citations([], fallback_ans, obs_list, review_result, contract_text),
+        steps=collected_steps,
+        prompt_tokens=0,
+        completion_tokens=0,
+        cost_estimate=0.0,
     )

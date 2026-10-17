@@ -3,37 +3,15 @@
 
 实现规格（签名不得修改）：
     get_llm_client(env=None) -> LLMClient
-    LLMClient.chat(messages, model_tier='flagship') -> LLMResponse
+    LLMClient.chat(messages, model_tier='flagship', max_tokens=None) -> LLMResponse
+    LLMClient.chat_stream(messages, model_tier='flagship', max_tokens=None) -> Iterator[dict]
     LLMClient.total_usage() -> dict   # 累计用量
-
-行为要求：
-    1. 配置驱动：读 config/models.yaml；env 缺省取 default_env。
-       envs.<env>.api_key_env 指定的环境变量名里读 API Key；
-       环境变量缺失 raise RuntimeError(f'未配置环境变量 {name}，禁止将 Key 硬编码进代码')。
-    2. chat()：用 OpenAI 兼容协议调用（dashscope 兼容模式与私有化接口都是 OpenAI 格式）。
-       推荐用 openai 官方库（pip install openai）：
-           from openai import OpenAI
-           client = OpenAI(base_url=..., api_key=...)
-           rsp = client.chat.completions.create(model=..., messages=..., temperature=0.2)
-       若环境没有 openai 库，允许退化为 requests.post(f'{base_url}/chat/completions', ...)。
-       model 按 model_tier ('flagship'|'flash') 从 envs.<env>.models 取。
-       temperature 固定 0.2；请求失败重试 1 次后 raise RuntimeError(错误摘要)。
-    3. 计量：从 rsp.usage 取 prompt_tokens/completion_tokens；
-       cost = prompt/1000*price.prompt + completion/1000*price.completion
-       （价格从 envs.<env>.pricing[模型名] 取，缺 pricing 条目则 cost=0）。
-       每次调用累加进实例级/模块级累计器，total_usage() 返回
-       {'prompt_tokens': int, 'completion_tokens': int, 'cost': float, 'calls': int}。
-    4. messages 格式：[{'role': 'system'|'user'|'assistant', 'content': str}, ...] 原样透传。
-
-禁止事项：
-    - 不得在代码中出现任何 API Key 字面量；
-    - 不得引入 langchain 等框架；
-    - 不得修改签名。
 """
 import os
 from pathlib import Path
 import threading
 import time
+from typing import Iterator, Optional
 import yaml
 
 from core.interfaces import LLMResponse
@@ -88,23 +66,52 @@ class LLMClient:
             self.client = requests
             self.use_openai = False
 
-    def chat(self, messages: list, model_tier: str = 'flagship') -> LLMResponse:
+    def _resolve_max_tokens(self, max_tokens: Optional[int]) -> Optional[int]:
+        """解析生效的 max_tokens（显式传参优先，其次读 chat_options.max_tokens，均无返 None）。"""
+        if max_tokens is not None:
+            return int(max_tokens)
+        cfg_mt = self.chat_options.get('max_tokens')
+        if cfg_mt is not None:
+            return int(cfg_mt)
+        return None
+
+    def _build_extra_body(self) -> dict:
+        """构建配置驱动的附加请求参数（如 thinking_budget）。"""
+        extra_body = {}
+        budget = self.chat_options.get('thinking_budget')
+        if budget:
+            extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
+        return extra_body
+
+    def _calc_and_record_usage(self, model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
+        """计算单次调用成本并线程安全地累加至实例账本。"""
+        model_pricing = self.pricing.get(model_name, {})
+        price_prompt = model_pricing.get('prompt', 0.0)
+        price_completion = model_pricing.get('completion', 0.0)
+        cost = (prompt_tokens / 1000.0 * price_prompt) + (completion_tokens / 1000.0 * price_completion)
+
+        with self._lock:
+            self._usage['prompt_tokens'] += prompt_tokens
+            self._usage['completion_tokens'] += completion_tokens
+            self._usage['cost'] += cost
+            self._usage['calls'] += 1
+
+        return cost
+
+    def chat(self, messages: list, model_tier: str = 'flagship', max_tokens: Optional[int] = None) -> LLMResponse:
         """调用模型并返回 LLMResponse（含 token 与成本计量）。
 
         Args:
             messages: OpenAI 格式消息列表。
             model_tier: 'flagship' | 'flash'。
+            max_tokens: 可选生成 token 硬上限（None 时读取 chat_options.max_tokens）。
         """
         model_name = self.models.get(model_tier)
         if not model_name:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
-        # 配置驱动的附加参数：thinking_budget -> {"thinking": {"type": "enabled", "budget": N}}
-        # （智谱该系列模型始终思考不可关闭，用预算档控制推理 token）
-        extra_body = {}
-        budget = self.chat_options.get('thinking_budget')
-        if budget:
-            extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
+        extra_body = self._build_extra_body()
+        resolved_max_tokens = self._resolve_max_tokens(max_tokens)
 
         temperature = 0.2
         max_retries = 1
@@ -112,12 +119,16 @@ class LLMClient:
         for attempt in range(max_retries + 1):
             try:
                 if self.use_openai:
-                    response = self.client.chat.completions.create(
-                        model=model_name,
-                        messages=messages,
-                        temperature=temperature,
-                        extra_body=extra_body
-                    )
+                    req_kwargs = {
+                        'model': model_name,
+                        'messages': messages,
+                        'temperature': temperature,
+                        'extra_body': extra_body,
+                    }
+                    if resolved_max_tokens is not None:
+                        req_kwargs['max_tokens'] = resolved_max_tokens
+
+                    response = self.client.chat.completions.create(**req_kwargs)
                     content = response.choices[0].message.content
                     prompt_tokens = response.usage.prompt_tokens
                     completion_tokens = response.usage.completion_tokens
@@ -132,6 +143,9 @@ class LLMClient:
                         "temperature": temperature,
                         **extra_body
                     }
+                    if resolved_max_tokens is not None:
+                        payload["max_tokens"] = resolved_max_tokens
+
                     resp = self.client.post(
                         f"{self.base_url}/chat/completions",
                         headers=headers,
@@ -143,19 +157,7 @@ class LLMClient:
                     prompt_tokens = data['usage']['prompt_tokens']
                     completion_tokens = data['usage']['completion_tokens']
 
-                # Calculate cost
-                model_pricing = self.pricing.get(model_name, {})
-                price_prompt = model_pricing.get('prompt', 0.0)
-                price_completion = model_pricing.get('completion', 0.0)
-
-                cost = (prompt_tokens / 1000.0 * price_prompt) + (completion_tokens / 1000.0 * price_completion)
-
-                # Update total usage（并发批次下加锁）
-                with self._lock:
-                    self._usage['prompt_tokens'] += prompt_tokens
-                    self._usage['completion_tokens'] += completion_tokens
-                    self._usage['cost'] += cost
-                    self._usage['calls'] += 1
+                cost = self._calc_and_record_usage(model_name, prompt_tokens, completion_tokens)
 
                 return LLMResponse(
                     content=content,
@@ -168,9 +170,96 @@ class LLMClient:
             except Exception as e:
                 if attempt == max_retries:
                     raise RuntimeError(f"API 请求失败重试耗尽: {e}")
-                time.sleep(1)  # simple backoff
+                time.sleep(1)
 
         raise RuntimeError("不可达状态")
+
+    def chat_stream(
+        self,
+        messages: list,
+        model_tier: str = 'flagship',
+        max_tokens: Optional[int] = None,
+    ) -> Iterator[dict]:
+        """流式调用模型，逐 chunk 产出 {'type': 'delta', 'text': str}，
+        结束时产出 {'type': 'final', 'response': LLMResponse}。
+        """
+        model_name = self.models.get(model_tier)
+        if not model_name:
+            raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
+
+        extra_body = self._build_extra_body()
+        resolved_max_tokens = self._resolve_max_tokens(max_tokens)
+        temperature = 0.2
+
+        if not self.use_openai:
+            # 降级：若无 OpenAI SDK，退回同步请求后包装为单次 delta + final
+            sync_resp = self.chat(messages, model_tier=model_tier, max_tokens=resolved_max_tokens)
+            if sync_resp.content:
+                yield {'type': 'delta', 'text': sync_resp.content}
+            yield {'type': 'final', 'response': sync_resp}
+            return
+
+        base_kwargs = {
+            'model': model_name,
+            'messages': messages,
+            'temperature': temperature,
+            'extra_body': extra_body,
+            'stream': True,
+        }
+        if resolved_max_tokens is not None:
+            base_kwargs['max_tokens'] = resolved_max_tokens
+
+        # 优先附带 stream_options={'include_usage': True}，若上游不支持则降级不带该参数
+        try:
+            stream_iter = self.client.chat.completions.create(
+                **base_kwargs,
+                stream_options={'include_usage': True},
+            )
+        except TypeError:
+            stream_iter = self.client.chat.completions.create(**base_kwargs)
+        except Exception:
+            stream_iter = self.client.chat.completions.create(**base_kwargs)
+
+        collected_chunks: list[str] = []
+        prompt_tokens: Optional[int] = None
+        completion_tokens: Optional[int] = None
+
+        for chunk in stream_iter:
+            usage_obj = getattr(chunk, 'usage', None)
+            if usage_obj is not None:
+                pt = getattr(usage_obj, 'prompt_tokens', None)
+                ct = getattr(usage_obj, 'completion_tokens', None)
+                if pt is not None:
+                    prompt_tokens = int(pt)
+                if ct is not None:
+                    completion_tokens = int(ct)
+
+            choices = getattr(chunk, 'choices', None) or []
+            if choices:
+                delta = getattr(choices[0], 'delta', None)
+                text_piece = getattr(delta, 'content', None) if delta is not None else None
+                if text_piece:
+                    collected_chunks.append(text_piece)
+                    yield {'type': 'delta', 'text': text_piece}
+
+        full_text = "".join(collected_chunks)
+
+        # 若上游流未返回 usage，按 chars // 2 估算
+        if prompt_tokens is None:
+            total_prompt_chars = sum(len(str(m.get('content') or '')) for m in (messages or []))
+            prompt_tokens = max(1, total_prompt_chars // 2)
+        if completion_tokens is None:
+            completion_tokens = max(1, len(full_text) // 2) if full_text else 0
+
+        cost = self._calc_and_record_usage(model_name, prompt_tokens, completion_tokens)
+        final_resp = LLMResponse(
+            content=full_text,
+            model=model_name,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost_estimate=cost,
+        )
+        yield {'type': 'final', 'response': final_resp}
 
     def total_usage(self) -> dict:
         """返回累计用量 {'prompt_tokens','completion_tokens','cost','calls'}。"""

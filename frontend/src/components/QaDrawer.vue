@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { qaApi } from '@/api'
+import { streamQaAsk } from '@/api/qaStream'
 import type { QaMessage } from '@/api/types'
 import QaMessageList from './QaMessageList.vue'
 
@@ -17,9 +18,17 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sending = ref<boolean>(false)
+let activeAbortController: AbortController | null = null
 
 // 按 taskId 缓存多轮会话状态（切换或关闭重开抽屉不丢失记录）
 const sessionMap = ref<Record<number, QaMessage[]>>({})
+
+function abortActiveStream(): void {
+  if (activeAbortController) {
+    activeAbortController.abort()
+    activeAbortController = null
+  }
+}
 
 function ensureTaskSession(tid: number, title: string): QaMessage[] {
   if (!sessionMap.value[tid]) {
@@ -39,6 +48,7 @@ const currentMessages = computed<QaMessage[]>(() => {
 })
 
 function closeDrawer(): void {
+  abortActiveStream()
   emit('update:visible', false)
 }
 
@@ -63,46 +73,138 @@ async function handleSendQuestion(question: string): Promise<void> {
     id: placeholderId,
     role: 'assistant',
     text: '',
+    steps: [],
     loading: true,
+    streaming: true,
   })
 
   sending.value = true
   const startMs = performance.now()
+  abortActiveStream()
+  const controller = new AbortController()
+  activeAbortController = controller
+
+  const getTarget = () => list.find((m) => m.id === placeholderId)
+  let serverErrorHandled = false
+
   try {
-    const res = await qaApi.ask({
-      task_id: props.taskId,
-      question: clean,
-      max_steps: 2, // T31 提速：默认 2 步（1 次工具 + 收敛），降低串行等待
-    })
-    const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
-    const target = list.find((m) => m.id === placeholderId)
-    if (target) {
-      target.loading = false
-      target.text = res.answer
-      target.citations = res.citations || []
-      target.steps = res.steps || []
-      target.cost = res.cost_estimate || 0
-      target.elapsedSec = elapsedSec
-      target.promptTokens = res.prompt_tokens
-      target.completionTokens = res.completion_tokens
+    await streamQaAsk(
+      {
+        task_id: props.taskId,
+        question: clean,
+        max_steps: 2,
+      },
+      {
+        signal: controller.signal,
+        onStep(stepEvt) {
+          const target = getTarget()
+          if (target) {
+            if (!target.steps) target.steps = []
+            target.steps.push(stepEvt)
+          }
+        },
+        onDelta({ text }) {
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.text += text
+          }
+        },
+        onDone(doneEvt) {
+          const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.streaming = false
+            target.text = doneEvt.answer || target.text
+            target.citations = doneEvt.citations || []
+            target.steps = doneEvt.steps || target.steps || []
+            target.cost = doneEvt.cost_estimate || 0
+            target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
+            target.promptTokens = doneEvt.prompt_tokens
+            target.completionTokens = doneEvt.completion_tokens
+          }
+        },
+        onError({ detail }) {
+          serverErrorHandled = true
+          const target = getTarget()
+          if (target) {
+            target.loading = false
+            target.streaming = false
+            target.isError = true
+            target.text = `⚠️ 问答请求未能完成：${detail}`
+          }
+        },
+      },
+    )
+  } catch (streamErr: unknown) {
+    // 若是用户主动关闭抽屉/卸载组件导致的 AbortError，静默收尾不报错
+    if (controller.signal.aborted || (streamErr instanceof Error && streamErr.name === 'AbortError')) {
+      const target = getTarget()
+      if (target) {
+        target.loading = false
+        target.streaming = false
+        if (!target.text) {
+          target.text = '（已中断当前流式生成）'
+        }
+      }
+      return
     }
-  } catch (err: unknown) {
-    const axiosErr = err as {
-      response?: { status?: number; data?: { detail?: string } }
-      message?: string
+
+    if (serverErrorHandled) {
+      return
     }
-    const status = axiosErr?.response?.status
-    const detail =
-      axiosErr?.response?.data?.detail ||
-      axiosErr?.message ||
-      '法务问答服务暂时不可用，请检查后端模型网关配置'
-    const target = list.find((m) => m.id === placeholderId)
+
+    // ★ 降级兼容路径：流式接口抛错时自动切换回原同步 qaApi.ask 重试一次
+    ElMessage.warning('已切换兼容模式')
+    const target = getTarget()
     if (target) {
-      target.loading = false
-      target.isError = true
-      target.text = `⚠️ 问答请求未能完成（HTTP ${status || '异常'}）：${detail}`
+      target.loading = true
+      target.streaming = false
+      target.text = ''
+    }
+
+    try {
+      const res = await qaApi.ask({
+        task_id: props.taskId,
+        question: clean,
+        max_steps: 2,
+      })
+      const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
+      const fallbackTarget = getTarget()
+      if (fallbackTarget) {
+        fallbackTarget.loading = false
+        fallbackTarget.streaming = false
+        fallbackTarget.text = res.answer
+        fallbackTarget.citations = res.citations || []
+        fallbackTarget.steps = res.steps || []
+        fallbackTarget.cost = res.cost_estimate || 0
+        fallbackTarget.elapsedSec = elapsedSec
+        fallbackTarget.promptTokens = res.prompt_tokens
+        fallbackTarget.completionTokens = res.completion_tokens
+      }
+    } catch (err: unknown) {
+      const axiosErr = err as {
+        response?: { status?: number; data?: { detail?: string } }
+        message?: string
+      }
+      const status = axiosErr?.response?.status
+      const detail =
+        axiosErr?.response?.data?.detail ||
+        axiosErr?.message ||
+        '法务问答服务暂时不可用，请检查后端模型网关配置'
+      const fallbackTarget = getTarget()
+      if (fallbackTarget) {
+        fallbackTarget.loading = false
+        fallbackTarget.streaming = false
+        fallbackTarget.isError = true
+        fallbackTarget.text = `⚠️ 问答请求未能完成（HTTP ${status || '异常'}）：${detail}`
+      }
     }
   } finally {
+    if (activeAbortController === controller) {
+      activeAbortController = null
+    }
     sending.value = false
   }
 }
@@ -116,6 +218,19 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () => props.visible,
+  (val) => {
+    if (!val) {
+      abortActiveStream()
+    }
+  },
+)
+
+onUnmounted(() => {
+  abortActiveStream()
+})
 
 defineExpose({
   handleSendQuestion,
@@ -150,11 +265,7 @@ defineExpose({
       </div>
 
       <div class="qa-drawer-body">
-        <QaMessageList
-          :messages="currentMessages"
-          :sending="sending"
-          @send="handleSendQuestion"
-        />
+        <QaMessageList :messages="currentMessages" :sending="sending" @send="handleSendQuestion"/>
       </div>
     </div>
   </div>

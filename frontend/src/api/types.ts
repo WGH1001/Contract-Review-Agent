@@ -216,3 +216,17 @@ export interface AuditLogListResponse {
   total: number
   items: AuditLogOut[]
 }
+export interface QaMessage {
+  id?: string | number
+  role: 'user' | 'assistant'
+  text: string
+  citations?: string[]
+  steps?: ReActStepItem[]
+  cost?: number
+  elapsedSec?: number
+  promptTokens?: number
+  completionTokens?: number
+  loading?: boolean
+  streaming?: boolean
+  isError?: boolean
+}

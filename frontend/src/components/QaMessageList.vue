@@ -63,11 +63,11 @@ function scrollToBottom(): void {
 }
 
 watch(
-  () => props.messages.length,
+  () =>
+    props.messages.map((m) => `${m.id}_${m.loading}_${m.steps?.length || 0}_${m.text?.length || 0}`),
   () => {
     scrollToBottom()
   },
-  { deep: true },
 )
 
 defineExpose({
@@ -96,17 +96,34 @@ defineExpose({
           class="msg-bubble agent-bubble"
           :class="{ 'error-bubble': msg.isError }"
         >
-          <!-- Loading 态：三点跳动动画 + AI 法务思考中… -->
-          <div v-if="msg.loading" class="typing-indicator">
-            <span class="dot"></span>
-            <span class="dot"></span>
-            <span class="dot"></span>
-            <span class="typing-text">AI 法务思考中…</span>
-          </div>
+          <!-- Loading 态（尚未收到首个 answer_delta 时展示思考动画，同时实时点亮已产出的 ReAct 步骤） -->
+          <template v-if="msg.loading">
+            <div class="typing-indicator">
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="typing-text">
+                {{
+                  msg.steps && msg.steps.length > 0
+                    ? `AI 法务已完成 ${msg.steps.length} 步工具检索，正在生成解答…`
+                    : 'AI 法务思考中…'
+                }}
+              </span>
+            </div>
+
+            <ReActSteps
+              v-if="msg.steps && msg.steps.length > 0"
+              :steps="msg.steps"
+              :default-open="true"
+            />
+          </template>
 
           <template v-else>
-            <!-- 回答正文 -->
-            <div class="answer-text">{{ msg.text }}</div>
+            <!-- 回答正文（流式打印时显示闪烁光标） -->
+            <div class="answer-text">
+              <span>{{ msg.text }}</span>
+              <span v-if="msg.streaming" class="stream-cursor">▋</span>
+            </div>
 
             <!-- ★ E3：ReAct 推理过程紫色折叠面板 -->
             <ReActSteps v-if="msg.steps && msg.steps.length > 0" :steps="msg.steps" />
@@ -114,8 +131,9 @@ defineExpose({
             <!-- ★ E3：citation-bar（虚线分隔 + 蓝色 cit-tag 标签组 + token-meta 等宽尾注） -->
             <div
               v-if="
-                (msg.citations && msg.citations.length > 0) ||
-                (msg.steps && msg.steps.length > 0)
+                !msg.streaming &&
+                ((msg.citations && msg.citations.length > 0) ||
+                  (msg.steps && msg.steps.length > 0))
               "
               class="citation-bar"
             >
@@ -236,6 +254,24 @@ defineExpose({
 
 .answer-text {
   white-space: pre-wrap;
+}
+
+.stream-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--purple);
+  font-weight: 700;
+  animation: cursorBlink 0.9s infinite;
+}
+
+@keyframes cursorBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
 }
 
 /* 三点跳动加载动画 */
