@@ -38,7 +38,7 @@ import zipfile
 import docx
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-import fitz
+import pymupdf
 import lxml.etree as ET
 
 from core.quote_verifier import normalize_zh
@@ -476,7 +476,7 @@ def inject_pdf_highlights(src_pdf_path: str, findings: list,
         raise RuntimeError(f"无法读取 PDF 源文件 {src_pdf_path}: {e}") from e
 
     try:
-        pdf_doc = fitz.open(stream=src_bytes, filetype="pdf")
+        pdf_doc = pymupdf.open(stream=src_bytes, filetype="pdf")
         if len(pdf_doc) < 1:
             pdf_doc.close()
             raise RuntimeError(f"PDF 文件不包含任何页面：{src_pdf_path}")
@@ -520,7 +520,7 @@ def inject_pdf_highlights(src_pdf_path: str, findings: list,
                 comment_text = _format_comment_text(finding, is_global=True)
                 page0 = pdf_doc[0]
                 x_pos = min(36 + global_fallback_count * 26, max(36, int(page0.rect.width) - 40))
-                pt = fitz.Point(x_pos, 24)
+                pt = pymupdf.Point(x_pos, 24)
                 annot = page0.add_text_annot(pt, comment_text)
                 try:
                     annot.set_colors(stroke=color)

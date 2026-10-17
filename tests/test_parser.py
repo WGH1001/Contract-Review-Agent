@@ -28,8 +28,8 @@ def docx_path(tmp_path_factory):
 
 @pytest.fixture(scope='module')
 def pdf_path(tmp_path_factory):
-    fitz = pytest.importorskip('fitz')
-    doc = fitz.open()
+    pymupdf = pytest.importorskip('pymupdf')
+    doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 72), '第一条 服务内容\n乙方为甲方开发软件系统一套。', fontname='china-s')
     p = tmp_path_factory.mktemp('samples') / 't.pdf'

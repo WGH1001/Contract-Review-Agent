@@ -8,7 +8,7 @@ import zipfile
 
 import docx
 from docx.oxml.ns import qn
-import fitz
+import pymupdf
 import lxml.etree as ET
 import pytest
 
@@ -62,14 +62,14 @@ def _create_sample_docx(path: str):
 
 def _create_sample_pdf(path: str):
     """使用 PyMuPDF (fitz) 动态生成 2 页测试 PDF。"""
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page1 = pdf.new_page(width=595, height=842)
-    page1.insert_text(fitz.Point(50, 80), "Contract Title: Service Agreement 2026", fontsize=12)
-    page1.insert_text(fitz.Point(50, 130), "Clause 1: Penalty shall be 50% of total contract price.", fontsize=11)
-    page1.insert_text(fitz.Point(50, 180), "Clause 2: Payment cycle is 120 days after acceptance.", fontsize=11)
+    page1.insert_text(pymupdf.Point(50, 80), "Contract Title: Service Agreement 2026", fontsize=12)
+    page1.insert_text(pymupdf.Point(50, 130), "Clause 1: Penalty shall be 50% of total contract price.", fontsize=11)
+    page1.insert_text(pymupdf.Point(50, 180), "Clause 2: Payment cycle is 120 days after acceptance.", fontsize=11)
 
     page2 = pdf.new_page(width=595, height=842)
-    page2.insert_text(fitz.Point(50, 100), "Clause 3:Overdue rate is 0.5% per day.", fontsize=11)
+    page2.insert_text(pymupdf.Point(50, 100), "Clause 3:Overdue rate is 0.5% per day.", fontsize=11)
     pdf.save(path)
     pdf.close()
 
@@ -271,7 +271,7 @@ def test_pdf_highlights_and_severity_colors(tmp_path):
     assert open(src_pdf, "rb").read() == before_bytes
     assert open(out_pdf, "rb").read() == ret_bytes
 
-    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=ret_bytes, filetype="pdf")
     # 持有 page 引用（同⑧，PyMuPDF 1.28 页生命周期要求）
     p1 = doc[0]
     p2 = doc[1]
@@ -310,7 +310,7 @@ def test_pdf_unmatched_and_global_fallback_text_annotation(tmp_path):
     )
 
     ret_bytes = inject_pdf_highlights(src_pdf, [f_unmatched])
-    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=ret_bytes, filetype="pdf")
     # PyMuPDF 1.28 注意：必须持有 page 引用，临时页 doc[0] 被 GC 后
     # annot.type 等需页绑定的属性会抛 "annotation not bound to any page"
     page0 = doc[0]
@@ -335,7 +335,7 @@ def test_pdf_normalized_fragment_retry_hit(tmp_path):
         quote="Penalty shall be 50% of total contract price — extra tail noise",
     )
     ret_bytes = inject_pdf_highlights(src_pdf, [f_partial])
-    doc = fitz.open(stream=ret_bytes, filetype="pdf")
+    doc = pymupdf.open(stream=ret_bytes, filetype="pdf")
     # 同⑧：持有 page 引用，避免临时页 GC 导致 annot.type 失去页绑定
     page0 = doc[0]
     annots = list(page0.annots())

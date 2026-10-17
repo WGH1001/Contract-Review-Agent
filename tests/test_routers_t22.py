@@ -11,7 +11,7 @@ import zipfile
 
 import docx
 from fastapi.testclient import TestClient
-import fitz
+import pymupdf
 import pytest
 import yaml
 
@@ -74,16 +74,16 @@ def _create_sample_docx(path: Path):
 
 def _create_sample_pdf(path: Path):
     """在 tmp_path 生成真实可解析的 .pdf 合同文档。"""
-    pdf = fitz.open()
+    pdf = pymupdf.open()
     page = pdf.new_page(width=595, height=842)
-    page.insert_text(fitz.Point(50, 80), "Service Contract 2026 - Enterprise Edition", fontsize=12)
+    page.insert_text(pymupdf.Point(50, 80), "Service Contract 2026 - Enterprise Edition", fontsize=12)
     page.insert_text(
-        fitz.Point(50, 130),
+        pymupdf.Point(50, 130),
         "Clause 5: Penalty shall be 50% of total contract price if any party breaches.",
         fontsize=11,
     )
     page.insert_text(
-        fitz.Point(50, 180),
+        pymupdf.Point(50, 180),
         "Clause 8: Any dispute shall be submitted to Shanghai Pudong Court for litigation.",
         fontsize=11,
     )
@@ -308,7 +308,7 @@ def test_export_redline_pdf_injects_highlights(t22_env):
     assert resp.status_code == 200
     assert "application/pdf" in resp.headers["content-type"]
 
-    pdf_doc = fitz.open(stream=resp.content, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=resp.content, filetype="pdf")
     page0 = pdf_doc[0]
     annots = list(page0.annots())
     assert len(annots) >= 1

@@ -10,8 +10,8 @@
        - 表格文字：遍历 doc.tables 每行每格 cell.text，strip 后非空则追加；
        - 所有文本片段用 '\n' 连接成一个字符串；
        - pages = 1（docx 无固定分页概念）。
-    2. .pdf：用 PyMuPDF（import fitz）。
-       - fitz.open(file_path) 后逐页 page.get_text()，用 '\n' 连接；
+    2. .pdf：用 PyMuPDF（import pymupdf）。
+       - pymupdf.open(file_path) 后逐页 page.get_text()，用 '\n' 连接；
        - pages = 页数；with 语句确保关闭。
     3. .txt / .md：按字节读取，依次尝试 utf-8 / gbk / utf-16 解码，
        全部失败则 utf-8 + errors='replace'；pages = 1。
@@ -32,7 +32,7 @@ from core.interfaces import ParsedDoc
 
 SUPPORTED = {'.docx', '.pdf', '.txt', '.md'}
 
-# ── T29 扫描件离线 OCR（RapidOCR + fitz 渲染）────────────────────────
+# ── T29 扫描件离线 OCR（RapidOCR + pymupdf 渲染）────────────────────────
 # 文本层不足该字数视为扫描件/图片型 PDF，触发 OCR 兜底
 OCR_MIN_CHARS = 100
 
@@ -62,7 +62,7 @@ def _ocr_cache_path(pdf_path: Path) -> Path:
 
 
 def _render_page_image(page):
-    """fitz 页面 → ndarray（BGR 连续内存），供 RapidOCR 识别。"""
+    """pymupdf 页面 → ndarray（BGR 连续内存），供 RapidOCR 识别。"""
     import numpy as np
     pix = page.get_pixmap(dpi=200)
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
@@ -92,8 +92,8 @@ def _ocr_pdf_text(pdf_path: Path) -> str:
 
     engine = _get_ocr_engine()
     ocr_parts = []
-    import fitz
-    with fitz.open(str(pdf_path)) as doc:
+    import pymupdf
+    with pymupdf.open(str(pdf_path)) as doc:
         for page in doc:
             result, _ = engine(_render_page_image(page))
             if result:
@@ -161,11 +161,11 @@ def parse_document(file_path: str) -> ParsedDoc:
             return ParsedDoc(text="\n".join(text_parts), source_type=source_type, pages=1)
 
         elif ext == '.pdf':
-            import fitz
+            import pymupdf
             text_parts = []
             pages = 0
             max_page_chars = 0
-            with fitz.open(file_path) as doc:
+            with pymupdf.open(file_path) as doc:
                 pages = doc.page_count
                 for page in doc:
                     page_text = page.get_text()

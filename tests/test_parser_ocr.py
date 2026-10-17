@@ -12,7 +12,7 @@
 """
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 from core.parser import parse_document
@@ -25,16 +25,16 @@ def _make_image_only_pdf(path: Path, text: str, fontsize: int = 14) -> None:
     """
     # 1. 在临时文档上绘制文字并渲染为高分辨率位图（保证 OCR 可识别）
     # ★ 必须用内置中文字体 china-s：默认 helv 渲染不了汉字（位图为空白）
-    src = fitz.open()
+    src = pymupdf.open()
     page = src.new_page(width=595, height=842)  # A4
     y = 80
     for line in text.splitlines():
-        page.insert_text(fitz.Point(50, y), line, fontsize=14, fontname="china-s")
+        page.insert_text(pymupdf.Point(50, y), line, fontsize=14, fontname="china-s")
         y += fontsize * 2
     pix = page.get_pixmap(dpi=200)
 
     # 2. 新文档中嵌入该位图（无文本层）
-    dst = fitz.open()
+    dst = pymupdf.open()
     dst_page = dst.new_page(width=595, height=842)
     dst_page.insert_image(dst_page.rect, pixmap=pix)
     dst.save(str(path))
@@ -44,11 +44,11 @@ def _make_image_only_pdf(path: Path, text: str, fontsize: int = 14) -> None:
 
 def _make_blank_image_pdf(path: Path) -> None:
     """构造纯白图片页 PDF（OCR 识别不出任何文字）。"""
-    src = fitz.open()
+    src = pymupdf.open()
     page = src.new_page(width=595, height=842)
     pix = page.get_pixmap(dpi=100)
 
-    dst = fitz.open()
+    dst = pymupdf.open()
     dst_page = dst.new_page(width=595, height=842)
     dst_page.insert_image(dst_page.rect, pixmap=pix)
     dst.save(str(path))
@@ -113,9 +113,9 @@ def test_blank_image_pdf_raises_valueerror(tmp_path):
 def test_text_layer_pdf_skips_ocr(tmp_path):
     """④ 有文本层的正常 PDF 不触发 OCR（无缓存文件产生）。"""
     pdf = tmp_path / "normal.pdf"
-    doc_src = fitz.open()
+    doc_src = pymupdf.open()
     page = doc_src.new_page(width=595, height=842)
-    page.insert_text(fitz.Point(50, 80), CONTRACT_LINES, fontsize=11)
+    page.insert_text(pymupdf.Point(50, 80), CONTRACT_LINES, fontsize=11)
     doc_src.save(str(pdf))
     doc_src.close()
 
