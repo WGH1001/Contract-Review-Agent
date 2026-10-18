@@ -457,3 +457,26 @@ docker compose up --build -d     # .env 参考 .env.example
 V1.0 测试零回归。T14~T23 后端卡走 stub docstring 即规格模式；T24~T28 
 前端卡走 FRONTEND.md 工程约定模式；T29+ 生产卡由用户实测驱动、架构侧
 直接实施或出卡给 Gemini，均已在本文件与 .workbuddy 留痕。
+
+---
+
+## 【v2.0.1 追加发版记录】（2026-10-18，v2.0.0 发版当日修复补丁）
+
+v2.0.0 发布后经用户实测连环暴露并修复 4 个问题（均一卡一存档）：
+
+1. **requirements.txt 编码崩溃**（9cae3c6）：中文注释在 GBK 代码页控制台
+   导致 pip UnicodeDecodeError——注释改纯 ASCII（教训：面向用户终端的
+   清单类文件一律纯 ASCII）；
+2. **演示脚本补系统代理红线**（d81b173）：系统代理开启时 httpx 跟随代理
+   劫持本机请求致 502——演示前必须关代理；
+3. **★ worker 去重集合 × SQLite rowid 复用边界 bug**（dbccfe6）：
+   `_completed_ids` 永久记忆已完成 id + 表无 AUTOINCREMENT 删最大 id 行
+   后 rowid 复用 → 重建同 id 任务被幂等静默跳过、永远 pending。修复：
+   submit_task 命中时回查 DB 放行 + delete_task 路由挂钩同步清理集合 +
+   2 个复现测试（test_13/14）；
+4. **压测脚本代理自愈 + 部署脚本括号崩溃**（1cd2989 / 518ba74）：
+   stress_test.py 预声明 NO_PROXY 本机直连；deploy_windows.bat if 块内
+   echo 文本含未转义圆括号致 cmd 解析崩溃——去括号。
+
+**基线：247 项测试全绿；15 份语料并发压测复跑 2 轮 15/15 通过
+（端到端 1.167s / 吞吐 12.85 任务/秒）。**
