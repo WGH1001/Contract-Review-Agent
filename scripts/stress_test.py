@@ -5,6 +5,7 @@
     python scripts/stress_test.py --base-url http://127.0.0.1:8000
 """
 import argparse
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,13 @@ import sqlite3
 import sys
 import time
 from typing import Any, Optional
+
+# T35 补丁：压测目标永远是本机服务，本机回环地址绝不走系统代理——
+# Windows 系统代理/VPN 开启时 httpx（trust_env）会把 127.0.0.1 的请求
+# 劫持给代理导致 502。这里预先声明 NO_PROXY（setdefault 不覆盖用户
+# 已有配置），使脚本在任何代理环境下都能直连本机。
+os.environ.setdefault('NO_PROXY', 'localhost,127.0.0.1')
+os.environ.setdefault('no_proxy', 'localhost,127.0.0.1')
 
 try:
     import httpx
