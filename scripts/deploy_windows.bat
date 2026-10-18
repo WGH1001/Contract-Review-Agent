@@ -69,7 +69,7 @@ if not exist "frontend\dist\index.html" (
 
 REM Support --check-only flag for non-blocking syntax/branch verification
 if /i "%~1"=="--check-only" (
-    echo [OK] Pre-flight deployment checks completed (--check-only mode).
+    echo [OK] Pre-flight deployment checks completed - check-only mode.
     exit /b 0
 )
 
