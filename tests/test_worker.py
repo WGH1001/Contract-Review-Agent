@@ -415,3 +415,58 @@ def test_worker_singleton_get_and_reset(worker_env):
     w3 = get_worker(session_factory=worker_env["SessionLocal"], max_workers=2)
     assert w3 is not w1
     reset_worker()
+
+# ── T35 边界修复：worker 去重集合 × SQLite rowid 复用 ────────────────
+
+def test_13_id_reuse_after_delete_allows_resubmission(worker_env):
+    """⑬ T35 复现用例：任务 done → 行被删除 → 新行复用同一 id 重新建档 →
+    submit_task 必须放行执行（修复前被内存 _completed_ids 静默跳过、永远 pending）。"""
+    SessionLocal = worker_env["SessionLocal"]
+    worker = worker_env["worker"]
+    contract_path = worker_env["contract_file"]
+
+    tid, tenant_id = _create_pending_task(SessionLocal, contract_path, title="第一轮任务")
+    worker.submit_task(task_id=tid, file_path=contract_path, tenant_db_id=tenant_id)
+    worker.wait_all(timeout=60)
+    with SessionLocal() as session:
+        assert session.query(ReviewTask).filter_by(id=tid).one().status == "done"
+
+    # 模拟 T30 删除任务行（ORM delete 触发级联删 findings，此时 SQLite rowid 空出）
+    with SessionLocal() as session:
+        row = session.get(ReviewTask, tid)
+        session.delete(row)
+        session.commit()
+
+    # 模拟 rowid 复用：新行显式插入同一 id（status='pending'）
+    with SessionLocal() as session:
+        reused = ReviewTask(
+            id=tid, title="复用 id 的第二轮任务", file_name="sample_contract.txt",
+            file_path=contract_path, mode="rules", status="pending",
+            tenant_id=tenant_id,
+        )
+        session.add(reused)
+        session.commit()
+
+    # 修复前：submit_task 命中 _completed_ids 直接 return → 永远 pending
+    worker.submit_task(task_id=tid, file_path=contract_path, tenant_db_id=tenant_id)
+    worker.wait_all(timeout=60)
+    with SessionLocal() as session:
+        assert session.query(ReviewTask).filter_by(id=tid).one().status == "done"
+
+
+def test_14_discard_task_records_clears_dedupe_set(worker_env):
+    """⑭ T35：discard_task_records 清理内存去重/进度集合（路由删除任务的挂钩）。"""
+    SessionLocal = worker_env["SessionLocal"]
+    worker = worker_env["worker"]
+    contract_path = worker_env["contract_file"]
+
+    tid, tenant_id = _create_pending_task(SessionLocal, contract_path, title="待清理任务")
+    worker.submit_task(task_id=tid, file_path=contract_path, tenant_db_id=tenant_id)
+    worker.wait_all(timeout=60)
+    assert tid in worker._completed_ids  # 前置：done 后进入"已完成"记忆集
+
+    worker.discard_task_records(tid)
+    assert tid not in worker._completed_ids
+    assert tid not in worker._in_flight
+    assert tid not in worker._max_progress
+

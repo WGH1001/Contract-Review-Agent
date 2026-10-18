@@ -579,6 +579,13 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         finally:
             session.close()
 
+        # T35：同步清理 worker 内存中的去重/进度集合——SQLite rowid 删除后
+        # 可复用，不清的话复用同 id 的新任务会被旧的"已完成"记忆静默跳过
+        try:
+            worker.discard_task_records(task_id)
+        except Exception:
+            pass  # 集合清理失败不影响删除主流程
+
         # 文件清理：仅删 uploads 目录内的文件（防种子/样本参照文件误删）
         removed_files: list[str] = []
         try:

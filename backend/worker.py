@@ -145,8 +145,18 @@ class TaskWorker:
         with self._lock:
             if self._shutdown:
                 return
-            if tid in self._in_flight or tid in self._completed_ids:
+            if tid in self._in_flight:
                 return
+            if tid in self._completed_ids:
+                # T35 边界修复（SQLite rowid 复用场景）：任务行被删除后，
+                # 新行可能复用同一 id 重新建档（status='pending'）。此时
+                # 旧的"已完成"记忆必须放行，否则新任务被幂等静默跳过、
+                # 永远 pending（实测：压测 DELETE 回收后复跑即复现）。
+                # 回查 DB：行存在且仍为 pending → 视为复用的新任务放行；
+                # 行不存在（重复提交已删任务）或已非 pending → 维持跳过。
+                if not self._reused_pending_row(tid):
+                    return
+                self._completed_ids.discard(tid)
             self._in_flight.add(tid)
             self._max_progress.setdefault(tid, 0)
 
@@ -173,6 +183,31 @@ class TaskWorker:
                 self._in_flight.discard(tid)
                 self._lock.notify_all()
             raise
+
+    def _reused_pending_row(self, task_id: int) -> bool:
+        """T35：检查 _completed_ids 命中的 id 是否为"删除后复用"的新 pending 行。"""
+        try:
+            session = self.session_factory()
+            try:
+                row = session.query(ReviewTask).filter_by(id=int(task_id)).first()
+                return row is not None and row.status == 'pending'
+            finally:
+                session.close()
+        except Exception:
+            return False
+
+    def discard_task_records(self, task_id: int) -> None:
+        """T35：任务行被删除时由路由层调用，同步清理内存去重/进度集合。
+
+        背景：SQLite rowid 删除后可复用，若不清理内存中的"已完成"记忆，
+        复用同 id 的新任务会被 submit_task 幂等静默跳过、永远 pending。
+        """
+        tid = int(task_id)
+        with self._lock:
+            self._completed_ids.discard(tid)
+            self._in_flight.discard(tid)
+            self._max_progress.pop(tid, None)
+            self._lock.notify_all()
 
     def submit_batch(self, specs: list[dict]) -> list[int]:
         """批量入队（T21 批量审查用）：specs 每项为 submit_task 的关键字参数
