@@ -442,9 +442,8 @@ docker compose up --build -d     # .env 参考 .env.example
    × glm 生成速度（~55 tok/s），非系统缺陷；已做 flash+thinking 256+
    限长+max_steps=2 优化，审查类任务可接受（后台队列+SSE 不阻塞界面）；
    后续可评估更长思考预算的分档策略；
-2. **fitz → pymupdf API 迁移**：PyMuPDF 已更名，`import fitz` 仍可用但
-   每次启动告警（涉及 core/parser.py、core/redline.py 及测试，约 10 行
-   纯改名，不影响功能），建议下个维护窗口处理；
+2. ~~**fitz → pymupdf API 迁移**~~：✅ **已完成**（2026-10-18，commit
+   4dd6aa2）——6 文件 42 处机械改名 + importorskip 特例，启动告警清零；处理；
 3. **app.py（V1.0 Streamlit 入口）**：保留于仓库根作为 V1.0 存档，
    非主入口，去留待产品决策；
 4. **偶发 LLM 网关超时**：上游偶发抖动可致单次问答失败，重试即恢复
@@ -480,3 +479,26 @@ v2.0.0 发布后经用户实测连环暴露并修复 4 个问题（均一卡一�
 
 **基线：247 项测试全绿；15 份语料并发压测复跑 2 轮 15/15 通过
 （端到端 1.167s / 吞吐 12.85 任务/秒）。**
+
+---
+
+## 【v2.0.1 后·容器化实测归档】（2026-10-19）
+
+用户本机完成 Docker Desktop 安装与容器化全链路实测（遗留清单最后一项闭环）：
+
+- **安装**：Docker Desktop（Per-user / WSL2 后端）；过程踩坑已归档——
+  `wsl --install` 403（VPN 劫持微软下载端点，关 VPN 解决）；
+  虚拟机平台未启用用 DISM 手动启用（`dism /online /enable-feature
+  /featurename:VirtualMachinePlatform`）；
+- **国内镜像加速**：Docker Desktop → Docker Engine JSON 加
+  `"registry-mirrors": ["https://docker.m.daocloud.io"]`（Docker Hub 国内
+  直连被墙，开 VPN 亦无效——Docker 拉取不走系统代理，镜像源是正解）；
+- **实测结果**：`docker compose up --build -d` 多阶段构建成功
+  （npm ci/build + pip install + 前端 dist 打包），单端口 8000 全栈运行；
+- **bat 第二坑归档**：`if (...)` 块内 echo 文本含未转义圆括号会被 cmd
+  提前闭合块（"此时不应有 ."）——echo 文本禁裸括号（518ba74）。
+
+**排期对照备注（诚实清单）**：W8 Day 17 排期的 PostgreSQL + Redis 编排
+**未启用**（compose 内有注释占位，SQLite 单容器按立项简化决策执行）；
+Day 19 的独立运维手册未成文（OpenAPI 文档由 /docs 内置承担）。
+均为有意简化，非缺陷；启用时机由业务需求决定。
