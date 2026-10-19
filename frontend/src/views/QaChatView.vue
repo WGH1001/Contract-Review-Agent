@@ -197,6 +197,37 @@ async function handleSendQuestion(question: string): Promise<void> {
   const getTarget = () => list.find((m) => m.id === placeholderId)
   let serverErrorHandled = false
 
+  // v2.0.5 打字机渲染：delta 文本先进缓冲队列，定时器逐字上屏——
+  // 后端整段单帧下发（reasoning_effort=low 后模型直接写全 answer 字段，
+  // 不再走强制流式分支）时也能保持逐字蹦的演示效果；done 帧后加速吐完。
+  let twQueue = ''
+  let twSpeed = 4
+  let twTimer: ReturnType<typeof setInterval> | null = null
+  const stopTypewriter = () => {
+    if (twTimer !== null) {
+      clearInterval(twTimer)
+      twTimer = null
+    }
+  }
+  const startTypewriter = () => {
+    if (twTimer !== null) return
+    twTimer = setInterval(() => {
+      const target = getTarget()
+      if (!target) {
+        stopTypewriter()
+        return
+      }
+      if (!twQueue) {
+        if (!target.streaming) stopTypewriter()
+        return
+      }
+      const take = twQueue.slice(0, twSpeed)
+      twQueue = twQueue.slice(take.length)
+      target.text += take
+      if (!twQueue && !target.streaming) stopTypewriter()
+    }, 25)
+  }
+
   try {
     await streamQaAsk(
       {
@@ -217,7 +248,8 @@ async function handleSendQuestion(question: string): Promise<void> {
           const target = getTarget()
           if (target) {
             target.loading = false
-            target.text += text
+            twQueue += text
+            startTypewriter()
           }
         },
         onDone(doneEvt) {
@@ -226,7 +258,11 @@ async function handleSendQuestion(question: string): Promise<void> {
           if (target) {
             target.loading = false
             target.streaming = false
-            target.text = doneEvt.answer || target.text
+            // 终帧对齐：把尚未上屏的剩余部分入队加速吐完，不直接整段覆盖
+            const finalAnswer = doneEvt.answer || target.text + twQueue
+            twQueue = finalAnswer.slice(target.text.length)
+            twSpeed = 10
+            startTypewriter()
             target.citations = doneEvt.citations || []
             target.steps = doneEvt.steps || target.steps || []
             target.cost = doneEvt.cost_estimate || 0
@@ -237,6 +273,8 @@ async function handleSendQuestion(question: string): Promise<void> {
         },
         onError({ detail }) {
           serverErrorHandled = true
+          stopTypewriter()
+          twQueue = ''
           const target = getTarget()
           if (target) {
             target.loading = false
@@ -249,6 +287,8 @@ async function handleSendQuestion(question: string): Promise<void> {
     )
   } catch (streamErr: unknown) {
     if (controller.signal.aborted || (streamErr instanceof Error && streamErr.name === 'AbortError')) {
+      stopTypewriter()
+      twQueue = ''
       const target = getTarget()
       if (target) {
         target.loading = false
@@ -265,6 +305,8 @@ async function handleSendQuestion(question: string): Promise<void> {
     }
 
     // ★ 降级兼容路径：流式异常时自动切换原同步 qaApi.ask 重试一次
+    stopTypewriter()
+    twQueue = ''
     ElMessage.warning('已切换兼容模式')
     const target = getTarget()
     if (target) {
@@ -284,7 +326,10 @@ async function handleSendQuestion(question: string): Promise<void> {
       if (fallbackTarget) {
         fallbackTarget.loading = false
         fallbackTarget.streaming = false
-        fallbackTarget.text = res.answer
+        // 兼容模式的同步答案同样走打字机，观感一致
+        twQueue = res.answer || ''
+        twSpeed = 10
+        startTypewriter()
         fallbackTarget.citations = res.citations || []
         fallbackTarget.steps = res.steps || []
         fallbackTarget.cost = res.cost_estimate || 0
@@ -304,6 +349,8 @@ async function handleSendQuestion(question: string): Promise<void> {
         '问答服务暂不可用，请检查后端模型网关配置'
       const fallbackTarget = getTarget()
       if (fallbackTarget) {
+        stopTypewriter()
+        twQueue = ''
         fallbackTarget.loading = false
         fallbackTarget.streaming = false
         fallbackTarget.isError = true
