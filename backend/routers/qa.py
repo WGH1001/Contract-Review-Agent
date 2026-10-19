@@ -193,7 +193,7 @@ def create_qa_router(session_factory) -> APIRouter:
                     client=None,
                     max_steps=max_steps,
                     tenant_id=tenant_code,
-                    max_answer_tokens=2000,
+                    max_answer_tokens=4000,
                 ):
                     payload_str = json.dumps(frame, ensure_ascii=False)
                     yield f"data: {payload_str}\n\n"

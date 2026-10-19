@@ -11,7 +11,9 @@ envs:
       flagship: glm-5.3-flash        # 统一使用极速 flash 模型，大幅提速语义审查与 ReAct 问答
       flash: glm-5.3-flash           # 全局定义提取、分类、轻量质检
     chat_options:                    # 附加请求参数（经网关透传）
-      thinking_budget: 256           # 思考预算从 1024 降为 256，兼顾推理质量与秒级响应
+      thinking:                      # glm-5.3-flash 强制思考型：effort 控思考强度
+        type: enabled                #   （v2.0.4：budget 参数实测被上游忽略，
+        effort: low                  #    effort low 思考量降约八成且延迟大降）
     pricing:                         # 元 / 千 token
       glm-5.3-flashx: {prompt: 0.02, completion: 0.06}
       glm-5.3-flash:  {prompt: 0.001, completion: 0.002}
@@ -25,7 +27,9 @@ envs:
       flagship: GLM-5.3-flash
       flash: GLM-5.3-flash
     chat_options:
-      thinking_budget: 256
+      thinking:
+        type: enabled
+        effort: low
     pricing:
       GLM-5.3-flashx: {prompt: 0.02, completion: 0.06}
       GLM-5.3-flash:  {prompt: 0.001, completion: 0.002}

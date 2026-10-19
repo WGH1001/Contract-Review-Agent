@@ -120,11 +120,19 @@ def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', m
 
 
 def _chat_with_retry(client, messages: list[dict], max_tokens: Optional[int] = None) -> tuple[object, Exception]:
-    """调用 client.chat，失败自动重试 1 次（对齐 llm_review 口径）。"""
+    """调用 client.chat，失败或空 content 自动重试 1 次（对齐 llm_review 口径）。
+
+    v2.0.4：空 content 视同失败——思考型模型（glm-5.3-flash 强制思考且
+    思考量不可控）可能烧穿 max_tokens 导致 content 为空、文本全在
+    reasoning_content 里被截断；重试一次通常即可恢复。
+    """
     last_err = None
     for _ in range(2):
         try:
             resp = _call_client_chat(client, messages, model_tier='flash', max_tokens=max_tokens)
+            if resp is not None and not str(getattr(resp, 'content', '') or '').strip():
+                last_err = RuntimeError('模型返回空 content（思考截断），已自动重试')
+                continue
             return resp, None
         except Exception as e:
             last_err = e
@@ -224,7 +232,7 @@ def run_legal_qa_stream(
     client=None,
     max_steps: int = 2,
     tenant_id: str = 'default',
-    max_answer_tokens: int = 2000,
+    max_answer_tokens: int = 4000,
 ) -> Iterator[dict]:
     """流式受控 ReAct 法务问答引擎（T32 主干）。
 

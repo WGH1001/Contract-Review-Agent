@@ -225,7 +225,8 @@ def test_01_stream_endpoint_step_deltas_done_sequence(qa_test_env, monkeypatch):
     assert done_data["prompt_tokens"] == 320
     assert done_data["completion_tokens"] == 105
     assert done_data["cost_estimate"] > 0
-    assert fake_llm.last_stream_max_tokens == 2000
+    # v2.0.4：max_answer_tokens 2000→4000（思考型模型 glm-5.3-flash 需预算余量）
+    assert fake_llm.last_stream_max_tokens == 4000
 
 
 def test_02_stream_citation_anti_hallucination(qa_test_env, monkeypatch):

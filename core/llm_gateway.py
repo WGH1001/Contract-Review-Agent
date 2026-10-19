@@ -40,6 +40,16 @@ def get_llm_client(env=None) -> 'LLMClient':
     return LLMClient(env_config, api_key)
 
 
+def _is_thinking_reject(e: Exception) -> bool:
+    """识别上游对 thinking 参数的 400 拒绝（错误码 1210 / 文案含 thinking）。
+
+    典型场景：私有化端点不支持某种 thinking 参数形状——此时网关自动去参
+    重试，保证「换部署形态只改配置」的承诺不被附加参数卡死。
+    """
+    msg = str(e)
+    return '1210' in msg or 'thinking' in msg.lower()
+
+
 class LLMClient:
     def __init__(self, env_config: dict, api_key: str):
         self.env_config = env_config
@@ -76,11 +86,23 @@ class LLMClient:
         return None
 
     def _build_extra_body(self) -> dict:
-        """构建配置驱动的附加请求参数（如 thinking_budget）。"""
+        """构建配置驱动的附加请求参数（thinking 思考控制等）。
+
+        支持两种配置格式：
+        - 新：chat_options.thinking 为 dict 直接透传（v2.0.4，如
+          {type: enabled, effort: low}——glm-5.3-flash 强制思考型，
+          effort low 控思考量；budget 参数实测被上游忽略）；
+        - 旧：chat_options.thinking_budget 映射为 {type: enabled, budget: N}
+          （历史兼容）。
+        """
         extra_body = {}
-        budget = self.chat_options.get('thinking_budget')
-        if budget:
-            extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
+        thinking = self.chat_options.get('thinking')
+        if isinstance(thinking, dict) and thinking:
+            extra_body['thinking'] = dict(thinking)
+        else:
+            budget = self.chat_options.get('thinking_budget')
+            if budget:
+                extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
         return extra_body
 
     def _calc_and_record_usage(self, model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
@@ -170,6 +192,10 @@ class LLMClient:
             except Exception as e:
                 if attempt == max_retries:
                     raise RuntimeError(f"API 请求失败重试耗尽: {e}")
+                # thinking 参数被上游拒绝（如私有化端点不支持 effort 形状）→
+                # 去掉 thinking 参数重试，业务不因附加参数被卡死
+                if _is_thinking_reject(e) and extra_body.get('thinking'):
+                    extra_body = {k: v for k, v in extra_body.items() if k != 'thinking'}
                 time.sleep(1)
 
         raise RuntimeError("不可达状态")
@@ -217,7 +243,10 @@ class LLMClient:
             )
         except TypeError:
             stream_iter = self.client.chat.completions.create(**base_kwargs)
-        except Exception:
+        except Exception as e:
+            # thinking 参数被上游拒绝 → 去掉 thinking 参数重试（保底直连）
+            if _is_thinking_reject(e) and base_kwargs.get('extra_body', {}).get('thinking'):
+                base_kwargs = {k: v for k, v in base_kwargs.items() if k != 'extra_body'}
             stream_iter = self.client.chat.completions.create(**base_kwargs)
 
         collected_chunks: list[str] = []
