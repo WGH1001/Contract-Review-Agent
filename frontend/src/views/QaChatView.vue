@@ -484,11 +484,6 @@ onUnmounted(() => {
         </div>
 
         <div class="toolbar-actions">
-          <el-radio-group v-model="effortMode" size="small" class="effort-switch" :disabled="sending">
-            <el-radio-button value="low">⚡ 极速</el-radio-button>
-            <el-radio-button value="high">⚖️ 均衡</el-radio-button>
-            <el-radio-button value="max">🧠 深度</el-radio-button>
-          </el-radio-group>
           <el-button
             size="small"
             type="primary"
@@ -509,7 +504,13 @@ onUnmounted(() => {
 
       <!-- 多轮消息与输入组件（撑满视口剩余高度） -->
       <div class="chat-body-holder">
-        <QaMessageList :messages="currentMessages" :preset-chips="PRESET_CHIPS" :sending="sending" @send="handleSendQuestion"/>
+        <QaMessageList
+          :messages="currentMessages"
+          :preset-chips="PRESET_CHIPS"
+          :sending="sending"
+          v-model:effort="effortMode"
+          @send="handleSendQuestion"
+        />
       </div>
     </div>
   </div>

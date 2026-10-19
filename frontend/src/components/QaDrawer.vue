@@ -256,14 +256,6 @@ defineExpose({
           <div class="hd-tools-hint">
             🛠 已挂载 ReAct 四大标准工具：法条检索 · 模板比对 · 敞口计算 · 部门记忆
           </div>
-          <div class="hd-effort">
-            <span class="effort-label">推理深度：</span>
-            <el-radio-group v-model="effortMode" size="small" :disabled="sending">
-              <el-radio-button value="low">⚡ 极速</el-radio-button>
-              <el-radio-button value="high">⚖️ 均衡</el-radio-button>
-              <el-radio-button value="max">🧠 深度</el-radio-button>
-            </el-radio-group>
-          </div>
         </div>
 
         <div class="hd-btns">
@@ -277,7 +269,12 @@ defineExpose({
       </div>
 
       <div class="qa-drawer-body">
-        <QaMessageList :messages="currentMessages" :sending="sending" @send="handleSendQuestion"/>
+        <QaMessageList
+          :messages="currentMessages"
+          :sending="sending"
+          v-model:effort="effortMode"
+          @send="handleSendQuestion"
+        />
       </div>
     </div>
   </div>
@@ -339,18 +336,6 @@ defineExpose({
   font-size: 11px;
   color: #cbd5e1;
   margin-top: 4px;
-}
-
-.hd-effort {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.effort-label {
-  font-size: 11px;
-  color: #cbd5e1;
 }
 
 .hd-btns {

@@ -65,7 +65,8 @@ function toggleObs(stepNo: number): void {
 
         <div class="action-line">
           <span class="st-act">🛠 {{ formatActionLabel(s.action) }}</span>
-          <span class="st-input">参数：{{ formatActionInput(s.action_input) }}</span>
+          <span v-if="s.action === 'finish'" class="st-input">✅ 分析完成，正文与引用见消息</span>
+          <span v-else class="st-input">参数：{{ formatActionInput(s.action_input) }}</span>
         </div>
 
         <div v-if="s.observation" class="st-obs">

@@ -9,6 +9,8 @@ const props = withDefaults(
     sending?: boolean
     presetChips?: string[]
     placeholder?: string
+    /** v2.0.6 传入时在输入区上方显示推理深度三档选择器（双向绑定） */
+    effort?: 'low' | 'high' | 'max'
   }>(),
   {
     sending: false,
@@ -20,11 +22,13 @@ const props = withDefaults(
       '对方单方解除权合理吗？',
     ],
     placeholder: '输入您的法务追问（Enter 发送，Shift + Enter 换行）…',
+    effort: undefined,
   },
 )
 
 const emit = defineEmits<{
   (e: 'send', text: string): void
+  (e: 'update:effort', value: 'low' | 'high' | 'max'): void
 }>()
 
 const inputText = ref<string>('')
@@ -164,6 +168,21 @@ defineExpose({
         >
           {{ chip }}
         </span>
+      </div>
+
+      <!-- v2.0.6 推理深度三档选择器：父组件传入 effort 时显示（对话框旁切换） -->
+      <div v-if="effort" class="chat-options-row" :class="{ 'is-disabled': sending }">
+        <span class="effort-label">推理深度：</span>
+        <el-radio-group
+          :model-value="effort"
+          size="small"
+          :disabled="sending"
+          @update:model-value="emit('update:effort', $event as 'low' | 'high' | 'max')"
+        >
+          <el-radio-button value="low">⚡ 极速</el-radio-button>
+          <el-radio-button value="high">⚖️ 均衡</el-radio-button>
+          <el-radio-button value="max">🧠 深度</el-radio-button>
+        </el-radio-group>
       </div>
 
       <div class="chat-input-area">
@@ -355,6 +374,22 @@ defineExpose({
   background: #ffffff;
   border-top: 1px solid var(--line);
   padding: 10px 14px 12px;
+}
+
+.chat-options-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chat-options-row.is-disabled {
+  opacity: 0.6;
+}
+
+.effort-label {
+  font-size: 12px;
+  color: #64748b;
 }
 
 .qa-chips {
