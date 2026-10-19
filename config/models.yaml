@@ -15,9 +15,8 @@ envs:
                                      #   （thinking.budget/effort 均被上游忽略，
                                      #    思考可烧穿 max_tokens 致 content 为空），
                                      #    实测 reasoning_effort=low 直出完整答案
-    pricing:                         # 元 / 千 token
-      glm-5.3-flashx: {prompt: 0.02, completion: 0.06}
-      glm-5.3-flash:  {prompt: 0.001, completion: 0.002}
+    pricing:                         # 元 / 千 token（智谱官网价：输入 0.8 / 输出 2.8 元每百万）
+      glm-5.3-flash:  {prompt: 0.0008, completion: 0.0028}
 
   # 生产环境：公司内网 AI 代理网关（OpenAI 兼容协议，GLM 全系 + DeepSeek/Kimi）
   prod:
