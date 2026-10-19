@@ -26,6 +26,7 @@ from backend import worker as worker_mod
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask, RuleConfig, Tenant, User
+from backend.pathing import resolve_task_file_path
 from backend.schemas import (
     FINDING_STATUSES,
     TASK_MODES,
@@ -499,12 +500,18 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     status_code=422,
                     detail=f"仅失败（failed）任务可重试，当前状态为 {task.status}",
                 )
-            if not Path(task.file_path).exists():
+            resolved = resolve_task_file_path(task.file_path)
+            if not resolved.is_file():
                 raise HTTPException(
                     status_code=422,
                     detail=(f"源文件已不存在（{task.file_path}），无法重试；"
                             "请删除该记录后重新上传"),
                 )
+            if not Path(task.file_path).is_file():
+                # 跨运行时自愈：原绝对路径在本运行时不可达（./data 卷共享），
+                # 改写为本地可达路径后再入队（同一文件，内容不变），
+                # worker 按 file_path 解析读取。
+                task.file_path = str(resolved)
             if mode is not None:
                 task.mode = mode
             task.status = 'pending'

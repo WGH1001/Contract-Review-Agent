@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask
+from backend.pathing import resolve_task_file_path
 from backend.schemas import QARequest, QAResponseOut
 from core import parser
 from core.interfaces import Finding, ReviewResult
@@ -23,11 +24,13 @@ _SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
 
 
 def _resolve_task_file_path(raw_path: str) -> Path:
-    """将数据库中的 file_path 解析为本地 Path（兼容绝对路径与相对项目根路径）。"""
-    p = Path(raw_path or '')
-    if p.is_absolute():
-        return p
-    return _ROUTER_ROOT / p
+    """将数据库中的 file_path 解析为本地 Path（跨运行时可移植）。
+
+    v2.0.2：委托 backend/pathing.py 共享实现——绝对路径在本运行时不可达时
+    按文件名到 data/uploads/ 兜底（容器/宿主机共用 enterprise.db 与上传卷，
+    仅存的路径串不同），修复跨环境问答 400"源文件不可读或已被清理"。
+    """
+    return resolve_task_file_path(raw_path)
 
 
 def create_qa_router(session_factory) -> APIRouter:
