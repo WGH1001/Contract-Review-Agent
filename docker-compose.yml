@@ -25,6 +25,8 @@ services:
     volumes:
       # 持久化数据库台账（enterprise.db）、上传合同原件（uploads/）与 OCR 识别缓存（*.ocr.txt）
       - ./data:/app/data
+      # 模型网关配置挂载（T43）：改 models.yaml 即时生效（网关每次调用重读配置），无需重建镜像
+      - ./config:/app/config:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 30s

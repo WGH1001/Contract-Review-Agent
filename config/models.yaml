@@ -19,16 +19,15 @@ envs:
       glm-5.3-flashx: {prompt: 0.02, completion: 0.06}
       glm-5.3-flash:  {prompt: 0.001, completion: 0.002}
 
-  # 生产环境：公司内网私有化模型（GLM-5.2/5.3，OpenAI 兼容接口）
+  # 生产环境：公司内网 AI 代理网关（OpenAI 兼容协议，GLM 全系 + DeepSeek/Kimi）
   prod:
     provider: private
-    base_url: http://私有化部署地址:8000/v1
+    base_url: http://10.0.2.81:3000/v1
     api_key_env: PRIVATE_API_KEY
     models:
-      flagship: GLM-5.3-flash
-      flash: GLM-5.3-flash
+      flagship: GLM-5.3-Flash
+      flash: GLM-5.3-Flash
     chat_options:
       reasoning_effort: low
-    pricing:
-      GLM-5.3-flashx: {prompt: 0.02, completion: 0.06}
-      GLM-5.3-flash:  {prompt: 0.001, completion: 0.002}
+    pricing:                           # 元 / 千 token（网关定价：输入 0.8 / 输出 2.8 元每百万）
+      GLM-5.3-Flash:  {prompt: 0.0008, completion: 0.0028}
