@@ -7,6 +7,18 @@
 
 ---
 
+> ══ **当前状态横幅（2026-10-19 更新）：V2.0.6 已发版** ══
+>
+> - 后端 **256 项 pytest 全绿**（V1.0 的 88 项零回归）+ 前端 vue-tsc / build 零错误；
+> - **Docker 容器化生产可用**（healthy + 鉴权链 + 七动线全功能体检通过）；
+> - **15 份语料并发压测 15/15**（端到端 ~1.2s / 吞吐 ~13 任务/秒）；
+> - 问答新增**推理深度三档切换**（⚡极速 15s / ⚖️均衡 33s / 🧠深度 205s 详尽模式）；
+> - **文档导读**：一~五章为规划期存档（20 张任务卡已全部执行完毕，实际执行差异
+>   见文末「收官记录 · 已知问题」）；第六章起为收官记录与 v2.0.x 发版档案；
+>   文末**「后续升级任务卡 T40~T43」为待派发任务卡**（发 Gemini 用，规格全内嵌）。
+
+---
+
 ## 一、为什么要从 V1.0 升级到 V2.0（痛点与立项依据）
 
 V1.0 MVP 已完成确定性红线（15条）+ LLM 语义审查 + quote 逐字溯源闭环（88 项测试全绿，盲测人工复核有效率 94.8%）。但在正式上线与商业化交付前，V1.0 存在以下 **6 个必须攻克的工程与算法瓶颈**：
@@ -282,6 +294,11 @@ def apply_feedback(findings: list[Finding], db_path: str = None,
 
 ## 五、四周开发排期与任务卡拆解（W5~W8，共 20 工作日 / 160 工时）
 
+> ✅ **规划期存档**：T14~T33 共 20 张任务卡已全部执行完毕（见文末「V2.0 全线
+> 收官记录」总战报）。与规划的两处有意差异：W8 Day 17 的 PostgreSQL + Redis
+> 编排按立项简化决策未启用（任务卡 T40/T41 已就绪待派发）；Day 19 独立运维
+> 手册未成文（由 /docs 内置承担）。以下原文保留作历史对照。
+
 ### 第一周（W5）：Agent 大脑进化与深度文档工程（内核层，40 工时）
 - **Day 1（8h）· 任务卡 T14**：实现 `core/preprocessor.py`（上市公司公告头尾剥离器 + 可选 OCR 兜底接口），在盲测集 #11/#58 样本上验证误报消除，编写 `tests/test_preprocessor.py`（≥8 个用例）。
 - **Day 2（8h）· 任务卡 T15**：构建 `data/knowledge/statutes.json`（《民法典》合同编 60 条核心法条）与 3 份标准合同模板；实现 `core/rag.py`（法规检索 + 模板条款级 Diff），编写 `tests/test_rag_and_diff.py`（≥10 个用例）。
@@ -355,7 +372,12 @@ npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
 
 ---
 
-## 【W8 待办锁定】任务卡 T32 · 法务问答流式输出（SSE 逐字打印体验）
+## 【W8-T32 实施记录】任务卡 T32 · 法务问答流式输出（✅ 已落地）
+
+> 状态更新（2026-10-19）：本卡已于 W8 收官前实现并交付（POST
+> `/api/qa/ask/stream` SSE 协议 + 前端 fetch/ReadableStream 渲染）；
+> 后续 v2.0.5 打字机渲染与 v2.0.6 三档推理深度切换均在本机制上迭代。
+> 以下为规划期原文存档：
 
 背景：实测 glm-5.3-flash 生成速度约 55 tok/s，QA 最终作答 2500+ 字需
 60~110s 生成 + 2~3 次串行调用，总延迟 3~5 分钟。T31 已落地"作答限长
@@ -438,10 +460,10 @@ docker compose up --build -d     # .env 参考 .env.example
 
 ## 四、已知问题与遗留（按优先级）
 
-1. **AI 语义审查（LLM 模式）耗时较长**：根因是串行大模型调用 × 长上下文
-   × glm 生成速度（~55 tok/s），非系统缺陷；已做 flash+thinking 256+
-   限长+max_steps=2 优化，审查类任务可接受（后台队列+SSE 不阻塞界面）；
-   后续可评估更长思考预算的分档策略；
+1. **AI 语义审查（LLM 模式）耗时较长**：根因是串行大模型调用 × 长上下文，
+   非系统缺陷。v2.0.4 已定位根因（glm-5.3-flash 强制思考型、思考量不可控）
+   并以 `reasoning_effort` 档位接管（问答 16s 级；审查走后台队列 + SSE，
+   不阻塞界面）。三个思考档位的量化对比见 v2.0.6 发版记录；
 2. ~~**fitz → pymupdf API 迁移**~~：✅ **已完成**（2026-10-18，commit
    4dd6aa2）——6 文件 42 处机械改名 + importorskip 特例，启动告警清零；处理；
 3. **app.py（V1.0 Streamlit 入口）**：保留于仓库根作为 V1.0 存档，
@@ -502,3 +524,114 @@ v2.0.0 发布后经用户实测连环暴露并修复 4 个问题（均一卡一�
 **未启用**（compose 内有注释占位，SQLite 单容器按立项简化决策执行）；
 Day 19 的独立运维手册未成文（OpenAPI 文档由 /docs 内置承担）。
 均为有意简化，非缺陷；启用时机由业务需求决定。
+
+---
+
+## 【v2.0.2 ~ v2.0.6 追加发版记录】（2026-10-19，容器实测驱动 6 连修）
+
+当日容器化实测驱动连环修复与一个特性（均一卡一存档，全部已固化进镜像）：
+
+- **v2.0.2**（6ec7f45）：`backend/pathing.py` 跨运行时源文件路径可移植——
+  绝对路径在本运行时不可达时按文件名到 `data/uploads/` 兜底（容器/宿主机
+  共用同一 enterprise.db 与上传卷，仅存的路径串不同），修容器内宿主机任务
+  的法务问答 / 报告导出 / 失败重试 400「源文件不可读」；
+- **v2.0.3**（7585a83）：大盘图表页内切换部门后空白——模板 `v-if` 骨架屏
+  切换销毁重建图表容器 DOM × ECharts `init` 只执行一次的判断 = 旧实例绑在
+  已脱钩节点上画图；修复 = renderCharts 脱钩检测（isDisposed/getDom 比对）
+  dispose 重建。【前端通则：v-if 骨架屏 × ECharts init-once 必踩脱钩坑】
+- **v2.0.4**（648fa1d + 4eb3a04 + ffa5ae4）：法务问答偶发空答案。根因 =
+  glm-5.3-flash 为**强制思考型模型**（`thinking:{type:disabled}` 直接 400
+  「该模型始终思考」；budget/effort 参数均被上游静默忽略，思考量不可控），
+  烧穿 max_tokens 时 content 为空（finish=length）→ JSON 解析失败 → 兜底
+  返回空答案。真参数 = OpenAI 风格 `reasoning_effort`（low 档思考归零直出
+  完整答案，QA 延迟 80~149s → 16s）。修复：4000 输出预算 + 空 content 视同
+  失败自动重试 + 兜底分支协议原文防泄漏（_salvage_answer_from_json）+
+  `_build_extra_body` 改 chat_options 通用透传 + 网关 400 自动去参重试；
+- **v2.0.5**（c7c2573）：问答打字机渲染——reasoning_effort=low 后模型直接
+  写全 answer 字段走「整段单帧下发」分支，逐字效果消失；QaChatView 改缓冲
+  队列 + 25ms 定时器逐字上屏（done 帧后加速），错误/中断/降级全路径收尾；
+- **v2.0.6**（0325ab6 + fdecb25 + 977cd8b）：问答**推理深度三档切换**
+  ⚡极速 / ⚖️均衡 / 🧠深度——上游合法值实测仅 **low/high/max（无 medium）**，
+  联动输出预算 4000/6000/12000 + high 档系统提示词解锁 1500 字详尽口径；
+  `_parse_json_object` 兼容深思考档「多个连排 JSON 对象」（JSONDecoder
+  raw_decode 取首个完整对象）。
+
+**基线：256 项测试全绿（252 零回归 + 4 新测试）；三档 live 实测
+low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄漏。**
+
+---
+
+## 【后续升级任务卡 T40 ~ T43】（待派发 · 发 Gemini 用，规格全内嵌）
+
+> 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
+> 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
+> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 256 项测试零回归。**
+
+### 任务卡 T40 · PostgreSQL 16 生产级切换（上线部署前执行）
+
+- **目标**：SQLite WAL → PostgreSQL 16，支撑多进程部署与更高并发写入；
+- **改动文件**：`requirements.txt`（+`psycopg2-binary==2.9.9`）；
+  `docker-compose.yml`（取消 postgres 服务注释块并设 app 依赖
+  `depends_on: postgres: condition: service_healthy`）；`backend/database.py`
+  （PG 连接池参数 `pool_pre_ping=True, pool_recycle=3600`）；新增
+  `scripts/migrate_sqlite_to_pg.py`（enterprise.db → PG 一次性迁移：6 张表
+  按外键顺序导出导入 + 自增序列按 max(id) 校正，幂等可重跑）；
+  `.env.example`（DATABASE_URL 双示例）；
+- **规格要点**：DATABASE_URL 已由环境变量驱动，切
+  `postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review`
+  即完成切换；models.py 各列类型核对 PG 兼容性（JSON/DateTime/Boolean）；
+  测试仍用 sqlite 内存库，不受影响；
+- **验收线**：256 项测试全绿 + 迁移脚本往返校验（逐表行数一致 + 抽样字段
+  比对）+ compose 双容器拉起后七动线全链路体检通过；
+- **前置**：无（compose 已预留注释占位）。
+
+### 任务卡 T41 · Redis 任务队列与热点缓存（多 worker 横向扩容时执行）
+
+- **目标**：进程内任务队列 → Redis 跨进程队列（多 worker 实例并发消费）；
+  大盘 stats 加 60s 热点缓存降低 DB 压力；
+- **改动文件**：`requirements.txt`（+`redis==5.*`）；`backend/worker.py`
+  （队列后端抽象：环境变量 `REDIS_URL` 存在时走 Redis List + 轮询消费者，
+  **缺省回退进程内 queue.Queue——保持零依赖可跑**；去重集合同步迁 Redis
+  SET）；`backend/routers/dashboard.py`（stats 按租户维度 key 加 TTL 缓存）；
+  `docker-compose.yml`（+`redis:7-alpine` 服务）；
+- **规格要点**：**无 Redis 环境时行为必须与现状完全一致**（256 项测试在
+  无 Redis 环境全绿是硬性验收）；任务幂等语义不回归；SSE 进度广播暂留
+  进程内（单 worker 部署形态够用，跨实例广播列入 T44 候选）；
+- **验收线**：256 项测试全绿 + 双 worker 进程并发消费同一 Redis 队列无重复
+  消费 + 压测复跑 15/15 + 缓存命中路径可观测（日志标记）；
+- **前置**：无（独立于 T40，可并行）。
+
+### 任务卡 T42 · 生产安全三件套（对外上线前必做）
+
+- **目标**：演示级鉴权 → 生产级（当前登录为用户名即身份的演示模式）；
+- **改动文件**：`requirements.txt`（+`bcrypt==4.*`）；`backend/models.py`
+  （User 表加 `password_hash` 可空列）；`backend/auth.py`（登录时 bcrypt
+  校验；`AUTH_SECRET` 无环境变量时启动打印强警告并要求 DEBUG 显式开启）；
+  `backend/routers/auth.py`（密码设置/修改接口 + 首次登录强制改密提示）；
+  新增 `scripts/reset_password.py`（运维改密工具）；
+- **规格要点**：password_hash 为空的存量演示账号保持兼容（空值 = 演示
+  免密模式，生产环境由脚本批量置密）；AUTH_SECRET 的 dev 默认值仅允许
+  DEBUG=1 时启用；specialist/admin 演示密码上线前必须改；
+- **验收线**：256 项测试全绿 + 新增 ≥4 项密码测试（哈希设置/正确校验/
+  错误密码 401/空值兼容）；
+- **前置**：无（独立）。
+
+### 任务卡 T43 · 公司 MaaS 对接（等正式账号，改动≈0）
+
+- **目标**：模型出口从智谱开放平台切公司私有化 MaaS（models.yaml 已预留
+  prod env）；
+- **改动文件**：仅 `config/models.yaml`——prod env 的 base_url / 模型名 /
+  api_key_env 按 MaaS 提供值填写，`default_env` 切 `prod`；
+- **规格要点**：网关已有「thinking/reasoning_effort 参数被 400 拒自动去参
+  重试」兜底（v2.0.4/v2.0.6），MaaS 网关若不支持某参数业务自动降级不卡死；
+  对接后先跑三档各 1 轮验证参数兼容性；ZHIPU_API_KEY 与 PRIVATE_API_KEY
+  双 env 并存可随时回切；
+- **验收线**：MaaS 连通后 low/high/max 三档各实测 1 轮（答案完整、引用
+  正常、无 400）+ llm 模式审查 1 份全链路通过；
+- **前置**：**正式环境 MaaS 账号与内网地址发放**（当前开发机不可达）。
+
+---
+
+**任务卡维护备注**：T40/T41/T42/T43 互相独立可任意排序；建议执行顺序
+T42（安全，上线前必做）→ T40（PG，随部署）→ T41（Redis，随扩容）→
+T43（MaaS，随账号）。新完成时在本节标注状态并同步冷启动口令速览。
