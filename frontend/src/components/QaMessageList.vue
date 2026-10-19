@@ -159,7 +159,11 @@ defineExpose({
 
     <!-- 底部输入区：5 预设 qa-chip + textarea + 发送按钮 -->
     <div class="chat-footer">
-      <div v-if="presetChips && presetChips.length > 0" class="qa-chips">
+      <!-- 快捷问题：仅在对话尚未开始（无用户消息）时展示，开始后自动收起 -->
+      <div
+        v-if="presetChips && presetChips.length > 0 && !messages.some((m) => m.role === 'user')"
+        class="qa-chips"
+      >
         <span
           v-for="chip in presetChips"
           :key="chip"

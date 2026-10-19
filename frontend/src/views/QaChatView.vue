@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { qaApi, tasksApi } from '@/api'
 import { streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
-import type { QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
+import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import QaMessageList from '@/components/QaMessageList.vue'
@@ -137,6 +137,18 @@ async function renameSession(meta: QaSessionMeta): Promise<void> {
   }
 }
 
+function buildSmartChips(findings: FindingOut[]): string[] {
+  // 基于真实审查发现生成「贴身」快捷问题：高危发现 → 具体追问；不足补通用兜底
+  const chips: string[] = []
+  const highs = findings.filter((f) => f.severity === 'high')
+  for (const f of highs.slice(0, 3)) {
+    chips.push(f.clause_no ? `${f.clause_no}的${f.rule_name}风险怎么处理？` : `${f.rule_name}风险怎么处理？`)
+  }
+  if (chips.length < 4) chips.push('逐条比对标准模板差异')
+  if (chips.length < 5) chips.push('帮我把整体违约敞口算一下')
+  return chips.slice(0, 5)
+}
+
 async function persistSessionFor(taskId: number, finalAnswer: string): Promise<void> {
   try {
     const bucket = sessionMap.value[taskId] || []
@@ -166,6 +178,8 @@ const PRESET_CHIPS: string[] = [
   '这份合同最危险的三处是？',
   '对方单方解除权合理吗？',
 ]
+// 快捷问题随选中合同动态生成（基于真实审查发现；详情拉取失败回退通用问题）
+const smartChips = ref<string[]>([...PRESET_CHIPS])
 
 function abortActiveStream(): void {
   if (activeAbortController) {
@@ -540,6 +554,20 @@ watch(sessionsScope, () => {
   void refreshSessions()
 })
 
+// 快捷问题随选中合同动态生成（基于真实审查发现；失败回退通用问题）
+watch(selectedTaskId, async (tid) => {
+  if (tid == null) {
+    smartChips.value = [...PRESET_CHIPS]
+    return
+  }
+  try {
+    const detail = await tasksApi.detail(tid)
+    smartChips.value = buildSmartChips(detail.findings || [])
+  } catch {
+    smartChips.value = [...PRESET_CHIPS]
+  }
+})
+
 onUnmounted(() => {
   abortActiveStream()
 })
@@ -690,7 +718,7 @@ onUnmounted(() => {
       <div class="chat-body-holder">
         <QaMessageList
           :messages="currentMessages"
-          :preset-chips="PRESET_CHIPS"
+          :preset-chips="smartChips"
           :sending="sending"
           v-model:effort="effortMode"
           @send="handleSendQuestion"
