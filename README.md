@@ -1,43 +1,103 @@
-# Contract-Review-Agent
+# Contract-Review-Agent · 企业级 AI 合同风险审查系统
 
-第三方合同风险审查 Agent —— 数据零依赖、开箱即用的企业法务 AI 初审工具。
+> 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
+> 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-核心机制：**红线判断由确定性规则引擎完成（零 token、可复现），大模型只负责条款语义抽取与修改建议生成，且每条结论必须通过原文 quote 溯源校验。**
+**V2.0.6 · 257 项自动化测试全绿 · Docker 一键部署 · 单端口全栈**
 
-## 架构（五层）
+---
+
+## ✨ 核心特性
+
+| 能力 | 说明 |
+|---|---|
+| 🔍 **双引擎审查** | 确定性规则引擎（15 条可配置红线，零 token、可复现、秒级）+ LLM 语义审查（条款抽取 + 修改建议），每条结论必须通过原文 quote 溯源校验 |
+| 📝 **原生批注回写** | 审查结果一键回写：Word 原生 OOXML 批注气泡 + PDF 高亮批注副本（Redline），独立报告 docx / CSV 明细同步导出 |
+| 💬 **受控 ReAct 法务问答** | 四大标准工具（法条检索 · 模板比对 · 敞口计算 · 部门记忆）+ 三层答案兜底 + 引用防幻觉校验，推理链全程可视 |
+| 🎚️ **三档推理深度** | ⚡ 极速（2 轮工具/15s）· ⚖️ 均衡（3 轮/33s）· 🧠 深度（3 轮/12000 token 预算/1500 字详尽口径），档位联动 Token 预算与工具轮次 |
+| 🏢 **多租户隔离** | 部门级红线配置、误报记忆、台账数据互相隔离；角色双级（法务专员 / 管理员）+ 全自动审计日志 |
+| 🧠 **误报记忆（越用越准）** | 人工标记"误报/确认"沉淀为部门记忆，同类条款（规则 + 文本相似度 ≥85%）后续自动抑制 |
+| 📄 **扫描件 OCR** | 图片版 PDF 自动文字识别，纯扫描合同也能审，识别结果缓存复用 |
+| ⚡ **实时体验** | SSE 服务器推送：审查进度逐节点点亮、问答逐字流式输出，非模拟动画 |
+| 📊 **实时大盘** | 24 项统计指标真实聚合自审查台账：任务量、风险分布、人机提效对比、部门切换联动 |
+
+## 🏗 架构（五层）
 
 ```
-⑤ 应用层      Streamlit 审查工作台 / Word 报告导出 / 规则管理
-④ Agent层     单 Agent 多角色状态机（orchestrator）：解析→切分→规则→LLM→质检→报告
-③ 确定性引擎   规则引擎（15条红线）· 金额一致性校验
-② 模型网关     llm_gateway（配置驱动，demo=云端API / prod=私有化，一键切换）
-① 数据层      config/rules.yaml · 法规库 · 审查历史 · 评测集
+⑤ 应用层   Vue3 + TypeScript + Element Plus 九模块前端（Vite 构建）
+④ 服务层   FastAPI 异步后端 · 后台任务队列 Worker · SSE 实时推送 · JWT 鉴权 · 审计
+③ 引擎层   规则引擎（15 条红线）· ReAct 循环 + 四工具 · 溯源校验 · Redline 批注 · OCR
+② 网关层   llm_gateway 配置驱动：demo=智谱云端 / prod=内网私有化，一键切换
+① 数据层   SQLAlchemy（SQLite WAL，PostgreSQL 就绪）· 法条知识库 · 标准模板库 · 反馈记忆
 ```
 
-## 模块与分工
+**模型网关是业务与模型间的唯一隔断层**：换部署形态只改 `config/models.yaml`，
+业务代码零改动；不支持的模型参数自动去参重试。
 
-| 模块 | 文件 | 状态 | 实现方 |
-|---|---|---|---|
-| 共享数据结构 | `core/interfaces.py` | ✅ 已定稿 | — |
-| 文档解析 | `core/parser.py` | 🔲 stub | Gemini-Flash (T1) |
-| 条款切分 | `core/splitter.py` | 🔲 stub | Gemini-Pro (T2) |
-| 规则引擎 | `core/rule_engine.py` | 🔲 stub | Gemini-Pro (T3) |
-| 模型网关 | `core/llm_gateway.py` | 🔲 stub | Gemini-Flash (T5) |
-| 溯源校验 | `core/quote_verifier.py` | 🔲 stub | Gemini-Pro (T6) |
-| 状态机主循环 | `core/orchestrator.py` | 🔲 stub | Gemini-Pro (T4) |
+## 🚀 快速开始
 
-stub 文件内的 docstring 与注释即实现规格，**接口签名不得修改**。
+### 方式 A · Docker（推荐，一条命令）
 
-## 快速开始
+```bash
+docker compose up --build -d
+# 浏览器打开 http://127.0.0.1:8000
+```
+
+### 方式 B · 本地开发
 
 ```bash
 pip install -r requirements.txt
-python -m pytest tests/ -v        # 跑测试
-python run_review.py <合同文件>    # 命令行审查（T4 完成后可用）
-streamlit run app.py              # Web 工作台（W3）
+cd frontend && npm ci && npm run build && cd ..
+python -m uvicorn backend.main:app --port 8000
+# 浏览器打开 http://127.0.0.1:8000
 ```
 
-## 排期
+**演示账号**：法务专员 `specialist / 123456` · 管理员 `admin / admin123`
+**API 文档**：`http://127.0.0.1:8000/docs`（OpenAPI 自动生成）
 
-W1 确定性链路 → W2 LLM 接入与防幻觉 → W3 工作台 → W4 评测回归与上架。
-KPI 三板斧：15 份盲测 100% 出报告 / 单份 <60s 且 <0.15 元 / 15 条红线召回率 ≥90%。
+### 环境变量
+
+| 变量 | 说明 |
+|---|---|
+| `ZHIPU_API_KEY` | 智谱开放平台 Key（demo 环境，问答与 LLM 审查需真实调用） |
+| `PRIVATE_API_KEY` | 内网私有化模型 Key（prod 环境，预留） |
+
+## 🧪 测试与质量
+
+```bash
+.venv\Scripts\python -m pytest tests/ -q     # 257 项测试全绿
+cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
+```
+
+- 15 份合同语料并发压测：端到端 ~1.2s / 吞吐 ~13 任务/秒
+- V1.0 的 88 项基线测试全程零回归
+- 已知边界与踩坑记录：见 `HANDOVER_V2.md`「已知问题」与各发版记录
+
+## 📂 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.x 发版档案、待派发任务卡 T40~T43 |
+| `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
+| `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
+| `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |
+| `docs/演示前准备与答问手册.md` | 概念速查、高频问答、应急预案 |
+| `AGENTS.md` / `CLAUDE.md` | AI 协作接入指引（新 Agent 零口令进场） |
+
+## 🗺 路线图（任务卡已就绪，见 HANDOVER_V2 文末）
+
+- **T42** 生产安全三件套（bcrypt / AUTH_SECRET / 演示账号改密）— 上线前必做
+- **T40** PostgreSQL 16 切换（迁移脚本 + 双容器编排）— 随生产部署
+- **T41** Redis 任务队列与热点缓存（无 Redis 自动回退现状）— 随横向扩容
+- **T43** 公司 MaaS 对接（改 models.yaml 三行）— 等正式账号
+
+## 🤝 协作模式
+
+本项目采用 **AI 辅助开发**工程方法：架构/验收 AI（定桩、任务卡、回归把关）
++ 实现 AI（按任务卡编码）+ 人类工程师（需求定义、真实场景实测驱动迭代）。
+一卡一存档（一卡一 commit），全部决策与踩坑沉淀在 `HANDOVER_V2.md` 与
+`.workbuddy/` 记忆层。
+
+---
+
+*Docker · FastAPI · Vue3 · TypeScript · SQLAlchemy · ECharts · 智谱 glm-5.3-flash（可切换私有化模型）*
