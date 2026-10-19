@@ -109,6 +109,33 @@ def _parse_json_object(raw_text: str) -> dict:
     return obj
 
 
+def _salvage_answer_from_json(raw: str) -> str:
+    """从残缺/不合法的 ReAct JSON 原文中尽力捞 answer 字段（捞不到返回空串）。
+
+    场景：低思考档偶发未转义引号或截断导致 json 解析失败，但 answer 字段
+    本身可读——宁可给残缺正文也不把协议原文漏给用户。
+    """
+    import json as _json
+    import re as _re
+    text = (raw or '').strip()
+    if not text.startswith('{'):
+        return ''
+    try:
+        obj = _json.loads(text)
+        return str(obj.get('answer') or '').strip()
+    except Exception:
+        pass
+    match = _re.search(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)', text)
+    if match:
+        return (match.group(1)
+                .replace('\\\\', '\u0001')
+                .replace('\\"', '"')
+                .replace('\\n', '\n')
+                .replace('\u0001', '\\')
+                ).strip()
+    return ''
+
+
 def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', max_tokens: Optional[int] = None):
     """兼容调用 client.chat（若 FakeClient 不接受 max_tokens 关键字参数则自动回退）。"""
     if max_tokens is not None:
@@ -385,6 +412,12 @@ def run_legal_qa_stream(
             parsed = _parse_json_object(resp.content)
         except Exception:
             ans_text = (resp.content or '').strip()
+            # v2.0.4：低思考档偶发残缺/未闭合 JSON——兜底前先尽力捞出 answer
+            # 字段，避免把 ReAct 协议原文（{"thought":...）当正文漏给用户
+            if ans_text.startswith('{'):
+                salvaged = _salvage_answer_from_json(ans_text)
+                if salvaged:
+                    ans_text = salvaged
             finish_step = ReActStep(
                 step_no=step_no,
                 thought='直接给出法务分析结论',
