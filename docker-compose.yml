@@ -19,6 +19,7 @@ services:
     #   - .env
     environment:
       - ZHIPU_API_KEY=${ZHIPU_API_KEY:-}
+      - PRIVATE_API_KEY=${PRIVATE_API_KEY:-}
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-contract-review-agent}
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/enterprise.db}
     volumes:
