@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { qaApi } from '@/api'
 import { streamQaAsk } from '@/api/qaStream'
+import { qaSessionsApi } from '@/api/qaSessions'
 import type { QaMessage } from '@/api/types'
 import QaMessageList from './QaMessageList.vue'
 
@@ -24,6 +25,65 @@ let activeAbortController: AbortController | null = null
 
 // 按 taskId 缓存多轮会话状态（切换或关闭重开抽屉不丢失记录）
 const sessionMap = ref<Record<number, QaMessage[]>>({})
+// T44：当前任务已持久化的会话 id（无则下一次完成问答时新建）
+const activeSessionIds = ref<Record<number, number>>({})
+
+// 打开抽屉时自动载入当前合同的最近一条历史会话（与主问答页互通）
+watch(
+  () => props.visible,
+  async (visible) => {
+    if (!visible || sending.value) return
+    try {
+      const list = await qaSessionsApi.list(props.taskId)
+      if (!list.length) return
+      const detail = await qaSessionsApi.detail(list[0].id)
+      const msgs = (detail.messages || []) as QaMessage[]
+      if (!msgs.length) return
+      sessionMap.value = { ...sessionMap.value, [props.taskId]: msgs }
+      activeSessionIds.value = { ...activeSessionIds.value, [props.taskId]: list[0].id }
+    } catch {
+      // 历史载入失败静默——抽屉照常使用
+    }
+  },
+)
+
+function handleNewConversation(): void {
+  abortActiveStream()
+  const tid = props.taskId
+  const rest = { ...activeSessionIds.value }
+  delete rest[tid]
+  activeSessionIds.value = rest
+  sessionMap.value = {
+    ...sessionMap.value,
+    [tid]: [
+      {
+        id: `welcome-${tid}`,
+        role: 'assistant',
+        text: `您好！我是基于受控 ReAct 引擎的 AI 法务顾问。\n当前已挂载合同上下文：《${props.contractTitle}》（任务 #${tid}）。您可以点击下方预设问题或自由输入追问。`,
+      },
+    ],
+  }
+}
+
+async function persistSessionFor(taskId: number, finalAnswer: string): Promise<void> {
+  try {
+    const bucket = sessionMap.value[taskId] || []
+    const snapshot = bucket.map((m, idx) =>
+      idx === bucket.length - 1 && m.role === 'assistant'
+        ? { ...m, text: finalAnswer || m.text, loading: false, streaming: false }
+        : m,
+    )
+    const sid = activeSessionIds.value[taskId]
+    if (sid) {
+      await qaSessionsApi.update(sid, { messages: snapshot })
+    } else {
+      const detail = await qaSessionsApi.create({ task_id: taskId, messages: snapshot })
+      activeSessionIds.value = { ...activeSessionIds.value, [taskId]: detail.id }
+    }
+  } catch {
+    // 持久化失败静默——不影响当次问答
+  }
+}
 
 function abortActiveStream(): void {
   if (activeAbortController) {
@@ -125,6 +185,8 @@ async function handleSendQuestion(question: string): Promise<void> {
             target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
             target.promptTokens = doneEvt.prompt_tokens
             target.completionTokens = doneEvt.completion_tokens
+            // T44：问答完成即持久化（终帧全文快照）
+            void persistSessionFor(props.taskId, doneEvt.answer || target.text)
           }
         },
         onError({ detail }) {
@@ -185,6 +247,8 @@ async function handleSendQuestion(question: string): Promise<void> {
         fallbackTarget.promptTokens = res.prompt_tokens
         fallbackTarget.completionTokens = res.completion_tokens
       }
+      // T44：兼容模式答案同样持久化
+      void persistSessionFor(props.taskId, res.answer || '')
     } catch (err: unknown) {
       const axiosErr = err as {
         response?: { status?: number; data?: { detail?: string } }
@@ -257,6 +321,9 @@ defineExpose({
         </div>
 
         <div class="hd-btns">
+          <button class="drawer-btn link-btn" :disabled="sending" @click="handleNewConversation">
+            ➕ 新对话
+          </button>
           <button class="drawer-btn link-btn" @click="openInNewPage">
             在新页打开 ↗
           </button>

@@ -166,3 +166,33 @@ class AuditLogOut(BaseModel):
     target: Optional[str] = None
     detail: Optional[str] = None
     created_at: Optional[str] = None
+
+
+class QaSessionCreate(BaseModel):
+    """POST /api/qa/sessions 请求体（tenant_id/username 由 token 解析，不信任前端）。"""
+    task_id: int
+    title: str = Field(default='', max_length=200)
+    messages: list = Field(default_factory=list)
+
+
+class QaSessionUpdate(BaseModel):
+    """PUT /api/qa/sessions/{id} 请求体（title/messages 均可选，None 不更新）。"""
+    title: Optional[str] = Field(default=None, max_length=200)
+    messages: Optional[list] = None
+
+
+class QaSessionMetaOut(BaseModel):
+    """历史会话列表项（轻量化，不含 messages）。"""
+    id: int
+    task_id: int
+    tenant_id: int
+    username: str
+    title: str
+    message_count: int = 0
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class QaSessionDetailOut(QaSessionMetaOut):
+    """会话详情（含完整 messages）。"""
+    messages: list = Field(default_factory=list)

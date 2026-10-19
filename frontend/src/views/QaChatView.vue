@@ -4,7 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { qaApi, tasksApi } from '@/api'
 import { streamQaAsk } from '@/api/qaStream'
-import type { QaMessage, TaskOut } from '@/api/types'
+import { qaSessionsApi } from '@/api/qaSessions'
+import type { QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import QaMessageList from '@/components/QaMessageList.vue'
@@ -27,6 +28,117 @@ let activeAbortController: AbortController | null = null
 
 // 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
 const sessionMap = ref<Record<number, QaMessage[]>>({})
+
+// ── T44 问答历史会话：后端持久化 + 左侧历史侧栏 ──
+const sessions = ref<QaSessionMeta[]>([])
+const sessionsScope = ref<'current' | 'all'>('current')
+const sessionsLoading = ref<boolean>(false)
+// 当前打开的历史会话 id（按 taskId 记忆；无则代表未持久化的新会话）
+const activeSessionIds = ref<Record<number, number>>({})
+
+function formatSessionTime(ts?: string | null): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function refreshSessions(): Promise<void> {
+  sessionsLoading.value = true
+  try {
+    sessions.value = await qaSessionsApi.list(
+      sessionsScope.value === 'current' && selectedTaskId.value != null ? selectedTaskId.value : undefined,
+    )
+  } catch {
+    // 历史列表加载失败静默（侧栏显示为空，不影响主流程）
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+async function handleNewConversation(): Promise<void> {
+  if (selectedTaskId.value == null || sending.value) return
+  abortActiveStream()
+  const tid = selectedTaskId.value
+  const rest = { ...activeSessionIds.value }
+  delete rest[tid]
+  activeSessionIds.value = rest
+  const task = doneTasks.value.find((t) => t.id === tid)
+  sessionMap.value = { ...sessionMap.value, [tid]: task ? [buildWelcomeMessage(task)] : [] }
+  ElMessage.info('已开启新对话（原会话仍保留在历史列表）')
+}
+
+async function openSession(meta: QaSessionMeta): Promise<void> {
+  if (sending.value) return
+  try {
+    const detail = await qaSessionsApi.detail(meta.id)
+    const msgs = (detail.messages || []) as QaMessage[]
+    if (!msgs.length) {
+      ElMessage.warning('该会话内容为空')
+      return
+    }
+    abortActiveStream()
+    sessionMap.value = { ...sessionMap.value, [meta.task_id]: msgs }
+    activeSessionIds.value = { ...activeSessionIds.value, [meta.task_id]: meta.id }
+    // 跨合同自动切换（fetchDoneTasks 自带「不在当前范围→切全部范围」逻辑）
+    if (meta.task_id !== selectedTaskId.value || !doneTasks.value.some((t) => t.id === meta.task_id)) {
+      scopeMode.value = 'all'
+      await fetchDoneTasks(meta.task_id)
+    }
+    const found = doneTasks.value.find((t) => t.id === meta.task_id)
+    if (found) {
+      appStore.setCurrentTaskContext({
+        taskId: found.id,
+        title: found.title,
+        fileName: found.file_name,
+      })
+    }
+    router.replace({ path: '/qa', query: { taskId: String(meta.task_id) } })
+  } catch {
+    ElMessage.error('载入历史会话失败')
+  }
+}
+
+async function deleteSession(meta: QaSessionMeta): Promise<void> {
+  try {
+    await qaSessionsApi.remove(meta.id)
+    sessions.value = sessions.value.filter((s) => s.id !== meta.id)
+    if (meta.task_id === selectedTaskId.value && activeSessionIds.value[meta.task_id] === meta.id) {
+      // 删除的是当前打开的会话 → 视图切回新对话状态
+      const task = doneTasks.value.find((t) => t.id === meta.task_id)
+      const rest = { ...activeSessionIds.value }
+      delete rest[meta.task_id]
+      activeSessionIds.value = rest
+      sessionMap.value = { ...sessionMap.value, [meta.task_id]: task ? [buildWelcomeMessage(task)] : [] }
+    }
+    ElMessage.success('会话已删除')
+  } catch {
+    ElMessage.error('删除会话失败')
+  }
+}
+
+async function persistSessionFor(taskId: number, finalAnswer: string): Promise<void> {
+  try {
+    const bucket = sessionMap.value[taskId] || []
+    // 打字机可能仍在逐字上屏——持久化快照直接采用终帧全文，保证重载完整
+    const snapshot = bucket.map((m, idx) =>
+      idx === bucket.length - 1 && m.role === 'assistant'
+        ? { ...m, text: finalAnswer || m.text, loading: false, streaming: false }
+        : m,
+    )
+    const sid = activeSessionIds.value[taskId]
+    if (sid) {
+      await qaSessionsApi.update(sid, { messages: snapshot })
+    } else {
+      const detail = await qaSessionsApi.create({ task_id: taskId, messages: snapshot })
+      activeSessionIds.value = { ...activeSessionIds.value, [taskId]: detail.id }
+    }
+    void refreshSessions()
+  } catch {
+    // 持久化失败静默——不影响当次问答，下次完成再同步
+  }
+}
 
 const PRESET_CHIPS: string[] = [
   '违约金过高怎么调减？',
@@ -272,6 +384,8 @@ async function handleSendQuestion(question: string): Promise<void> {
             target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
             target.promptTokens = doneEvt.prompt_tokens
             target.completionTokens = doneEvt.completion_tokens
+            // T44：问答完成即持久化（快照采用终帧全文，打字机继续动画互不影响）
+            void persistSessionFor(activeTask.id, doneEvt.answer || '')
           }
         },
         onError({ detail }) {
@@ -340,6 +454,10 @@ async function handleSendQuestion(question: string): Promise<void> {
         fallbackTarget.promptTokens = res.prompt_tokens
         fallbackTarget.completionTokens = res.completion_tokens
       }
+      // T44：兼容模式答案同样持久化
+      if (selectedTaskId.value != null) {
+        void persistSessionFor(selectedTaskId.value, res.answer || '')
+      }
     } catch (err: unknown) {
       const axiosErr = err as {
         response?: { status?: number; data?: { detail?: string } }
@@ -392,6 +510,15 @@ watch(
 onMounted(() => {
   const initQueryId = route.query.taskId ? Number(route.query.taskId) : null
   fetchDoneTasks(initQueryId)
+  refreshSessions()
+})
+
+// T44：切换任务或历史范围时刷新历史会话列表
+watch(selectedTaskId, () => {
+  if (sessionsScope.value === 'current') void refreshSessions()
+})
+watch(sessionsScope, () => {
+  void refreshSessions()
 })
 
 onUnmounted(() => {
@@ -462,6 +589,45 @@ onUnmounted(() => {
 
     <!-- 问答主工作区（复用 QaMessageList） -->
     <div v-else class="qa-workspace-card cra-card">
+      <div class="qa-main-flex">
+        <!-- T44 历史会话侧栏 -->
+        <aside class="history-sidebar">
+          <button
+            class="hs-new-btn"
+            :disabled="sending || selectedTaskId == null"
+            @click="handleNewConversation"
+          >
+            ➕ 新建对话
+          </button>
+          <div class="hs-scope">
+            <el-radio-group v-model="sessionsScope" size="small" @change="refreshSessions">
+              <el-radio-button value="current">当前合同</el-radio-button>
+              <el-radio-button value="all">全部历史</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="hs-list">
+            <div
+              v-for="s in sessions"
+              :key="s.id"
+              class="hs-item"
+              :class="{ active: s.task_id === selectedTaskId && s.id === activeSessionIds[selectedTaskId ?? -1] }"
+              @click="openSession(s)"
+            >
+              <div class="hs-item-title">{{ s.title }}</div>
+              <div class="hs-item-meta">
+                <span class="hs-task-badge">#{{ s.task_id }}</span>
+                <span>{{ formatSessionTime(s.updated_at) }}</span>
+                <span>{{ s.message_count }} 条</span>
+              </div>
+              <button class="hs-del" title="删除会话" @click.stop="deleteSession(s)">✕</button>
+            </div>
+            <div v-if="sessionsLoading" class="hs-empty">加载中…</div>
+            <div v-else-if="sessions.length === 0" class="hs-empty">暂无历史会话</div>
+          </div>
+        </aside>
+
+        <!-- 主对话列 -->
+        <div class="qa-main-col">
       <!-- 旗舰版顶部工具能力提示条与当前合同徽标 -->
       <div class="chat-toolbar">
         <div class="toolbar-left">
@@ -509,6 +675,8 @@ onUnmounted(() => {
           v-model:effort="effortMode"
           @send="handleSendQuestion"
         />
+      </div>
+        </div>
       </div>
     </div>
   </div>
@@ -637,5 +805,136 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* ── T44 历史会话侧栏 ── */
+.qa-main-flex {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.history-sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  border-right: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.hs-new-btn {
+  width: 100%;
+  padding: 8px 0;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.hs-new-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hs-new-btn:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.hs-scope {
+  display: flex;
+  justify-content: center;
+}
+
+.hs-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hs-item {
+  position: relative;
+  padding: 8px 26px 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  background: #f8fafc;
+}
+
+.hs-item:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.hs-item.active {
+  border-color: #2563eb;
+  background: #dbeafe;
+}
+
+.hs-item-title {
+  font-size: 12.5px;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 4px;
+}
+
+.hs-item-meta {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 3px;
+}
+
+.hs-task-badge {
+  background: #e2e8f0;
+  border-radius: 4px;
+  padding: 0 4px;
+  color: #475569;
+}
+
+.hs-del {
+  position: absolute;
+  right: 6px;
+  top: 8px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 12px;
+  display: none;
+}
+
+.hs-item:hover .hs-del {
+  display: block;
+}
+
+.hs-del:hover {
+  color: #dc2626;
+}
+
+.hs-empty {
+  text-align: center;
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 16px 0;
+}
+
+/* ── 主对话列 ── */
+.qa-main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 </style>

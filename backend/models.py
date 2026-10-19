@@ -136,6 +136,24 @@ class AuditLog(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.now)
 
 
+class QaSession(Base):
+    """T44 问答历史会话表：多轮对话持久化（切菜单/刷新/重登均保留）。
+
+    messages 为 QaMessage 结构数组（id/role/text/steps/citations/cost…），
+    沿用前端会话桶结构原样序列化；title 自动取首条 user 消息前 30 字。"""
+    __tablename__ = 'qa_sessions'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, ForeignKey('review_tasks.id'), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False, index=True)
+    username = Column(String(64), nullable=False, default='')
+    title = Column(String(200), nullable=False, default='新对话')
+    messages = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
+
+
 # ── 以下两个辅助函数由 Gemini 实现（T19 验收对象）─────────────────────
 def get_default_database_url() -> str:
     """解析默认数据库 URL：优先环境变量 DATABASE_URL；否则回退

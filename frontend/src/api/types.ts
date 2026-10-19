@@ -219,6 +219,21 @@ export interface AuditLogListResponse {
   total: number
   items: AuditLogOut[]
 }
+export interface QaSessionMeta {
+  id: number
+  task_id: number
+  tenant_id: number
+  username: string
+  title: string
+  message_count: number
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface QaSessionDetail extends QaSessionMeta {
+  messages: QaMessage[]
+}
+
 export interface QaMessage {
   id?: string | number
   role: 'user' | 'assistant'

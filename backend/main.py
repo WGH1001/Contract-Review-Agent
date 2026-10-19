@@ -74,6 +74,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     app.include_router(create_reports_router(session_factory))
     app.include_router(create_qa_router(session_factory))
     app.include_router(create_rules_router(session_factory))
+    # T44 挂载：问答历史会话（多轮持久化 + 历史侧栏数据源）
+    from backend.routers.qa_sessions import create_qa_sessions_router
+    app.include_router(create_qa_sessions_router(session_factory))
     # T23 挂载：auth / audit
     from backend import auth as auth_mod
     from backend.routers.audit import create_audit_router
