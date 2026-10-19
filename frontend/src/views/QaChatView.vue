@@ -118,6 +118,25 @@ async function deleteSession(meta: QaSessionMeta): Promise<void> {
   }
 }
 
+async function renameSession(meta: QaSessionMeta): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('新的会话标题', '重命名会话', {
+      inputValue: meta.title,
+      inputPattern: /\S/,
+      inputErrorMessage: '标题不能为空',
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+    })
+    const title = String(value || '').trim()
+    if (!title || title === meta.title) return
+    await qaSessionsApi.update(meta.id, { title })
+    sessions.value = sessions.value.map((s) => (s.id === meta.id ? { ...s, title } : s))
+    ElMessage.success('已重命名')
+  } catch {
+    // 取消输入或校验失败静默
+  }
+}
+
 async function persistSessionFor(taskId: number, finalAnswer: string): Promise<void> {
   try {
     const bucket = sessionMap.value[taskId] || []
@@ -619,6 +638,7 @@ onUnmounted(() => {
                 <span>{{ formatSessionTime(s.updated_at) }}</span>
                 <span>{{ s.message_count }} 条</span>
               </div>
+              <button class="hs-ren" title="重命名" @click.stop="renameSession(s)">✎</button>
               <button class="hs-del" title="删除会话" @click.stop="deleteSession(s)">✕</button>
             </div>
             <div v-if="sessionsLoading" class="hs-empty">加载中…</div>
@@ -902,10 +922,9 @@ onUnmounted(() => {
   color: #475569;
 }
 
+.hs-ren,
 .hs-del {
   position: absolute;
-  right: 6px;
-  top: 8px;
   border: none;
   background: transparent;
   color: #94a3b8;
@@ -914,7 +933,18 @@ onUnmounted(() => {
   display: none;
 }
 
-.hs-item:hover .hs-del {
+.hs-del {
+  right: 6px;
+  top: 8px;
+}
+
+.hs-ren {
+  right: 26px;
+  top: 8px;
+}
+
+.hs-item:hover .hs-del,
+.hs-item:hover .hs-ren {
   display: block;
 }
 
