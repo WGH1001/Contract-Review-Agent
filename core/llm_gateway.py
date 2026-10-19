@@ -86,23 +86,24 @@ class LLMClient:
         return None
 
     def _build_extra_body(self) -> dict:
-        """构建配置驱动的附加请求参数（thinking 思考控制等）。
+        """构建请求附加参数：chat_options 通用透传（max_tokens 除外）。
 
-        支持两种配置格式：
-        - 新：chat_options.thinking 为 dict 直接透传（v2.0.4，如
-          {type: enabled, effort: low}——glm-5.3-flash 强制思考型，
-          effort low 控思考量；budget 参数实测被上游忽略）；
-        - 旧：chat_options.thinking_budget 映射为 {type: enabled, budget: N}
-          （历史兼容）。
+        v2.0.4：glm-5.3-flash 为强制思考型模型且思考量不可控——
+        thinking.budget / thinking.effort 均被上游静默忽略，思考可烧穿
+        max_tokens 导致 content 为空（finish=length）。实测上游支持
+        OpenAI 风格 reasoning_effort=low 直出完整答案，故 yaml 配
+        chat_options.reasoning_effort: low 即生效。本方法把 chat_options
+        中除 max_tokens（由 _resolve_max_tokens 消费）外的键全部透传，
+        历史兼容：thinking_budget 旧键映射为 thinking dict。
         """
         extra_body = {}
-        thinking = self.chat_options.get('thinking')
-        if isinstance(thinking, dict) and thinking:
-            extra_body['thinking'] = dict(thinking)
-        else:
-            budget = self.chat_options.get('thinking_budget')
-            if budget:
-                extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
+        for key, value in self.chat_options.items():
+            if key == 'max_tokens':
+                continue
+            extra_body[key] = value
+        if 'thinking_budget' in extra_body:
+            budget = extra_body.pop('thinking_budget')
+            extra_body['thinking'] = {'type': 'enabled', 'budget': int(budget)}
         return extra_body
 
     def _calc_and_record_usage(self, model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
