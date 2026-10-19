@@ -94,10 +94,7 @@ def create_qa_router(session_factory) -> APIRouter:
         question_clean = (req.question or '').strip()
         if not question_clean:
             raise HTTPException(status_code=422, detail="追问问题不能为空白字符串")
-
-        max_steps = int(req.max_steps if req.max_steps is not None else 2)
-        if max_steps < 1:
-            raise HTTPException(status_code=422, detail="max_steps 必须为大于等于 1 的整数")
+        # v2.0.6：max_steps=None 时由引擎按推理档位取工具轮次（low 2 / high 3 / max 3）
 
         session = session_factory()
         try:
@@ -153,7 +150,7 @@ def create_qa_router(session_factory) -> APIRouter:
                 review_result=review_result,
                 contract_text=contract_text,
                 client=None,
-                max_steps=int(req.max_steps or 3),
+                max_steps=req.max_steps,
                 tenant_id=tenant_code,
                 reasoning_effort=req.reasoning_effort,
             )
@@ -183,7 +180,6 @@ def create_qa_router(session_factory) -> APIRouter:
     def ask_legal_question_stream(body: QARequest, user=Depends(get_optional_user)):
         """基于合同上下文的 ReAct 法务问答 SSE 流式端点（step -> answer_delta -> done）。"""
         question_clean, review_result, contract_text, tenant_code = _preflight_validate_and_load(body)
-        max_steps = int(body.max_steps or 2)
 
         def _event_generator():
             try:
@@ -192,7 +188,7 @@ def create_qa_router(session_factory) -> APIRouter:
                     review_result=review_result,
                     contract_text=contract_text,
                     client=None,
-                    max_steps=max_steps,
+                    max_steps=body.max_steps,
                     tenant_id=tenant_code,
                     reasoning_effort=body.reasoning_effort,
                 ):

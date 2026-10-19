@@ -236,7 +236,6 @@ async function handleSendQuestion(question: string): Promise<void> {
       {
         task_id: activeTask.id,
         question: clean,
-        max_steps: 2,
         reasoning_effort: effortMode.value,
       },
       {
@@ -323,7 +322,6 @@ async function handleSendQuestion(question: string): Promise<void> {
       const res = await qaApi.ask({
         task_id: activeTask.id,
         question: clean,
-        max_steps: 2,
         reasoning_effort: effortMode.value,
       })
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))

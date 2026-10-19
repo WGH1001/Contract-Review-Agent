@@ -63,7 +63,7 @@
 |---|---|---|
 | preprocessor | `strip_announcement_noise(text, enable_ocr=False, ocr_image_path=None) -> tuple[str, dict]` | W5-T14 |
 | rag | `search_statutes(query, top_k=3) -> list[dict]` / `diff_with_template(contract_type, clause_text) -> dict` | W5-T15 |
-| react_agent | `ReActStep` / `QAResponse`（数据类，定义于本模块）/ `run_legal_qa(question, review_result, contract_text, client=None, max_steps=3, tenant_id='default', reasoning_effort='low') -> QAResponse`（v2.0.6：reasoning_effort 'low'/'medium'/'high' 联动输出预算 4000/6000/8000 与提示词字数口径；`run_legal_qa_stream(...)` 同参，max_answer_tokens=None 时按档位取值） | W5-T16 |
+| react_agent | `ReActStep` / `QAResponse`（数据类，定义于本模块）/ `run_legal_qa(question, review_result, contract_text, client=None, max_steps=None, tenant_id='default', reasoning_effort='low') -> QAResponse`（v2.0.6：reasoning_effort 'low'/'high'/'max' 联动输出预算 4000/6000/12000、工具轮次 2/3/3 与提示词字数口径；max_steps=None 时按档位取值，`run_legal_qa_stream(...)` 同参） | W5-T16 |
 | redline | `inject_word_comments(src_docx_path, findings, out_docx_path=None, author='AI法务初审员') -> bytes` / `inject_pdf_highlights(src_pdf_path, findings, out_pdf_path=None, author='AI法务初审员') -> bytes` | W5-T17 |
 
 ## 模块接口（V2.0 兼容扩展——新增默认参数，不传参时行为与 V1.0 完全一致）

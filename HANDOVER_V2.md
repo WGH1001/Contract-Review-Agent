@@ -552,9 +552,10 @@ Day 19 的独立运维手册未成文（OpenAPI 文档由 /docs 内置承担）�
   队列 + 25ms 定时器逐字上屏（done 帧后加速），错误/中断/降级全路径收尾；
 - **v2.0.6**（0325ab6 + fdecb25 + 977cd8b）：问答**推理深度三档切换**
   ⚡极速 / ⚖️均衡 / 🧠深度——上游合法值实测仅 **low/high/max（无 medium）**，
-  联动输出预算 4000/6000/12000 + high 档系统提示词解锁 1500 字详尽口径；
-  `_parse_json_object` 兼容深思考档「多个连排 JSON 对象」（JSONDecoder
-  raw_decode 取首个完整对象）。
+  联动输出预算 4000/6000/12000、**工具轮次 2/3/3**（显式传参优先）+ high 档
+  系统提示词解锁 1500 字详尽口径；`_parse_json_object` 兼容深思考档「多个
+  连排 JSON 对象」（JSONDecoder raw_decode 取首个完整对象）；三档选择器
+  置于输入框旁（QaMessageList 可选 effort prop），finish 步骤参数栏友好化。
 
 **基线：256 项测试全绿（252 零回归 + 4 新测试）；三档 live 实测
 low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄漏。**

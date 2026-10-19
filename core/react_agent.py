@@ -162,6 +162,8 @@ def _salvage_answer_from_json(raw: str) -> str:
 # v2.0.6 思考档位 → 输出 token 预算联动表（防高思考量烧穿上限致空答案）
 # 上游 glm-5.3-flash 合法档位实测仅 low/high/max（无 medium，400-1210 拒绝）
 _TIER_TOKEN_BUDGET = {'low': 4000, 'high': 6000, 'max': 12000}
+# v2.0.6 档位 → 工具轮次联动表（深度档可自主调用更多工具轮次）
+_TIER_STEPS = {'low': 2, 'high': 3, 'max': 3}
 _VALID_EFFORTS = tuple(_TIER_TOKEN_BUDGET)
 
 
@@ -302,17 +304,19 @@ def run_legal_qa_stream(
     review_result: ReviewResult,
     contract_text: str,
     client=None,
-    max_steps: int = 2,
+    max_steps: Optional[int] = None,
     tenant_id: str = 'default',
     max_answer_tokens: Optional[int] = None,
     reasoning_effort: str = 'low',
 ) -> Iterator[dict]:
     """流式受控 ReAct 法务问答引擎（T32 主干）。
 
-    v2.0.6 新增 reasoning_effort 思考档位（'low'|'medium'|'high'，默认 low）：
-    - 档位联动输出预算（低 4000 / 中 6000 / 高 8000），显式传 max_answer_tokens
-      时以显式值优先；
-    - 档位透传至模型网关覆盖 yaml 默认；high 档系统提示词解锁 1500 字详尽作答。
+    v2.0.6 新增 reasoning_effort 思考档位（'low'|'high'|'max'，默认 low）：
+    - 档位联动输出预算（low 4000 / high 6000 / max 12000）与工具轮次
+      （low 2 / high 3 / max 3）——显式传 max_steps / max_answer_tokens 时
+      以显式值优先；
+    - 档位透传至模型网关覆盖 yaml 默认；high 档系统提示词解锁 1500 字详尽
+      作答口径。
 
     事件帧顺序严格为：
         - {'type': 'step', 'data': {...}}          （每完成一步工具调用立即产出）
@@ -320,12 +324,17 @@ def run_legal_qa_stream(
         - {'type': 'done', 'data': {...}}          （终帧，汇总完整结果与计量）
         - {'type': 'error', 'data': {'detail': str}}（任何模型异常或不可恢复错误，产出后终止）
     """
-    _validate_qa_inputs(question, review_result, contract_text, max_steps)
-
     effort = str(reasoning_effort or 'low').strip().lower()
     if effort not in _VALID_EFFORTS:
         effort = 'low'
+    # 显式传入的 max_steps 必须合法（负向契约不因档位默认值而失效），None 才走档位联动
+    if max_steps is not None and (
+        isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1
+    ):
+        raise ValueError("max_steps 必须为大于等于 1 的整数")
+    max_steps = int(max_steps or _TIER_STEPS[effort])
     max_answer_tokens = int(max_answer_tokens or _TIER_TOKEN_BUDGET[effort])
+    _validate_qa_inputs(question, review_result, contract_text, max_steps)
 
     if client is None:
         client = get_llm_client()
@@ -628,15 +637,13 @@ def run_legal_qa_stream(
 
 
 def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
-                 client=None, max_steps: int = 3, tenant_id: str = 'default',
+                 client=None, max_steps: Optional[int] = None, tenant_id: str = 'default',
                  reasoning_effort: str = 'low') -> QAResponse:
     """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问（流式引擎聚合包装）。
 
-    v2.0.6：reasoning_effort 思考档位（'low'|'medium'|'high'）透传流式引擎，
-    联动输出预算与提示词口径。
+    v2.0.6：reasoning_effort 思考档位（'low'|'high'|'max'）透传流式引擎，
+    联动输出预算、工具轮次与提示词口径；max_steps=None 时按档位取 2/3/3。
     """
-    _validate_qa_inputs(question, review_result, contract_text, max_steps)
-
     if client is None:
         client = get_llm_client()
 
