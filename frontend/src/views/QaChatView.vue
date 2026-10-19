@@ -20,8 +20,9 @@ const loadingTasks = ref<boolean>(true)
 const doneTasks = ref<TaskOut[]>([])
 const selectedTaskId = ref<number | null>(null)
 const sending = ref<boolean>(false)
-// v2.0.6 推理深度三档：⚡极速 low(默认) / ⚖️均衡 medium / 🧠深度 high
-const effortMode = ref<'low' | 'medium' | 'high'>('low')
+// v2.0.6 推理深度三档：⚡极速 low(默认) / ⚖️均衡 high / 🧠深度 max
+// （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium）
+const effortMode = ref<'low' | 'high' | 'max'>('low')
 let activeAbortController: AbortController | null = null
 
 // 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
@@ -485,8 +486,8 @@ onUnmounted(() => {
         <div class="toolbar-actions">
           <el-radio-group v-model="effortMode" size="small" class="effort-switch" :disabled="sending">
             <el-radio-button value="low">⚡ 极速</el-radio-button>
-            <el-radio-button value="medium">⚖️ 均衡</el-radio-button>
-            <el-radio-button value="high">🧠 深度</el-radio-button>
+            <el-radio-button value="high">⚖️ 均衡</el-radio-button>
+            <el-radio-button value="max">🧠 深度</el-radio-button>
           </el-radio-group>
           <el-button
             size="small"

@@ -198,10 +198,11 @@ class LLMClient:
             except Exception as e:
                 if attempt == max_retries:
                     raise RuntimeError(f"API 请求失败重试耗尽: {e}")
-                # thinking 参数被上游拒绝（如私有化端点不支持 effort 形状）→
-                # 去掉 thinking 参数重试，业务不因附加参数被卡死
-                if _is_thinking_reject(e) and extra_body.get('thinking'):
-                    extra_body = {k: v for k, v in extra_body.items() if k != 'thinking'}
+                # thinking/reasoning_effort 参数被上游拒绝（如私有化端点不支持
+                # 或档位值非法）→ 去掉相关参数重试，业务不因附加参数被卡死
+                if _is_thinking_reject(e):
+                    extra_body.pop('thinking', None)
+                    extra_body.pop('reasoning_effort', None)
                 time.sleep(1)
 
         raise RuntimeError("不可达状态")

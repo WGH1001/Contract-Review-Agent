@@ -140,8 +140,9 @@ class QARequest(BaseModel):
     question: str = Field(min_length=1)
     task_id: int
     max_steps: int = Field(default=3, ge=1, le=5)
-    # v2.0.6 思考档位：联动输出预算（低4000/中6000/高8000）与提示词字数口径
-    reasoning_effort: Literal['low', 'medium', 'high'] = 'low'
+    # v2.0.6 思考档位：联动输出预算（low 4000 / high 6000 / max 12000）与提示词字数口径
+    # （上游合法值实测仅 low/high/max，无 medium）
+    reasoning_effort: Literal['low', 'high', 'max'] = 'low'
 
 
 class QAResponseOut(BaseModel):

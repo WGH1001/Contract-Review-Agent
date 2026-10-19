@@ -18,8 +18,8 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sending = ref<boolean>(false)
-// v2.0.6 推理深度三档（与 QaChatView 同款联动）
-const effortMode = ref<'low' | 'medium' | 'high'>('low')
+// v2.0.6 推理深度三档（与 QaChatView 同款联动）：合法值 low/high/max
+const effortMode = ref<'low' | 'high' | 'max'>('low')
 let activeAbortController: AbortController | null = null
 
 // 按 taskId 缓存多轮会话状态（切换或关闭重开抽屉不丢失记录）
@@ -260,8 +260,8 @@ defineExpose({
             <span class="effort-label">推理深度：</span>
             <el-radio-group v-model="effortMode" size="small" :disabled="sending">
               <el-radio-button value="low">⚡ 极速</el-radio-button>
-              <el-radio-button value="medium">⚖️ 均衡</el-radio-button>
-              <el-radio-button value="high">🧠 深度</el-radio-button>
+              <el-radio-button value="high">⚖️ 均衡</el-radio-button>
+              <el-radio-button value="max">🧠 深度</el-radio-button>
             </el-radio-group>
           </div>
         </div>

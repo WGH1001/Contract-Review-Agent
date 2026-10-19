@@ -149,7 +149,8 @@ def _salvage_answer_from_json(raw: str) -> str:
 
 
 # v2.0.6 思考档位 → 输出 token 预算联动表（防高思考量烧穿上限致空答案）
-_TIER_TOKEN_BUDGET = {'low': 4000, 'medium': 6000, 'high': 8000}
+# 上游 glm-5.3-flash 合法档位实测仅 low/high/max（无 medium，400-1210 拒绝）
+_TIER_TOKEN_BUDGET = {'low': 4000, 'high': 6000, 'max': 12000}
 _VALID_EFFORTS = tuple(_TIER_TOKEN_BUDGET)
 
 

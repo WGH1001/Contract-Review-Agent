@@ -431,9 +431,9 @@ def test_08_llm_client_chat_stream_and_max_tokens_passthrough():
 
 
 def test_09_reasoning_effort_tier_budget(qa_test_env, monkeypatch):
-    """⑨ v2.0.6 档位联动输出预算：medium→6000 / high→8000（默认 low→4000 见 test_01）。"""
+    """⑨ v2.0.6 档位联动输出预算：high→6000 / max→12000（默认 low→4000 见 test_01）。"""
     client, task_id = qa_test_env
-    for effort, expected in (("medium", 6000), ("high", 8000)):
+    for effort, expected in (("high", 6000), ("max", 12000)):
         fake_llm = FakeStreamClient()
         monkeypatch.setattr(react_agent_mod, "get_llm_client", lambda _f=fake_llm: _f)
         resp = client.post(
