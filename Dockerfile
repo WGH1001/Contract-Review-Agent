@@ -22,9 +22,11 @@ FROM python:3.12-slim AS runtime
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 
 # 优先复制 requirements.txt 并安装 Python 依赖（含 rapidocr-onnxruntime）
+# PIP_INDEX_URL：容器内走阿里云镜像源（默认 pypi.org 国内极慢，实测 19 分钟未完成）
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
