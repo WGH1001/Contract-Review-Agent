@@ -353,3 +353,44 @@ def test_react_invalid_params_raise(bad_q):
         run_legal_qa("合法问题", {"not": "ReviewResult"}, text)
     with pytest.raises(ValueError):
         run_legal_qa("合法问题", review_res, text, max_steps=0)
+
+def test_12_parse_json_object_multi_object_raw_decode():
+    """⑫ v2.0.6：深思考档偶发「多个连排 JSON 对象」——raw_decode 取第一个完整对象。
+
+    复现：max 档模型一次输出 {calc_exposure 步骤 JSON}\n{后续 JSON}，
+    旧 find('{')+rfind('}') 切片导致 json.loads 报 Extra data 全体失败。
+    """
+    from core.react_agent import _parse_json_object
+    multi = (
+        '{\n  "thought": "先算敞口",\n  "action": "calc_exposure",\n'
+        '  "action_input": {"contract_amount": 480000}\n}\n'
+        '{\n  "thought": "再检索",\n  "action": "search_statutes",\n  "action_input": {}\n}'
+    )
+    obj = _parse_json_object(multi)
+    assert obj['action'] == 'calc_exposure'
+    assert obj['action_input'] == {'contract_amount': 480000}
+    # 单对象与围栏行为不回归
+    assert _parse_json_object('{"action": "finish"}')['action'] == 'finish'
+    fenced = '```json\n{"thought": "t", "action": "finish", "action_input": {}}\n```'
+    assert _parse_json_object(fenced)['action'] == 'finish'
+
+
+def test_12_parse_json_object_multi_object_raw_decode():
+    """⑫ v2.0.6：深思考档偶发「多个连排 JSON 对象」——raw_decode 取第一个完整对象。
+
+    复现：max 档模型一次输出 {calc_exposure 步骤 JSON}\n{后续 JSON}，
+    旧 find('{')+rfind('}') 切片导致 json.loads 报 Extra data 全体失败。
+    """
+    from core.react_agent import _parse_json_object
+    multi = (
+        '{\n  "thought": "先算敞口",\n  "action": "calc_exposure",\n'
+        '  "action_input": {"contract_amount": 480000}\n}\n'
+        '{\n  "thought": "再检索",\n  "action": "search_statutes",\n  "action_input": {}\n}'
+    )
+    obj = _parse_json_object(multi)
+    assert obj['action'] == 'calc_exposure'
+    assert obj['action_input'] == {'contract_amount': 480000}
+    # 单对象与围栏行为不回归
+    assert _parse_json_object('{"action": "finish"}')['action'] == 'finish'
+    fenced = '```json\n{"thought": "t", "action": "finish", "action_input": {}}\n```'
+    assert _parse_json_object(fenced)['action'] == 'finish'

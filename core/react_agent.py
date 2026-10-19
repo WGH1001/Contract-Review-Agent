@@ -101,7 +101,12 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
 
 
 def _parse_json_object(raw_text: str) -> dict:
-    """容错解析 LLM 输出的 JSON 对象（剥离 ```json 围栏或前后杂文）。"""
+    """容错解析 LLM 输出的 JSON 对象（剥离 ```json 围栏或前后杂文）。
+
+    v2.0.6：兼容深思考档（reasoning_effort=max）偶发的「多个连排 JSON
+    对象」输出——json.loads 遇 Extra data 失败时改用 raw_decode 取第一个
+    完整对象（协议本就只该有一个，后续段落为模型话痨冗余，直接弃用）。
+    """
     if not raw_text or not isinstance(raw_text, str):
         raise ValueError("LLM 返回内容为空")
 
@@ -115,7 +120,13 @@ def _parse_json_object(raw_text: str) -> dict:
         if start != -1 and end != -1 and end > start:
             cleaned = cleaned[start:end + 1]
 
-    obj = json.loads(cleaned)
+    try:
+        obj = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find('{')
+        if start == -1:
+            raise
+        obj, _ = json.JSONDecoder().raw_decode(cleaned[start:])
     if not isinstance(obj, dict):
         raise ValueError("解析结果不是 JSON 对象")
     return obj
