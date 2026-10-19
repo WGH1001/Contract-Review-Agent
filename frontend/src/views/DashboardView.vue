@@ -94,7 +94,15 @@ function renderCharts(): void {
 
   // 图表 1：人机提效对比柱状图（秒/页 口径直观对比）
   if (efficiencyChartRef.value) {
-    if (!efficiencyChart) {
+    // v-else-if 骨架屏分支会在每次刷新数据时销毁重建图表容器 DOM——
+    // 旧实例绑定的节点已脱钩，必须检测并在脱钩时 dispose 后重新 init，
+    // 否则 setOption 画进离屏旧画布（页内切换部门后柱状图空白 bug）。
+    if (
+      !efficiencyChart ||
+      efficiencyChart.isDisposed() ||
+      efficiencyChart.getDom() !== efficiencyChartRef.value
+    ) {
+      efficiencyChart?.dispose()
       efficiencyChart = echarts.init(efficiencyChartRef.value)
     }
     const manualSecPerPage = Number(
@@ -156,7 +164,13 @@ function renderCharts(): void {
 
   // 图表 2：跨部门多租户审查分布与风险状态分布图
   if (tenantChartRef.value) {
-    if (!tenantChart) {
+    // 同图表 1：容器 DOM 被骨架屏切换销毁重建时，dispose 旧实例重新 init。
+    if (
+      !tenantChart ||
+      tenantChart.isDisposed() ||
+      tenantChart.getDom() !== tenantChartRef.value
+    ) {
+      tenantChart?.dispose()
       tenantChart = echarts.init(tenantChartRef.value)
     }
     const breakdown = stats.value.tenant_breakdown || []
