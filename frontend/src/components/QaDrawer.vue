@@ -18,6 +18,8 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const sending = ref<boolean>(false)
+// v2.0.6 推理深度三档（与 QaChatView 同款联动）
+const effortMode = ref<'low' | 'medium' | 'high'>('low')
 let activeAbortController: AbortController | null = null
 
 // 按 taskId 缓存多轮会话状态（切换或关闭重开抽屉不丢失记录）
@@ -93,6 +95,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: props.taskId,
         question: clean,
         max_steps: 2,
+        reasoning_effort: effortMode.value,
       },
       {
         signal: controller.signal,
@@ -169,6 +172,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: props.taskId,
         question: clean,
         max_steps: 2,
+        reasoning_effort: effortMode.value,
       })
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()
@@ -252,6 +256,14 @@ defineExpose({
           <div class="hd-tools-hint">
             🛠 已挂载 ReAct 四大标准工具：法条检索 · 模板比对 · 敞口计算 · 部门记忆
           </div>
+          <div class="hd-effort">
+            <span class="effort-label">推理深度：</span>
+            <el-radio-group v-model="effortMode" size="small" :disabled="sending">
+              <el-radio-button value="low">⚡ 极速</el-radio-button>
+              <el-radio-button value="medium">⚖️ 均衡</el-radio-button>
+              <el-radio-button value="high">🧠 深度</el-radio-button>
+            </el-radio-group>
+          </div>
         </div>
 
         <div class="hd-btns">
@@ -327,6 +339,18 @@ defineExpose({
   font-size: 11px;
   color: #cbd5e1;
   margin-top: 4px;
+}
+
+.hd-effort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.effort-label {
+  font-size: 11px;
+  color: #cbd5e1;
 }
 
 .hd-btns {

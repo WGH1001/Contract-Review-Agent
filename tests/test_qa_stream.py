@@ -428,3 +428,68 @@ def test_08_llm_client_chat_stream_and_max_tokens_passthrough():
     assert final_resp.content == "你好，这是流式测试。"
     assert final_resp.prompt_tokens >= 1
     assert final_resp.completion_tokens >= 1
+
+
+def test_09_reasoning_effort_tier_budget(qa_test_env, monkeypatch):
+    """⑨ v2.0.6 档位联动输出预算：medium→6000 / high→8000（默认 low→4000 见 test_01）。"""
+    client, task_id = qa_test_env
+    for effort, expected in (("medium", 6000), ("high", 8000)):
+        fake_llm = FakeStreamClient()
+        monkeypatch.setattr(react_agent_mod, "get_llm_client", lambda _f=fake_llm: _f)
+        resp = client.post(
+            "/api/qa/ask/stream",
+            json={
+                "task_id": task_id,
+                "question": "违约金条款有什么风险？",
+                "max_steps": 2,
+                "reasoning_effort": effort,
+            },
+        )
+        assert resp.status_code == 200
+        assert fake_llm.last_stream_max_tokens == expected, f"effort={effort}"
+
+
+def test_10_reasoning_effort_invalid_rejected(qa_test_env):
+    """⑩ v2.0.6 非法档位（Literal 契约外取值）→ 422 拒绝。"""
+    client, task_id = qa_test_env
+    resp = client.post(
+        "/api/qa/ask",
+        json={"task_id": task_id, "question": "有什么风险？", "reasoning_effort": "ultra"},
+    )
+    assert resp.status_code == 422
+
+
+def test_11_gateway_reasoning_effort_override():
+    """⑪ v2.0.6 网关覆盖：chat_stream(reasoning_effort=...) 覆盖 yaml 默认值。"""
+    env_cfg = {
+        "base_url": "https://fake.local/v1",
+        "models": {"flagship": "glm-5.3-flash", "flash": "glm-5.3-flash"},
+        "chat_options": {"reasoning_effort": "low"},
+        "pricing": {"glm-5.3-flash": {"prompt": 0.001, "completion": 0.002}},
+    }
+    llm = LLMClient(env_cfg, api_key="fake-key")
+    captured_kwargs = {}
+
+    def fake_create(**kwargs):
+        captured_kwargs.update(kwargs)
+        return iter(
+            [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="好"))], usage=None)]
+        )
+
+    llm.use_openai = True
+    llm.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+
+    # 不传参 → 用 yaml 默认 low
+    list(llm.chat_stream([{"role": "user", "content": "q"}], model_tier="flash", max_tokens=100))
+    assert captured_kwargs["extra_body"] == {"reasoning_effort": "low"}
+
+    # 显式传 high → 调用级覆盖
+    list(
+        llm.chat_stream(
+            [{"role": "user", "content": "q"}],
+            model_tier="flash",
+            max_tokens=100,
+            reasoning_effort="high",
+        )
+    )
+    assert captured_kwargs["extra_body"] == {"reasoning_effort": "high"}

@@ -7,7 +7,7 @@
     节点动画，严禁漂移。T21 路由层直接复用本文件模型做请求校验与响应
     序列化，不得另行定义重复模型。
 """
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -140,6 +140,8 @@ class QARequest(BaseModel):
     question: str = Field(min_length=1)
     task_id: int
     max_steps: int = Field(default=3, ge=1, le=5)
+    # v2.0.6 思考档位：联动输出预算（低4000/中6000/高8000）与提示词字数口径
+    reasoning_effort: Literal['low', 'medium', 'high'] = 'low'
 
 
 class QAResponseOut(BaseModel):

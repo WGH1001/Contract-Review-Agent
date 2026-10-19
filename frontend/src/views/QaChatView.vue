@@ -20,6 +20,8 @@ const loadingTasks = ref<boolean>(true)
 const doneTasks = ref<TaskOut[]>([])
 const selectedTaskId = ref<number | null>(null)
 const sending = ref<boolean>(false)
+// v2.0.6 推理深度三档：⚡极速 low(默认) / ⚖️均衡 medium / 🧠深度 high
+const effortMode = ref<'low' | 'medium' | 'high'>('low')
 let activeAbortController: AbortController | null = null
 
 // 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
@@ -234,6 +236,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: activeTask.id,
         question: clean,
         max_steps: 2,
+        reasoning_effort: effortMode.value,
       },
       {
         signal: controller.signal,
@@ -320,6 +323,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: activeTask.id,
         question: clean,
         max_steps: 2,
+        reasoning_effort: effortMode.value,
       })
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()
@@ -479,6 +483,11 @@ onUnmounted(() => {
         </div>
 
         <div class="toolbar-actions">
+          <el-radio-group v-model="effortMode" size="small" class="effort-switch" :disabled="sending">
+            <el-radio-button value="low">⚡ 极速</el-radio-button>
+            <el-radio-button value="medium">⚖️ 均衡</el-radio-button>
+            <el-radio-button value="high">🧠 深度</el-radio-button>
+          </el-radio-group>
           <el-button
             size="small"
             type="primary"

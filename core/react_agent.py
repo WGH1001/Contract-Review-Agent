@@ -49,8 +49,13 @@ def _render_tool_specs() -> str:
     return "\n".join(lines)
 
 
-def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_steps: int) -> str:
-    """构建包含角色设定、合同摘要、条款清单、工具说明书与严格 JSON 协议的系统提示词。"""
+def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_steps: int,
+                         effort: str = 'low') -> str:
+    """构建包含角色设定、合同摘要、条款清单、工具说明书与严格 JSON 协议的系统提示词。
+
+    v2.0.6：effort='high'（深度档）解锁 1500 字详尽作答，其余档位保持
+    默认 800 字精炼口径。
+    """
     stats = review_result.stats or {}
     doc_name = stats.get('document_name', '当前合同')
     contract_type = stats.get('contract_type', '通用合同')
@@ -81,7 +86,14 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
         '  "thought": "你的法务分析与下一步决策思考",\n'
         '  "action": "工具名（search_statutes / diff_template / calc_exposure / query_memory）或 finish",\n'
         '  "action_input": {"参数名": "参数值"},\n'
-        '  "answer": "当 action 为 finish 时填写最终法务解答；否则填空字符串。默认精炼作答：全文控制在 800 字以内（结论先行、分点陈述、保留关键条款号与法条引用）；仅当用户问题中明确要求详尽/深度/全面分析时才允许放宽至 1500 字",\n'
+        '  "answer": "当 action 为 finish 时填写最终法务解答；否则填空字符串。'
+        + ('深度详尽作答：全文控制在 1500 字以内（结论先行、分点陈述、保留关键'
+           '条款号与法条引用，输出完整风险分析、量化敞口与逐条修改建议）'
+           if effort == 'high' else
+           '默认精炼作答：全文控制在 800 字以内（结论先行、分点陈述、保留关键'
+           '条款号与法条引用）；仅当用户问题中明确要求详尽/深度/全面分析时才允许'
+           '放宽至 1500 字')
+        + '",\n'
         '  "citations": ["当 action 为 finish 时列出引用的合同条款号（如 第五条）或工具返回的法条（如 《民法典》第五百八十五条）"]\n'
         "}\n"
         "注意：作答将被逐字流式呈现，请一次性输出完整答案（不要输出“正在思考…”等过程性文字）。"
@@ -136,17 +148,37 @@ def _salvage_answer_from_json(raw: str) -> str:
     return ''
 
 
-def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', max_tokens: Optional[int] = None):
-    """兼容调用 client.chat（若 FakeClient 不接受 max_tokens 关键字参数则自动回退）。"""
+# v2.0.6 思考档位 → 输出 token 预算联动表（防高思考量烧穿上限致空答案）
+_TIER_TOKEN_BUDGET = {'low': 4000, 'medium': 6000, 'high': 8000}
+_VALID_EFFORTS = tuple(_TIER_TOKEN_BUDGET)
+
+
+def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', max_tokens: Optional[int] = None,
+                      reasoning_effort: Optional[str] = None):
+    """兼容调用 client.chat：按全参 → 去 effort → 去 max_tokens → 裸调 逐级回退。
+
+    测试 Fake 客户端与真实 LLMClient 的签名宽窄不一，TypeError 即降一级重试，
+    保证新旧两端无感互通。
+    """
+    attempts: list[dict] = []
+    if max_tokens is not None and reasoning_effort:
+        attempts.append({'max_tokens': max_tokens, 'reasoning_effort': reasoning_effort})
     if max_tokens is not None:
+        attempts.append({'max_tokens': max_tokens})
+    if reasoning_effort:
+        attempts.append({'reasoning_effort': reasoning_effort})
+    attempts.append({})
+    last_err: Optional[TypeError] = None
+    for extra in attempts:
         try:
-            return client.chat(messages, model_tier=model_tier, max_tokens=max_tokens)
-        except TypeError:
-            return client.chat(messages, model_tier=model_tier)
-    return client.chat(messages, model_tier=model_tier)
+            return client.chat(messages, model_tier=model_tier, **extra)
+        except TypeError as e:
+            last_err = e
+    raise last_err
 
 
-def _chat_with_retry(client, messages: list[dict], max_tokens: Optional[int] = None) -> tuple[object, Exception]:
+def _chat_with_retry(client, messages: list[dict], max_tokens: Optional[int] = None,
+                     reasoning_effort: Optional[str] = None) -> tuple[object, Exception]:
     """调用 client.chat，失败或空 content 自动重试 1 次（对齐 llm_review 口径）。
 
     v2.0.4：空 content 视同失败——思考型模型（glm-5.3-flash 强制思考且
@@ -156,7 +188,8 @@ def _chat_with_retry(client, messages: list[dict], max_tokens: Optional[int] = N
     last_err = None
     for _ in range(2):
         try:
-            resp = _call_client_chat(client, messages, model_tier='flash', max_tokens=max_tokens)
+            resp = _call_client_chat(client, messages, model_tier='flash', max_tokens=max_tokens,
+                                     reasoning_effort=reasoning_effort)
             if resp is not None and not str(getattr(resp, 'content', '') or '').strip():
                 last_err = RuntimeError('模型返回空 content（思考截断），已自动重试')
                 continue
@@ -259,9 +292,15 @@ def run_legal_qa_stream(
     client=None,
     max_steps: int = 2,
     tenant_id: str = 'default',
-    max_answer_tokens: int = 4000,
+    max_answer_tokens: Optional[int] = None,
+    reasoning_effort: str = 'low',
 ) -> Iterator[dict]:
     """流式受控 ReAct 法务问答引擎（T32 主干）。
+
+    v2.0.6 新增 reasoning_effort 思考档位（'low'|'medium'|'high'，默认 low）：
+    - 档位联动输出预算（低 4000 / 中 6000 / 高 8000），显式传 max_answer_tokens
+      时以显式值优先；
+    - 档位透传至模型网关覆盖 yaml 默认；high 档系统提示词解锁 1500 字详尽作答。
 
     事件帧顺序严格为：
         - {'type': 'step', 'data': {...}}          （每完成一步工具调用立即产出）
@@ -271,13 +310,18 @@ def run_legal_qa_stream(
     """
     _validate_qa_inputs(question, review_result, contract_text, max_steps)
 
+    effort = str(reasoning_effort or 'low').strip().lower()
+    if effort not in _VALID_EFFORTS:
+        effort = 'low'
+    max_answer_tokens = int(max_answer_tokens or _TIER_TOKEN_BUDGET[effort])
+
     if client is None:
         client = get_llm_client()
 
     start_ts = time.perf_counter()
     model_tier_used = 'flash'
 
-    sys_prompt = _build_system_prompt(review_result, contract_text, max_steps)
+    sys_prompt = _build_system_prompt(review_result, contract_text, max_steps, effort=effort)
     messages = [
         {'role': 'system', 'content': sys_prompt},
         {'role': 'user', 'content': f"用户法务追问：{question}"},
@@ -337,9 +381,17 @@ def run_legal_qa_stream(
                         stream_Prompt_msgs,
                         model_tier=model_tier_used,
                         max_tokens=max_answer_tokens,
+                        reasoning_effort=effort,
                     )
                 except TypeError:
-                    stream_gen = client.chat_stream(stream_Prompt_msgs, model_tier=model_tier_used)
+                    try:
+                        stream_gen = client.chat_stream(
+                            stream_Prompt_msgs,
+                            model_tier=model_tier_used,
+                            max_tokens=max_answer_tokens,
+                        )
+                    except TypeError:
+                        stream_gen = client.chat_stream(stream_Prompt_msgs, model_tier=model_tier_used)
 
                 for item in stream_gen:
                     if not isinstance(item, dict):
@@ -374,7 +426,8 @@ def run_legal_qa_stream(
                 return
 
         # 无 chat_stream 能力（如普通 FakeLLM）：退回非流式 chat()
-        final_resp, final_err = _chat_with_retry(client, finish_messages, max_tokens=max_answer_tokens)
+        final_resp, final_err = _chat_with_retry(client, finish_messages, max_tokens=max_answer_tokens,
+                                                 reasoning_effort=effort)
         if final_err is not None or final_resp is None:
             yield ('error', str(final_err or '模型调用返回为空'), [])
             return
@@ -400,7 +453,8 @@ def run_legal_qa_stream(
 
     # ---------------------------------------------------------------- 受控 ReAct 主循环
     for step_no in range(1, max_steps + 1):
-        resp, err = _chat_with_retry(client, messages, max_tokens=max_answer_tokens)
+        resp, err = _chat_with_retry(client, messages, max_tokens=max_answer_tokens,
+                                     reasoning_effort=effort)
         if err is not None or resp is None:
             detail_msg = f"服务暂时不可用（模型调用异常：{err}），请稍后重试。"
             yield {'type': 'error', 'data': {'detail': detail_msg}}
@@ -562,8 +616,13 @@ def run_legal_qa_stream(
 
 
 def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
-                 client=None, max_steps: int = 3, tenant_id: str = 'default') -> QAResponse:
-    """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问（流式引擎聚合包装）。"""
+                 client=None, max_steps: int = 3, tenant_id: str = 'default',
+                 reasoning_effort: str = 'low') -> QAResponse:
+    """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问（流式引擎聚合包装）。
+
+    v2.0.6：reasoning_effort 思考档位（'low'|'medium'|'high'）透传流式引擎，
+    联动输出预算与提示词口径。
+    """
     _validate_qa_inputs(question, review_result, contract_text, max_steps)
 
     if client is None:
@@ -581,6 +640,7 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
         client=client,
         max_steps=max_steps,
         tenant_id=tenant_id,
+        reasoning_effort=reasoning_effort,
     ):
         ftype = frame.get('type')
         fdata = frame.get('data') or {}

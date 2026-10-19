@@ -32,7 +32,7 @@
 | splitter | `split_clauses(text) -> list[Clause]` | W1-T2 |
 | rule_engine | `load_rules(path=None) -> dict` / `run_rules(text, clauses, config) -> list[Finding]` | W1-T3 |
 | orchestrator | `run_review(file_path, config_dir=None, use_llm=False) -> ReviewResult` | W1-T4 |
-| llm_gateway | `get_llm_client(env=None) -> LLMClient`; `LLMClient.chat(messages, model_tier) -> LLMResponse`; `total_usage() -> dict` | W1-T5 |
+| llm_gateway | `get_llm_client(env=None) -> LLMClient`; `LLMClient.chat(messages, model_tier, max_tokens=None, reasoning_effort=None) -> LLMResponse`; `total_usage() -> dict` | W1-T5 |
 | quote_verifier | `normalize_zh(text) -> str`; `verify_quote(quote, source, threshold=0.90) -> bool` | W1-T6 |
 
 ## 全局编码规范
@@ -63,7 +63,7 @@
 |---|---|---|
 | preprocessor | `strip_announcement_noise(text, enable_ocr=False, ocr_image_path=None) -> tuple[str, dict]` | W5-T14 |
 | rag | `search_statutes(query, top_k=3) -> list[dict]` / `diff_with_template(contract_type, clause_text) -> dict` | W5-T15 |
-| react_agent | `ReActStep` / `QAResponse`（数据类，定义于本模块）/ `run_legal_qa(question, review_result, contract_text, client=None, max_steps=3, tenant_id='default') -> QAResponse` | W5-T16 |
+| react_agent | `ReActStep` / `QAResponse`（数据类，定义于本模块）/ `run_legal_qa(question, review_result, contract_text, client=None, max_steps=3, tenant_id='default', reasoning_effort='low') -> QAResponse`（v2.0.6：reasoning_effort 'low'/'medium'/'high' 联动输出预算 4000/6000/8000 与提示词字数口径；`run_legal_qa_stream(...)` 同参，max_answer_tokens=None 时按档位取值） | W5-T16 |
 | redline | `inject_word_comments(src_docx_path, findings, out_docx_path=None, author='AI法务初审员') -> bytes` / `inject_pdf_highlights(src_pdf_path, findings, out_pdf_path=None, author='AI法务初审员') -> bytes` | W5-T17 |
 
 ## 模块接口（V2.0 兼容扩展——新增默认参数，不传参时行为与 V1.0 完全一致）

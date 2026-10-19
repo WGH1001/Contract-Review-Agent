@@ -155,6 +155,7 @@ def create_qa_router(session_factory) -> APIRouter:
                 client=None,
                 max_steps=int(req.max_steps or 3),
                 tenant_id=tenant_code,
+                reasoning_effort=req.reasoning_effort,
             )
         except (ValueError, TypeError) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
@@ -193,7 +194,7 @@ def create_qa_router(session_factory) -> APIRouter:
                     client=None,
                     max_steps=max_steps,
                     tenant_id=tenant_code,
-                    max_answer_tokens=4000,
+                    reasoning_effort=body.reasoning_effort,
                 ):
                     payload_str = json.dumps(frame, ensure_ascii=False)
                     yield f"data: {payload_str}\n\n"

@@ -140,6 +140,8 @@ export interface QARequest {
   task_id: number
   question: string
   max_steps?: number
+  /** v2.0.6 思考档位：联动输出预算（低4000/中6000/高8000）与答案字数口径 */
+  reasoning_effort?: 'low' | 'medium' | 'high'
 }
 
 export interface QAResponseOut {

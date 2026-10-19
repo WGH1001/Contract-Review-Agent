@@ -121,19 +121,24 @@ class LLMClient:
 
         return cost
 
-    def chat(self, messages: list, model_tier: str = 'flagship', max_tokens: Optional[int] = None) -> LLMResponse:
+    def chat(self, messages: list, model_tier: str = 'flagship', max_tokens: Optional[int] = None,
+             reasoning_effort: Optional[str] = None) -> LLMResponse:
         """调用模型并返回 LLMResponse（含 token 与成本计量）。
 
         Args:
             messages: OpenAI 格式消息列表。
             model_tier: 'flagship' | 'flash'。
             max_tokens: 可选生成 token 硬上限（None 时读取 chat_options.max_tokens）。
+            reasoning_effort: 可选思考档位覆盖（v2.0.6，'low'|'medium'|'high'）——
+                传入时覆盖 models.yaml chat_options 里的默认值，不传用配置默认。
         """
         model_name = self.models.get(model_tier)
         if not model_name:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
         extra_body = self._build_extra_body()
+        if reasoning_effort:
+            extra_body['reasoning_effort'] = reasoning_effort
         resolved_max_tokens = self._resolve_max_tokens(max_tokens)
 
         temperature = 0.2
@@ -206,15 +211,20 @@ class LLMClient:
         messages: list,
         model_tier: str = 'flagship',
         max_tokens: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> Iterator[dict]:
         """流式调用模型，逐 chunk 产出 {'type': 'delta', 'text': str}，
         结束时产出 {'type': 'final', 'response': LLMResponse}。
+
+        reasoning_effort: 可选思考档位覆盖（v2.0.6），传入时覆盖 yaml 默认值。
         """
         model_name = self.models.get(model_tier)
         if not model_name:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
         extra_body = self._build_extra_body()
+        if reasoning_effort:
+            extra_body['reasoning_effort'] = reasoning_effort
         resolved_max_tokens = self._resolve_max_tokens(max_tokens)
         temperature = 0.2
 
