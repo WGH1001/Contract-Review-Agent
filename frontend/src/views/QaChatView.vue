@@ -44,6 +44,14 @@ function formatSessionTime(ts?: string | null): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// 全部历史视图：会话项显示所属合同短名（替代易混淆的纯编号）
+function contractShortName(taskId: number): string {
+  const t = doneTasks.value.find((x) => x.id === taskId)
+  const name = (t?.title || t?.file_name || '').trim()
+  if (!name) return `合同#${taskId}`
+  return name.length > 10 ? `${name.slice(0, 10)}…` : name
+}
+
 async function refreshSessions(): Promise<void> {
   sessionsLoading.value = true
   try {
@@ -664,7 +672,7 @@ onUnmounted(() => {
             >
               <div class="hs-item-title">{{ s.title }}</div>
               <div class="hs-item-meta">
-                <span v-if="sessionsScope === 'all'" class="hs-task-badge">#{{ s.task_id }}</span>
+                <span v-if="sessionsScope === 'all'" class="hs-task-badge">{{ contractShortName(s.task_id) }}</span>
                 <span>{{ formatSessionTime(s.updated_at) }}</span>
                 <span>{{ s.message_count }} 条</span>
               </div>
