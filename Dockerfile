@@ -25,6 +25,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 
+
+# 优先复制 requirements.txt 并安装 Python 依赖（含 rapidocr-onnxruntime）
+# PIP_INDEX_URL：容器内走阿里云镜像源（默认 pypi.org 国内极慢，实测 19 分钟未完成）
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
 # OCR 系统依赖（2026-10-20）：opencv 非 headless 版需要 libGL/libxcb/libglib，
 # python:3.12-slim 缺失会导致 rapidocr 导入失败（表现为"未安装 OCR 引擎"）；
 # apt 源同步切换阿里云（容器直连 deb.debian.org 不通）
@@ -34,11 +40,6 @@ RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g;s/security.debian.org/mirrors.
     && apt-get install -y -qq --no-install-recommends \
         libgl1 libglib2.0-0 libxcb1 \
     && rm -rf /var/lib/apt/lists/*
-
-# 优先复制 requirements.txt 并安装 Python 依赖（含 rapidocr-onnxruntime）
-# PIP_INDEX_URL：容器内走阿里云镜像源（默认 pypi.org 国内极慢，实测 19 分钟未完成）
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
 
 # 按白名单复制后端、内核、配置、脚本与知识库资产
 COPY backend/ /app/backend/
