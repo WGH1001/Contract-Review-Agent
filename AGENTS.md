@@ -26,7 +26,7 @@
 ## 目录速记
 
 `core/`=审查内核（解析/切分/规则/语义/RAG/ReAct/Redline/编排）·
-`backend/`=FastAPI 服务层（8 张表/异步队列/SSE/8 组路由/HMAC 鉴权/审计）·
+`backend/`=FastAPI 服务层（7 张表/异步队列/SSE/8 组路由/HMAC 鉴权/审计）·
 `frontend/`=Vue3 九模块 · `config/`=规则与模型配置（已卷挂载，改 yaml 即时生效）·
 `tests/`=271 项测试 · `data/knowledge/`=法条库与模板 · `data/uploads/`=运行时上传。
 

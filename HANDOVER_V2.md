@@ -7,15 +7,18 @@
 
 ---
 
-> ══ **当前状态横幅（2026-10-19 更新）：V2.0.6 已发版** ══
+> ══ **当前状态横幅（2026-10-20 更新）：V2.0.9 已发版** ══
 >
-> - 后端 **256 项 pytest 全绿**（V1.0 的 88 项零回归）+ 前端 vue-tsc / build 零错误；
+> - 后端 **271 项 pytest 全绿**（V1.0 的 88 项零回归）+ 前端 vue-tsc / build 零错误；
 > - **Docker 容器化生产可用**（healthy + 鉴权链 + 七动线全功能体检通过）；
 > - **15 份语料并发压测 15/15**（端到端 ~1.2s / 吞吐 ~13 任务/秒）；
-> - 问答新增**推理深度三档切换**（⚡极速 15s / ⚖️均衡 33s / 🧠深度 205s 详尽模式）；
+> - 问答**推理深度三档切换**（⚡极速 15s / ⚖️均衡 33s / 🧠深度 205s 详尽模式）
+>   + **历史会话持久化**（侧栏/重命名/跨合同回看）+ **答后 AI 追问推荐**；
+> - MaaS 内网网关对接**准备就绪**（prod 写实实测打通，切 default_env 一个词即切换）；
 > - **文档导读**：一~五章为规划期存档（20 张任务卡已全部执行完毕，实际执行差异
->   见文末「收官记录 · 已知问题」）；第六章起为收官记录与 v2.0.x 发版档案；
->   文末**「后续升级任务卡 T40~T43」为待派发任务卡**（发 Gemini 用，规格全内嵌）。
+>   见文末「收官记录 · 已知问题」）；其后为收官记录与 v2.0.1~v2.0.9 发版档案
+>   （各版本基线数字为当时快照，当前以本横幅为准）；文末任务卡区：
+>   **T44/T45 已落地，T40~T42 待派发，T43 就绪待切换**（规格全内嵌）。
 
 ---
 
@@ -429,8 +432,8 @@ npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
    llm_review（语义审查）→ rag（BM25+模板Diff）→ react_agent（受控循环+
    流式）→ redline（OOXML批注+PDF高亮）→ report → orchestrator（on_step
    回调+preprocess+tenant穿透）→ feedback（多租户记忆）；
-2. **服务层** backend/：models 6表 / worker 线程池队列+单调progress / 
-   broadcaster / 七组路由（tasks上传列表详情SSE反馈 / dashboard 24键 /
+2. **服务层** backend/：models 7表 / worker 线程池队列+单调progress / 
+   broadcaster / 八组路由（tasks上传列表详情SSE反馈 / dashboard 24键 /
    reports三格式 / qa同步+流式 / rules / auth / audit）/ auth.py HMAC 
    token（AUTH_SECRET 环境变量，缺省 dev 值仅限本地）/ main.py 审计
    middleware + 单端口静态托管；
@@ -439,8 +442,8 @@ npm run build 零错误。T29 之后进入 W8 容器化编排（前端 Nginx +
 4. **数据层**：SQLite（enterprise.db 主库 WAL + feedback.db 记忆库），
    DATABASE_URL 一键切 PostgreSQL（表定义全通用类型）；
 5. **部署层**：多阶段 Dockerfile（node22 builder → py312 slim）+
-   docker-compose（data 卷持久化 + healthcheck）+ nginx.conf 可选
-   （SSE proxy_buffering off 三件套）。
+   docker-compose（data 卷持久化 + config 卷挂载【改模型配置即时生效】+
+   healthcheck）+ nginx.conf 可选（SSE proxy_buffering off 三件套）。
 
 ## 三、部署与运行手册（速查）
 
@@ -465,7 +468,7 @@ docker compose up --build -d     # .env 参考 .env.example
    并以 `reasoning_effort` 档位接管（问答 16s 级；审查走后台队列 + SSE，
    不阻塞界面）。三个思考档位的量化对比见 v2.0.6 发版记录；
 2. ~~**fitz → pymupdf API 迁移**~~：✅ **已完成**（2026-10-18，commit
-   4dd6aa2）——6 文件 42 处机械改名 + importorskip 特例，启动告警清零；处理；
+   4dd6aa2）——6 文件 42 处机械改名 + importorskip 特例，启动告警清零；
 3. **app.py（V1.0 Streamlit 入口）**：保留于仓库根作为 V1.0 存档，
    非主入口，去留待产品决策；
 4. **偶发 LLM 网关超时**：上游偶发抖动可致单次问答失败，重试即恢复
@@ -628,11 +631,11 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 ---
 
-## 【后续升级任务卡 T40 ~ T43】（待派发 · 发 Gemini 用，规格全内嵌）
+## 【后续升级任务卡 T40 ~ T45】（T44/T45 已落地；T40~T42 待派发、T43 就绪待切换 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
-> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 256 项测试零回归。**
+> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 271 项测试零回归。**
 
 ### 任务卡 T40 · PostgreSQL 16 生产级切换（上线部署前执行）
 
@@ -648,7 +651,7 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   `postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review`
   即完成切换；models.py 各列类型核对 PG 兼容性（JSON/DateTime/Boolean）；
   测试仍用 sqlite 内存库，不受影响；
-- **验收线**：256 项测试全绿 + 迁移脚本往返校验（逐表行数一致 + 抽样字段
+- **验收线**：271 项测试全绿 + 迁移脚本往返校验（逐表行数一致 + 抽样字段
   比对）+ compose 双容器拉起后七动线全链路体检通过；
 - **前置**：无（compose 已预留注释占位）。
 
@@ -661,10 +664,10 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   **缺省回退进程内 queue.Queue——保持零依赖可跑**；去重集合同步迁 Redis
   SET）；`backend/routers/dashboard.py`（stats 按租户维度 key 加 TTL 缓存）；
   `docker-compose.yml`（+`redis:7-alpine` 服务）；
-- **规格要点**：**无 Redis 环境时行为必须与现状完全一致**（256 项测试在
+- **规格要点**：**无 Redis 环境时行为必须与现状完全一致**（271 项测试在
   无 Redis 环境全绿是硬性验收）；任务幂等语义不回归；SSE 进度广播暂留
-  进程内（单 worker 部署形态够用，跨实例广播列入 T44 候选）；
-- **验收线**：256 项测试全绿 + 双 worker 进程并发消费同一 Redis 队列无重复
+  进程内（单 worker 部署形态够用，跨实例广播列入后续候选）；
+- **验收线**：271 项测试全绿 + 双 worker 进程并发消费同一 Redis 队列无重复
   消费 + 压测复跑 15/15 + 缓存命中路径可观测（日志标记）；
 - **前置**：无（独立于 T40，可并行）。
 
@@ -679,7 +682,7 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 - **规格要点**：password_hash 为空的存量演示账号保持兼容（空值 = 演示
   免密模式，生产环境由脚本批量置密）；AUTH_SECRET 的 dev 默认值仅允许
   DEBUG=1 时启用；specialist/admin 演示密码上线前必须改；
-- **验收线**：256 项测试全绿 + 新增 ≥4 项密码测试（哈希设置/正确校验/
+- **验收线**：271 项测试全绿 + 新增 ≥4 项密码测试（哈希设置/正确校验/
   错误密码 401/空值兼容）；
 - **前置**：无（独立）。
 
@@ -738,7 +741,8 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 ---
 
-**任务卡维护备注**：T40/T41/T42/T43/T44/T45 互相独立可任意排序；建议执行顺序
-T42（安全，上线前必做）→ T40（PG，随部署）→ T41（Redis，随扩容）→
-T44（问答历史 ✅ 已落地）→ T45（AI 追问推荐，随产品打磨）→ T43（MaaS，
-随账号）。新完成时在本节标注状态并同步冷启动口令速览。
+**任务卡维护备注**：T40~T45 状态——**T44 ✅ 已落地（v2.0.7/v2.0.8/v2.0.9）、
+T45 ✅ 已落地（v2.0.9）**；T40~T42 待派发、T43 就绪待切换（等切换时机）。
+建议执行顺序：T42（安全，上线前必做）→ T40（PG，随部署）→ T41（Redis，
+随扩容）→ T43（MaaS，择机切 default_env 即可）。新完成时在本节标注状态并
+同步冷启动口令速览与 AGENTS.md 基线。
