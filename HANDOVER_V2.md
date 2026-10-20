@@ -679,10 +679,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 - **目标**：演示级鉴权 → 生产级（当前登录为用户名即身份的演示模式）；
 - **改动文件**：`requirements.txt`（+`bcrypt==4.*`）；`backend/models.py`
-  （User 表加 `password_hash` 可空列）；`backend/auth.py`（登录时 bcrypt
-  校验；`AUTH_SECRET` 无环境变量时启动打印强警告并要求 DEBUG 显式开启）；
-  `backend/routers/auth.py`（密码设置/修改接口 + 首次登录强制改密提示）；
-  新增 `scripts/reset_password.py`（运维改密工具）；
+  （User 表加 `password_hash` 可空列，String(128)）；`backend/database.py`
+  （`_run_lightweight_migrations` 增加存量 users 表幂等补列：
+  `ALTER TABLE users ADD COLUMN password_hash VARCHAR(128)`）；`backend/auth.py`
+  （登录时 bcrypt 校验；`AUTH_SECRET` 无环境变量时启动打印强警告并要求 DEBUG
+  显式开启）；`backend/routers/auth.py`（密码设置/修改接口 + 首次登录强制
+  改密提示）；新增 `scripts/reset_password.py`（运维改密工具）；
 - **规格要点**：password_hash 为空的存量演示账号保持兼容（空值 = 演示
   免密模式，生产环境由脚本批量置密）；AUTH_SECRET 的 dev 默认值仅允许
   DEBUG=1 时启用；specialist/admin 演示密码上线前必须改；
