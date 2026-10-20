@@ -624,7 +624,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   （QAResponse.suggestions 字段 / QAResponseOut / qa.py 路由透传）与抽屉
   onDone 透传；
 - **验收**：271 项测试全绿（267 零回归 + 4 项建议帧测试）；容器实弹：
-  流式与同步两路 done 均带上下文追问。
+  流式与同步两路 done 均带上下文追问；
+- **【2026-10-20 午后追加】容器内 OCR 引擎修复**（Dockerfile）：slim 镜像
+  缺 libgl1/libglib2.0/libxcb1 导致 opencv 导入失败、解析器误判"未安装
+  OCR 引擎"（本地 venv 正常、容器内失败的环境差异）；Dockerfile 已补
+  系统库 + apt 源切阿里云；运行容器现场 apt 恢复（真实-01 重跑成功：
+  OCR 识别→1 高 2 中）。**此前任务 #9 的"解析失败"实为同根因，非 PDF 问题。**
 
 **基线：271 项测试全绿。**
 
