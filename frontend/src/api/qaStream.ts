@@ -7,6 +7,8 @@ export interface DoneEvent {
   answer: string
   citations: string[]
   steps: ReActStepItem[]
+  /** T45 每轮答完生成的 AI 追问推荐（最多 3 条、每条 <= 20 字） */
+  suggestions?: string[]
   prompt_tokens: number
   completion_tokens: number
   cost_estimate: number
@@ -111,10 +113,17 @@ export async function streamQaAsk(
       }
     } else if (ftype === 'done') {
       terminalFrameReceived = true
+      const rawSugs = Array.isArray(fdata.suggestions) ? (fdata.suggestions as unknown[]) : []
+      const cleanSugs = rawSugs
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 3)
+
       handlers.onDone?.({
         answer: String(fdata.answer || ''),
         citations: Array.isArray(fdata.citations) ? (fdata.citations as string[]) : [],
         steps: Array.isArray(fdata.steps) ? (fdata.steps as ReActStepItem[]) : [],
+        suggestions: cleanSugs,
         prompt_tokens: Number(fdata.prompt_tokens || 0),
         completion_tokens: Number(fdata.completion_tokens || 0),
         cost_estimate: Number(fdata.cost_estimate || 0),

@@ -181,6 +181,7 @@ async function handleSendQuestion(question: string): Promise<void> {
             target.text = doneEvt.answer || target.text
             target.citations = doneEvt.citations || []
             target.steps = doneEvt.steps || target.steps || []
+            target.suggestions = doneEvt.suggestions || []
             target.cost = doneEvt.cost_estimate || 0
             target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
             target.promptTokens = doneEvt.prompt_tokens

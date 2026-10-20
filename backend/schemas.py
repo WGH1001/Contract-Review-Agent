@@ -151,6 +151,7 @@ class QAResponseOut(BaseModel):
     answer: str
     citations: list[str] = []
     steps: list[dict] = []
+    suggestions: list[str] = []   # T45 AI 追问推荐
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_estimate: float = 0.0

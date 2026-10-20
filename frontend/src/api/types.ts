@@ -141,7 +141,7 @@ export interface QARequest {
   question: string
   max_steps?: number
   /** v2.0.6 思考档位：联动输出预算（low 4000 / high 6000 / max 12000）与答案字数口径
-   *  （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium） */
+   * （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium） */
   reasoning_effort?: 'low' | 'high' | 'max'
 }
 
@@ -149,13 +149,14 @@ export interface QAResponseOut {
   answer: string
   citations: string[]
   steps: ReActStepItem[]
+  suggestions?: string[]
   prompt_tokens: number
   completion_tokens: number
   cost_estimate: number
 }
 
 /**
- * 前端多轮问答消息对象（T26 QaDrawer 与 T27 QaChatView 共用）
+ * 前端多轮问答消息对象（T26 QaDrawer 与 T27 QaChatView 共用，T44 持久化，T45 含 suggestions）
  */
 export interface QaMessage {
   id?: string | number
@@ -163,11 +164,14 @@ export interface QaMessage {
   text: string
   citations?: string[]
   steps?: ReActStepItem[]
+  /** T45 AI 追问推荐（最多 3 条、每条 <= 20 字，随会话一并存档） */
+  suggestions?: string[]
   cost?: number
   elapsedSec?: number
   promptTokens?: number
   completionTokens?: number
   loading?: boolean
+  streaming?: boolean
   isError?: boolean
 }
 
@@ -219,6 +223,7 @@ export interface AuditLogListResponse {
   total: number
   items: AuditLogOut[]
 }
+
 export interface QaSessionMeta {
   id: number
   task_id: number
@@ -232,19 +237,4 @@ export interface QaSessionMeta {
 
 export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
-}
-
-export interface QaMessage {
-  id?: string | number
-  role: 'user' | 'assistant'
-  text: string
-  citations?: string[]
-  steps?: ReActStepItem[]
-  cost?: number
-  elapsedSec?: number
-  promptTokens?: number
-  completionTokens?: number
-  loading?: boolean
-  streaming?: boolean
-  isError?: boolean
 }

@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""T16 / T32 · 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核 + SSE 流式输出）。
+"""T16 / T32 / T45 · 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核 + SSE 流式输出 + AI 追问推荐）。
 
 模块定位（V2.0 混合智能体编排层 ③，HANDOVER_V2.md 第二节）：
     主干状态机不变，仅在【法务问答】与【疑难条款复核】两个局部场景引入
     **有界（Bounded）ReAct**：最多 max_steps 步、工具集固定为 core/tools.py 四工具、
     每步结构化可审计（ReActStep 轨迹完整落 QAResponse.steps，供前端展示思维链）。
     T32 起：run_legal_qa_stream 为核心流式生成器主干（step -> answer_delta -> done），
-    run_legal_qa 作为其聚合包装器，确保 226 项既有单测 100% 零改动通过。
+    run_legal_qa 作为其聚合包装器，确保既有单测 100% 零改动通过。
+    T45 起：done 帧新增 suggestions: list[str] 字段（每轮最多 3 条、每条 <= 20 字）。
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import re
 import time
@@ -38,6 +39,7 @@ class QAResponse:
     prompt_tokens: int
     completion_tokens: int
     cost_estimate: float
+    suggestions: list[str] = field(default_factory=list)  # T45 AI 追问推荐（同步路径同流式口径）
 
 
 def _render_tool_specs() -> str:
@@ -55,6 +57,7 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
 
     v2.0.6：effort='high'（深度档）解锁 1500 字详尽作答，其余档位保持
     默认 800 字精炼口径。
+    T45：action 为 finish 时顺手生成 3 条 <=20 字的追问推荐（suggestions）。
     """
     stats = review_result.stats or {}
     doc_name = stats.get('document_name', '当前合同')
@@ -94,7 +97,8 @@ def _build_system_prompt(review_result: ReviewResult, contract_text: str, max_st
            '条款号与法条引用）；仅当用户问题中明确要求详尽/深度/全面分析时才允许'
            '放宽至 1500 字')
         + '",\n'
-        '  "citations": ["当 action 为 finish 时列出引用的合同条款号（如 第五条）或工具返回的法条（如 《民法典》第五百八十五条）"]\n'
+        '  "citations": ["当 action 为 finish 时列出引用的合同条款号（如 第五条）或工具返回的法条（如 《民法典》第五百八十五条）"],\n'
+        '  "suggestions": ["当 action 为 finish 时，基于本轮发现与合同上下文顺手生成 3 个用户接下来可能追问的简短问题（每条不超过 20 字）；否则填空数组 []"]\n'
         "}\n"
         "注意：作答将被逐字流式呈现，请一次性输出完整答案（不要输出“正在思考…”等过程性文字）。"
     )
@@ -165,6 +169,96 @@ _TIER_TOKEN_BUDGET = {'low': 4000, 'high': 6000, 'max': 12000}
 # v2.0.6 档位 → 工具轮次联动表（深度档可自主调用更多工具轮次）
 _TIER_STEPS = {'low': 2, 'high': 3, 'max': 3}
 _VALID_EFFORTS = tuple(_TIER_TOKEN_BUDGET)
+
+# T45 追问推荐规格常量：每轮最多 3 条、每条 <= 20 字
+_MAX_SUGGESTIONS = 3
+_MAX_SUGGESTION_CHARS = 20
+
+
+def _sanitize_suggestions(raw_list: object, question: str = '') -> list[str]:
+    """清洗并截断追问建议列表：去空、去序号、去重、排除原问题、单条 <=20 字、最多 3 条。"""
+    if not isinstance(raw_list, list):
+        return []
+    q_clean = (question or '').strip()
+    result: list[str] = []
+    for item in raw_list:
+        if not isinstance(item, str):
+            continue
+        cleaned = re.sub(r'^(?:[0-9]+[\.、\)\s]+|[①②③④⑤\-\*•\s]+)', '', item.strip())
+        cleaned = cleaned.strip('"\'“”‘’ ')
+        if not cleaned or cleaned == q_clean:
+            continue
+        if len(cleaned) > _MAX_SUGGESTION_CHARS:
+            if cleaned.endswith(('？', '?')):
+                cleaned = cleaned[:_MAX_SUGGESTION_CHARS - 1].rstrip('，。；、,.？? ') + '？'
+            else:
+                cleaned = cleaned[:_MAX_SUGGESTION_CHARS]
+        if cleaned and cleaned not in result:
+            result.append(cleaned)
+        if len(result) >= _MAX_SUGGESTIONS:
+            break
+    return result
+
+
+def _build_fallback_suggestions(
+    question: str,
+    answer_text: str,
+    review_result: ReviewResult,
+    steps: list[ReActStep],
+) -> list[str]:
+    """当模型未显式输出 suggestions 字段时，基于当前合同风险发现与本轮工具轨迹生成最多 3 条追问推荐。"""
+    q_clean = (question or '').strip()
+    candidates: list[str] = []
+
+    # 1. 优先从合同已检出的风险项生成贴身追问
+    findings = getattr(review_result, 'findings', None) or []
+    for f in findings:
+        c_no = str(getattr(f, 'clause_no', '') or '').strip()
+        r_name = str(getattr(f, 'rule_name', '') or '').strip()
+        if c_no and r_name:
+            cand = f"{c_no}的{r_name}怎么改？"
+            if len(cand) > _MAX_SUGGESTION_CHARS:
+                cand = f"{c_no}条款如何修改？"
+        elif r_name:
+            cand = f"{r_name}风险如何规避？"
+        else:
+            continue
+        if cand != q_clean and cand not in q_clean:
+            candidates.append(cand)
+        if len(candidates) >= 2:
+            break
+
+    # 2. 结合本轮调用过的 ReAct 工具推荐互补追问
+    used_actions = {getattr(s, 'action', '') for s in (steps or [])}
+    if 'search_statutes' in used_actions and 'diff_template' not in used_actions:
+        candidates.append("与我方标准模板有何差异？")
+    if 'calc_exposure' not in used_actions:
+        candidates.append("整体违约敞口金额是多少？")
+    if 'diff_template' in used_actions:
+        candidates.append("偏离条款的具体修改措辞？")
+
+    # 3. 通用高价值法务追问兜底
+    candidates.extend([
+        "具体修改措辞怎么写？",
+        "如何增设解约保护条款？",
+        "争议管辖条款有风险吗？",
+    ])
+
+    return _sanitize_suggestions(candidates, question=q_clean)
+
+
+def _generate_suggestions(
+    raw_suggestions: object,
+    question: str,
+    answer_text: str,
+    review_result: ReviewResult,
+    steps: list[ReActStep],
+) -> list[str]:
+    """T45 追问推荐生成入口：优先清洗模型同次生成的 suggestions，缺失或为空时回退上下文推荐。"""
+    cleaned = _sanitize_suggestions(raw_suggestions, question=question)
+    if cleaned:
+        return cleaned
+    return _build_fallback_suggestions(question, answer_text, review_result, steps)
 
 
 def _call_client_chat(client, messages: list[dict], model_tier: str = 'flash', max_tokens: Optional[int] = None,
@@ -321,7 +415,7 @@ def run_legal_qa_stream(
     事件帧顺序严格为：
         - {'type': 'step', 'data': {...}}          （每完成一步工具调用立即产出）
         - {'type': 'answer_delta', 'data': {'text': str}} （finish 阶段逐块流式产出）
-        - {'type': 'done', 'data': {...}}          （终帧，汇总完整结果与计量）
+        - {'type': 'done', 'data': {...}}          （终帧，汇总完整结果、suggestions 与计量）
         - {'type': 'error', 'data': {'detail': str}}（任何模型异常或不可恢复错误，产出后终止）
     """
     effort = str(reasoning_effort or 'low').strip().lower()
@@ -361,14 +455,20 @@ def run_legal_qa_stream(
             total_completion_tokens += int(getattr(resp, 'completion_tokens', 0) or 0)
             total_cost += float(getattr(resp, 'cost_estimate', 0.0) or 0.0)
 
-    def _make_done_frame(final_answer: str, raw_cits: list) -> dict:
+    def _make_done_frame(final_answer: str, raw_cits: list, raw_sugs: Optional[list] = None) -> dict:
         clean_cits = _verify_citations(raw_cits, final_answer, observations, review_result, contract_text)
+        try:
+            clean_sugs = _generate_suggestions(raw_sugs, question, final_answer, review_result, steps)
+        except Exception:
+            # T45 铁律：生成失败/超时静默跳过，绝不阻塞 done 帧
+            clean_sugs = []
         elapsed_sec = round(time.perf_counter() - start_ts, 3)
         return {
             'type': 'done',
             'data': {
                 'answer': final_answer,
                 'citations': clean_cits,
+                'suggestions': clean_sugs,
                 'steps': _serialize_steps(steps),
                 'prompt_tokens': total_prompt_tokens,
                 'completion_tokens': total_completion_tokens,
@@ -429,6 +529,7 @@ def run_legal_qa_stream(
                 joined = "".join(chunks).strip()
                 # 若流式返回的是 JSON 字符串（如测试 FakeStreamClient 返回了 JSON），自动提取 answer 字段
                 extracted_cits: list = []
+                extracted_sugs: list = []
                 if joined.startswith('{') and joined.endswith('}'):
                     try:
                         parsed_obj = _parse_json_object(joined)
@@ -437,10 +538,12 @@ def run_legal_qa_stream(
                             joined = ans_field
                         if isinstance(parsed_obj.get('citations'), list):
                             extracted_cits = parsed_obj.get('citations')
+                        if isinstance(parsed_obj.get('suggestions'), list):
+                            extracted_sugs = parsed_obj.get('suggestions')
                     except Exception:
                         pass
 
-                yield ('final', joined, [final_resp_obj, extracted_cits])
+                yield ('final', joined, [final_resp_obj, extracted_cits, extracted_sugs])
                 return
             except Exception as stream_err:
                 yield ('error', str(stream_err), [])
@@ -455,6 +558,7 @@ def run_legal_qa_stream(
 
         raw_content = (final_resp.content or '').strip()
         extracted_cits = []
+        extracted_sugs = []
         ans_text = raw_content
         try:
             parsed_obj = _parse_json_object(raw_content)
@@ -463,12 +567,14 @@ def run_legal_qa_stream(
                 ans_text = ans_candidate
             if isinstance(parsed_obj.get('citations'), list):
                 extracted_cits = parsed_obj.get('citations')
+            if isinstance(parsed_obj.get('suggestions'), list):
+                extracted_sugs = parsed_obj.get('suggestions')
         except Exception:
             pass
 
         if ans_text:
             yield ('delta', ans_text, [])
-        yield ('final', ans_text, [final_resp, extracted_cits])
+        yield ('final', ans_text, [final_resp, extracted_cits, extracted_sugs])
 
     has_stream_attr = hasattr(client, 'chat_stream') and callable(getattr(client, 'chat_stream'))
 
@@ -503,7 +609,7 @@ def run_legal_qa_stream(
             steps.append(finish_step)
             if ans_text:
                 yield {'type': 'answer_delta', 'data': {'text': ans_text}}
-            yield _make_done_frame(ans_text, [])
+            yield _make_done_frame(ans_text, [], [])
             return
 
         thought = str(parsed.get('thought') or '').strip()
@@ -513,6 +619,7 @@ def run_legal_qa_stream(
             action_input = {}
         answer = str(parsed.get('answer') or '').strip()
         raw_citations = parsed.get('citations') if isinstance(parsed.get('citations'), list) else []
+        raw_suggestions = parsed.get('suggestions') if isinstance(parsed.get('suggestions'), list) else []
 
         # 分支 1：模型在循环内直接返回 action == 'finish'
         if action == 'finish':
@@ -528,6 +635,7 @@ def run_legal_qa_stream(
                 steps.append(finish_step)
                 final_ans_str = ''
                 stream_cits: list = raw_citations
+                stream_sugs: list = raw_suggestions
                 for ev_type, ev_val, ev_meta in _stream_finish_answer(messages):
                     if ev_type == 'delta':
                         yield {'type': 'answer_delta', 'data': {'text': ev_val}}
@@ -537,12 +645,14 @@ def run_legal_qa_stream(
                             _accumulate_usage(ev_meta[0])
                         if ev_meta and len(ev_meta) > 1 and ev_meta[1]:
                             stream_cits = ev_meta[1]
+                        if ev_meta and len(ev_meta) > 2 and ev_meta[2]:
+                            stream_sugs = ev_meta[2]
                     elif ev_type == 'error':
                         yield {'type': 'error', 'data': {'detail': f"流式生成中断：{ev_val}"}}
                         return
                 if not final_ans_str:
                     final_ans_str = thought or '已完成分析。'
-                yield _make_done_frame(final_ans_str, stream_cits)
+                yield _make_done_frame(final_ans_str, stream_cits, stream_sugs)
                 return
 
             if not answer:
@@ -556,7 +666,7 @@ def run_legal_qa_stream(
             )
             steps.append(finish_step)
             yield {'type': 'answer_delta', 'data': {'text': answer}}
-            yield _make_done_frame(answer, raw_citations)
+            yield _make_done_frame(answer, raw_citations, raw_suggestions)
             return
 
         # 分支 2：执行工具调用并立即产出 step 事件帧
@@ -610,6 +720,7 @@ def run_legal_qa_stream(
 
     final_ans_text = ''
     final_cits_list: list = []
+    final_sugs_list: list = []
     stream_failed = False
 
     for ev_type, ev_val, ev_meta in _stream_finish_answer(messages):
@@ -621,19 +732,21 @@ def run_legal_qa_stream(
                 _accumulate_usage(ev_meta[0])
             if ev_meta and len(ev_meta) > 1 and ev_meta[1]:
                 final_cits_list = ev_meta[1]
+            if ev_meta and len(ev_meta) > 2 and ev_meta[2]:
+                final_sugs_list = ev_meta[2]
         elif ev_type == 'error':
             stream_failed = True
             break
 
     if not stream_failed and final_ans_text:
-        yield _make_done_frame(final_ans_text, final_cits_list)
+        yield _make_done_frame(final_ans_text, final_cits_list, final_sugs_list)
         return
 
     # 终极兜底：若强制收敛调用失败或未返回有效 answer，拼接现有观察摘要返回
     obs_summary = "；".join(o[:120] for o in observations) if observations else "无工具观察记录"
     fallback_answer = f"已达步数上限（{max_steps}步），基于现有观察的有限结论：{obs_summary}"
     yield {'type': 'answer_delta', 'data': {'text': fallback_answer}}
-    yield _make_done_frame(fallback_answer, [])
+    yield _make_done_frame(fallback_answer, [], [])
 
 
 def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
@@ -697,6 +810,7 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
             prompt_tokens=int(done_data.get('prompt_tokens', 0) or 0),
             completion_tokens=int(done_data.get('completion_tokens', 0) or 0),
             cost_estimate=round(float(done_data.get('cost_estimate', 0.0) or 0.0), 6),
+            suggestions=list(done_data.get('suggestions') or []),
         )
 
     fallback_ans = error_detail or "服务暂时不可用，请稍后重试。"

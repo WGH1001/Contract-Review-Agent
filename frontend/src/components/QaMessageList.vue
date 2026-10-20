@@ -68,7 +68,10 @@ function scrollToBottom(): void {
 
 watch(
   () =>
-    props.messages.map((m) => `${m.id}_${m.loading}_${m.steps?.length || 0}_${m.text?.length || 0}`),
+    props.messages.map(
+      (m) =>
+        `${m.id}_${m.loading}_${m.streaming}_${m.steps?.length || 0}_${m.text?.length || 0}_${m.suggestions?.length || 0}`,
+    ),
   () => {
     scrollToBottom()
   },
@@ -115,11 +118,7 @@ defineExpose({
               </span>
             </div>
 
-            <ReActSteps
-              v-if="msg.steps && msg.steps.length > 0"
-              :steps="msg.steps"
-              :default-open="true"
-            />
+            <ReActSteps v-if="msg.steps && msg.steps.length > 0" :steps="msg.steps" :default-open="true" />
           </template>
 
           <template v-else>
@@ -150,6 +149,23 @@ defineExpose({
 
               <span v-if="msg.steps && msg.steps.length > 0" class="token-meta">
                 本次消耗 ¥{{ Number(msg.cost || 0).toFixed(4) }} · {{ getToolCallCount(msg) }} 次工具调用
+              </span>
+            </div>
+
+            <!-- ★ T45：AI 追问推荐（「猜你想问」答后 chips，与开场 presetChips 互补） -->
+            <div
+              v-if="!msg.streaming && !msg.isError && msg.suggestions && msg.suggestions.length > 0"
+              class="followup-bar"
+            >
+              <span class="followup-prefix">💡 猜你想问：</span>
+              <span
+                v-for="sug in msg.suggestions"
+                :key="sug"
+                class="qa-chip followup-chip"
+                :class="{ 'is-disabled': sending }"
+                @click="handleChipClick(sug)"
+              >
+                {{ sug }}
               </span>
             </div>
           </template>
@@ -372,6 +388,42 @@ defineExpose({
   font-size: 10.5px;
   color: var(--mut);
   font-family: Consolas, monospace;
+}
+
+/* ★ T45 答后追问推荐栏 */
+.followup-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.followup-prefix {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--purple);
+}
+
+.followup-chip {
+  padding: 3px 10px;
+  font-size: 11px;
+  background: #faf5ff;
+  border-color: #ddd6ff;
+  color: #5b21b6;
+}
+
+.followup-chip:hover {
+  border-color: var(--purple);
+  background: #f3e8ff;
+  color: #4c1d95;
+}
+
+.followup-chip.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .chat-footer {

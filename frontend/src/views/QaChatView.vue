@@ -152,7 +152,7 @@ function buildSmartChips(findings: FindingOut[]): string[] {
 async function persistSessionFor(taskId: number, finalAnswer: string): Promise<void> {
   try {
     const bucket = sessionMap.value[taskId] || []
-    // 打字机可能仍在逐字上屏——持久化快照直接采用终帧全文，保证重载完整
+    // 打字机可能仍在逐字上屏——持久化快照直接采用终帧全文（含 T45 suggestions），保证重载完整
     const snapshot = bucket.map((m, idx) =>
       idx === bucket.length - 1 && m.role === 'assistant'
         ? { ...m, text: finalAnswer || m.text, loading: false, streaming: false }
@@ -413,11 +413,12 @@ async function handleSendQuestion(question: string): Promise<void> {
             startTypewriter()
             target.citations = doneEvt.citations || []
             target.steps = doneEvt.steps || target.steps || []
+            target.suggestions = doneEvt.suggestions || []
             target.cost = doneEvt.cost_estimate || 0
             target.elapsedSec = doneEvt.elapsed_sec ?? elapsedSec
             target.promptTokens = doneEvt.prompt_tokens
             target.completionTokens = doneEvt.completion_tokens
-            // T44：问答完成即持久化（快照采用终帧全文，打字机继续动画互不影响）
+            // T44 + T45：问答完成即持久化（快照采用终帧全文并携带 suggestions）
             void persistSessionFor(activeTask.id, doneEvt.answer || '')
           }
         },
@@ -482,6 +483,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         startTypewriter()
         fallbackTarget.citations = res.citations || []
         fallbackTarget.steps = res.steps || []
+        fallbackTarget.suggestions = res.suggestions || []
         fallbackTarget.cost = res.cost_estimate || 0
         fallbackTarget.elapsedSec = elapsedSec
         fallbackTarget.promptTokens = res.prompt_tokens
@@ -716,13 +718,7 @@ onUnmounted(() => {
 
       <!-- 多轮消息与输入组件（撑满视口剩余高度） -->
       <div class="chat-body-holder">
-        <QaMessageList
-          :messages="currentMessages"
-          :preset-chips="smartChips"
-          :sending="sending"
-          v-model:effort="effortMode"
-          @send="handleSendQuestion"
-        />
+        <QaMessageList :messages="currentMessages" :preset-chips="smartChips" :sending="sending" @send="handleSendQuestion" v-model:effort="effortMode"/>
       </div>
         </div>
       </div>

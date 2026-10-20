@@ -171,6 +171,7 @@ def create_qa_router(session_factory) -> APIRouter:
             answer=qa_resp.answer,
             citations=list(qa_resp.citations or []),
             steps=[dict(s.__dict__) for s in (qa_resp.steps or [])],
+            suggestions=list(getattr(qa_resp, 'suggestions', None) or []),
             prompt_tokens=int(qa_resp.prompt_tokens or 0),
             completion_tokens=int(qa_resp.completion_tokens or 0),
             cost_estimate=round(float(qa_resp.cost_estimate or 0.0), 6),
