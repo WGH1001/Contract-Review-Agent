@@ -11,7 +11,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import (JSON, CheckConstraint, Column, DateTime, Float,
+from sqlalchemy import (JSON, Boolean, CheckConstraint, Column, DateTime, Float,
                         ForeignKey, Integer, String, Text, create_engine, event)
 from sqlalchemy.orm import DeclarativeBase, relationship, sessionmaker
 
@@ -149,6 +149,8 @@ class QaSession(Base):
     username = Column(String(64), nullable=False, default='')
     title = Column(String(200), nullable=False, default='新对话')
     messages = Column(JSON, nullable=False, default=list)
+    # v2.0.8：用户手动重命名过的会话不再被「自动取首问」覆盖
+    title_custom = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
     updated_at = Column(DateTime, nullable=False, default=datetime.now,
                         onupdate=datetime.now)

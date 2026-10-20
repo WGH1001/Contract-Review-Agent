@@ -662,7 +662,7 @@ onUnmounted(() => {
             >
               <div class="hs-item-title">{{ s.title }}</div>
               <div class="hs-item-meta">
-                <span class="hs-task-badge">#{{ s.task_id }}</span>
+                <span v-if="sessionsScope === 'all'" class="hs-task-badge">#{{ s.task_id }}</span>
                 <span>{{ formatSessionTime(s.updated_at) }}</span>
                 <span>{{ s.message_count }} 条</span>
               </div>

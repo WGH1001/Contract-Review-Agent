@@ -84,15 +84,17 @@ def create_qa_sessions_router(session_factory):
 
     @router.post('')
     def create_session(payload: QaSessionCreate, user: Optional[dict] = Depends(get_optional_user)):
-        """新建会话；title 缺省时自动取首条 user 消息前 30 字。"""
+        """新建会话；title 缺省时自动取首条 user 消息前 30 字（title_custom=False）。"""
         tenant_id, username = _require_user(user)
+        explicit_title = (payload.title or '').strip()
         session = session_factory()
         try:
             row = QaSession(
                 task_id=payload.task_id,
                 tenant_id=tenant_id,
                 username=username,
-                title=(payload.title or '').strip() or _derive_title(payload.messages),
+                title=explicit_title or _derive_title(payload.messages),
+                title_custom=bool(explicit_title),
                 messages=payload.messages or [],
             )
             session.add(row)
@@ -105,7 +107,8 @@ def create_qa_sessions_router(session_factory):
     @router.put('/{session_id}')
     def update_session(session_id: int, payload: QaSessionUpdate,
                        user: Optional[dict] = Depends(get_optional_user)):
-        """更新会话：title 显式传则用之；否则随 messages 自动重取首问标题。"""
+        """更新会话：显式传 title → 视为用户重命名（title_custom=True，此后不再
+        被自动取名覆盖）；未自定义过且只传 messages → 自动重取首问标题。"""
         tenant_id, _ = _require_user(user)
         session = session_factory()
         try:
@@ -116,7 +119,8 @@ def create_qa_sessions_router(session_factory):
                 row.messages = payload.messages
             if payload.title is not None and payload.title.strip():
                 row.title = payload.title.strip()[:200]
-            elif payload.messages is not None:
+                row.title_custom = True
+            elif payload.messages is not None and not row.title_custom:
                 row.title = _derive_title(payload.messages, fallback=row.title)
             session.commit()
             session.refresh(row)

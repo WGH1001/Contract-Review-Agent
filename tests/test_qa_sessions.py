@@ -109,14 +109,28 @@ def test_04_list_is_lightweight_no_messages(sessions_env):
 def test_05_update_title_explicit_wins_and_auto_rederive(sessions_env):
     client, task_id, _ = sessions_env
     headers = _login(client)
+    # 未自定义标题的会话：只传 messages（title=None）→ 自动重取首问
     sid = _create(client, headers, task_id).json()['id']
-    # 显式 title 优先
-    client.put(f'/api/qa/sessions/{sid}', json={'title': '自定义标题'}, headers=headers)
-    assert client.get(f'/api/qa/sessions/{sid}', headers=headers).json()['title'] == '自定义标题'
-    # 只传 messages（title=None）→ 自动重取首问
     client.put(f'/api/qa/sessions/{sid}', json={'messages': [
         {'id': 'u-2', 'role': 'user', 'text': '定金上限是多少？'}]}, headers=headers)
     assert client.get(f'/api/qa/sessions/{sid}', headers=headers).json()['title'] == '定金上限是多少？'
+
+
+def test_10_renamed_title_survives_subsequent_updates(sessions_env):
+    """⑩ v2.0.8 重命名保护：✎ 改名后，后续追加消息不再被「自动取首问」覆盖。"""
+    client, task_id, _ = sessions_env
+    headers = _login(client)
+    sid = _create(client, headers, task_id).json()['id']
+    # ✎ 用户重命名（title_custom=True）
+    client.put(f'/api/qa/sessions/{sid}', json={'title': '我的租赁合同分析'}, headers=headers)
+    # 继续追问（只传 messages，不带 title）
+    client.put(f'/api/qa/sessions/{sid}', json={'messages': [
+        {'id': 'u-1', 'role': 'user', 'text': '第一问'},
+        {'id': 'a-1', 'role': 'assistant', 'text': '第一答'},
+        {'id': 'u-2', 'role': 'user', 'text': '第二问'}]}, headers=headers)
+    body = client.get(f'/api/qa/sessions/{sid}', headers=headers).json()
+    assert body['title'] == '我的租赁合同分析'      # 自定义标题不被覆盖
+    assert body['message_count'] == 3
 
 
 def test_06_delete_then_404(sessions_env):

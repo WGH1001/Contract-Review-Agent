@@ -434,10 +434,31 @@ def seed_demo_data(session) -> dict:
     return counts
 
 
+def _run_lightweight_migrations(engine) -> None:
+    """轻量迁移：为已存在的旧表补新增列（create_all 只建新表不改旧表）。
+
+    每条迁移幂等——列已存在时 ALTER 报错被静默吞掉。新库由 create_all
+    直接带全列，此处等于空操作。"""
+    from sqlalchemy import text
+    statements = [
+        # v2.0.8：qa_sessions 会话标题自定义标记（重命名保护）
+        "ALTER TABLE qa_sessions ADD COLUMN title_custom BOOLEAN DEFAULT 0",
+    ]
+    for stmt in statements:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text(stmt))
+                conn.commit()
+        except Exception:
+            # 列已存在（或方言差异）→ 静默跳过，迁移幂等
+            continue
+
+
 def init_db(database_url: str = None, seed: bool = True):
-    """初始化数据库：建全部 6 张表 +（seed=True 时）写种子数据，返回 Engine。"""
+    """初始化数据库：建全部表 +（seed=True 时）写种子数据，返回 Engine。"""
     engine = get_engine(database_url)
     Base.metadata.create_all(engine)
+    _run_lightweight_migrations(engine)
 
     if seed:
         SessionLocal = get_session_factory(engine)
