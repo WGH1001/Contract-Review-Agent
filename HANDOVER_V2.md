@@ -462,7 +462,14 @@ docker compose up --build -d     # .env 参考 .env.example
 3. **app.py（V1.0 Streamlit 入口）**：保留于仓库根作为 V1.0 存档，
    非主入口，去留待产品决策；
 4. **偶发 LLM 网关超时**：上游偶发抖动可致单次问答失败，重试即恢复
-   （问答有 FakeLLM 降级链路兜底，审查有 failed 状态+人话 error+重试按钮）。
+   （问答有 FakeLLM 降级链路兜底，审查有 failed 状态+人话 error+重试按钮）；
+5. **★ 容器运行期间严禁宿主机直写 enterprise.db（2026-10-20 实测教训）**：
+   SQLite WAL 的跨进程协调在 Docker Desktop Windows 挂载卷（gRPC-FUSE）上
+   不完整——容器运行时从宿主机直接读写主库会得到过期/分叉视图（实测表现：
+   API 删除后宿主机读到"复活"、宿主机更新与容器写入互相覆盖）。纪律：
+   **容器运行期间一切数据操作走 API**；确需直操作数据库（批量修正/迁移）
+   必须 `docker stop` → 宿主机单写者操作 → `docker start`（停机窗口内
+   单写者安全）。只读查询同样建议停机窗口或走 API。
 
 ## 五、协作模式归档
 
