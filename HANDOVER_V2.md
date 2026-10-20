@@ -20,6 +20,12 @@
 >   （各版本基线数字为当时快照，当前以本横幅为准）；文末任务卡区：
 >   **T44/T45 已落地，T40~T42 待派发，T43 就绪待切换**（规格全内嵌）。
 
+
+> **📋 全文目录导航**：
+> 「一~五」规划期存档（含 W8 的 T29/T31/T32 实施记录）→
+> 「══ V2.0 全线收官记录 ══」（内含收官一~五，注意与规划期编号区分）→
+> 「v2.0.1~v2.0.9 追加发版记录」→「任务卡 T40~T45」。**找现状看横幅与本导航，
+> 找历史看各记录节，找待办看文末任务卡区。**
 ---
 
 ## 一、为什么要从 V1.0 升级到 V2.0（痛点与立项依据）
@@ -83,71 +89,55 @@ V1.0 MVP 已完成确定性红线（15条）+ LLM 语义审查 + quote 逐字溯
 
 ---
 
-## 三、V2.0 完整目录结构树（增量扩展，零破坏 V1.0）
+## 三、V2.0 完整目录结构树（v2.0.9 实况更新 2026-10-20；规划期原版见 git 历史）
 
 ~~~text
-Contract-Review-Agent/
-├── HANDOVER.md                  ← V1.0 交接基线（保留不动）
-├── HANDOVER_V2.md               ← ★ 本文档：V2.0 架构规范与任务卡基准
-├── INTERFACE.md                 ← 接口规范（V2.0 在其末尾追加新模块签名，原签名禁改）
-├── requirements.txt             ← 新增 fastapi, uvicorn, sqlalchemy, pydantic, python-multipart, httpx
-├── docker-compose.yml           ← [W8] 生产级容器编排（FastAPI + Vue Nginx + PostgreSQL）
-├── Dockerfile                   ← [W8] 多阶段构建镜像
+Contract-Review-Agent/                        ← v2.0.9 实况结构（2026-10-20 更新）
+├── AGENTS.md / CLAUDE.md        ← AI Agent 接入指引（所有 AI 读的第一份文件）
+├── HANDOVER.md                  ← V1.0 交接基线（历史存档）
+├── HANDOVER_V2.md               ← ★ 本文档：横幅速览 + 规划存档 + 收官记录 + 发版档案 + 任务卡
+├── INTERFACE.md                 ← 接口签名契约（写死签名，严禁漂移）
+├── FRONTEND.md / README.md      ← 前端工程约定 / 项目门面
+├── requirements.txt             ← 依赖清单（纯 ASCII 注释——GBK 控制台教训）
+├── .env / .env.example          ← 密钥与环境变量（.env 不入库；含 ZHIPU/PRIVATE 双 Key）
+├── docker-compose.yml           ← 容器编排（app + data/config 卷挂载 + healthcheck；PG/Redis 注释占位）
+├── Dockerfile                   ← 多阶段构建（node22 builder → py312 slim）
+├── app.py / run_review.py       ← V1.0 Streamlit 与命令行入口（存档）
 ├── config/
-│   ├── rules.yaml               ← V1.0 默认红线库（作为初始化种子数据）
-│   └── models.yaml              ← 模型网关配置（demo=智谱 / prod=内网私有化）
-├── core/                        ← ★ 核心算法包（100% 兼容 V1.0，增量新增 5 个硬核模块）
-│   ├── interfaces.py            ← 【禁改】V1.0 五大数据类保持原样
-│   ├── parser.py                ← [V1.0 已锁定] T14 联动可选 OCR 降级分支
-│   ├── splitter.py              ← [V1.0 已锁定]
-│   ├── rule_engine.py           ← [V1.0 兼容升级] T18 支持 disabled_rule_ids 与 tenant_id 参数
-│   ├── llm_gateway.py           ← [V1.0 已锁定]
-│   ├── llm_review.py            ← [V1.0 已锁定]
-│   ├── quote_verifier.py        ← [V1.0 已锁定]
-│   ├── report.py                ← [V1.0 已锁定]
-│   ├── feedback.py              ← [V1.0 兼容升级] T18 扩展 tenant_id='default' 默认参数
-│   ├── orchestrator.py          ← [V1.0 兼容升级] T18 新增 on_step, preprocess, tenant_id, disabled_rule_ids
-│   ├── preprocessor.py          ← ★ [新增 T14] 公告头尾非合同噪音剥离器 + 可选 OCR 兜底
-│   ├── rag.py                   ← ★ [新增 T15] 民法典法规库检索 + 标准合同模板 Diff 比对引擎
-│   ├── tools.py                 ← ★ [新增 T16] Agent 四大标准工具封装（供 ReAct 调用）
-│   ├── react_agent.py           ← ★ [新增 T16] 受控 ReAct 循环引擎（多轮法务问答 + 疑难条款复核）
-│   └── redline.py               ← ★ [新增 T17] Word 原生 OOXML 批注气泡 + PDF 高亮批注副本双引擎
-├── data/
-│   ├── knowledge/               ← ★ [新增 T15] 法务知识库资产
-│   │   ├── statutes.json        ← 《民法典》合同编及司法解释核心条文结构化库（≥60条高频法条）
-│   │   └── templates/           ← 我方标准合同模板（标准采购合同.md / 标准销售合同.md / 标准NDA.md）
-│   └── enterprise.db            ← ★ [新增 T19] SQLAlchemy 生产级多租户关系型数据库
-├── backend/                     ← ★ [新增 W6] FastAPI 企业级异步后端
-│   ├── __init__.py
-│   ├── main.py                  ← FastAPI 应用入口、CORS、全局异常处理、静态挂载
-│   ├── database.py              ← SQLAlchemy Engine / SessionLocal / 初始化种子数据
-│   ├── models.py                ← 6 张核心 ORM 表定义
-│   ├── schemas.py               ← Pydantic v2 请求/响应强类型契约（含 SSE 消息模型）
-│   ├── auth.py                  ← 角色鉴权依赖与审计日志自动记录器
-│   ├── worker.py                ← 异步任务队列调度器 + SSE 状态流广播总线
-│   └── routers/
-│       ├── dashboard.py         ← GET /api/dashboard/stats (大盘统计与提效数据)
-│       ├── tasks.py             ← POST /api/tasks (单份/批量创建), GET /api/tasks/{id}/stream (SSE)
-│       ├── reports.py           ← GET /api/reports/{id}/docx | /redline | /csv (多格式导出)
-│       ├── qa.py                ← POST /api/qa/ask (基于合同上下文的 ReAct 法务问答)
-│       ├── rules.py             ← GET/PUT /api/rules (部门级阈值滑块 + 15条规则独立启停)
-│       └── audit.py             ← GET /api/audit/logs (管理员审计日志查询)
-├── frontend/                    ← ★ [新增 W7] Vue 3 + TypeScript + Vite 独立前端工程
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── index.html
+│   ├── rules.yaml               ← 15 条红线规则库（初始化种子）
+│   └── models.yaml              ← 模型网关配置（demo=智谱直连 / prod=内网 MaaS 10.0.2.81:3000）
+├── core/                        ← ★ 审查内核
+│   ├── interfaces.py            ← 【禁改】V1.0 数据类契约
+│   ├── parser.py                ← 文档解析（含扫描件 OCR 分支，缓存复用）
+│   ├── splitter.py / rule_engine.py / report.py / quote_verifier.py / llm_review.py
+│   ├── llm_gateway.py           ← 模型网关（demo/prod 双环境 + 400 自动去参重试）
+│   ├── preprocessor.py          ← 公告噪音剥离 + OCR 兜底
+│   ├── rag.py                   ← 法条 BM25 检索 + 模板 Diff（数据在 data/knowledge/）
+│   ├── tools.py                 ← ★ ReAct 四大工具（TOOL_SPECS 说明书 + run_tool 总调度）
+│   ├── react_agent.py           ← ★ 受控 ReAct 引擎（三档推理深度/工具轮次联动/追问推荐）
+│   ├── redline.py               ← Word 批注气泡 + PDF 高亮双引擎
+│   ├── orchestrator.py          ← 审查编排状态机（on_step/tenant 穿透）
+│   └── feedback.py              ← 误报/确认记忆库（多租户）
+├── data/                        ← 【卷挂载】升级代码不丢数据
+│   ├── enterprise.db (+wal/shm) ← 主库（SQLite WAL；7 张表）
+│   ├── uploads/                 ← 运行时上传合同（v2.0.2 pathing 按文件名兜底）
+│   └── knowledge/               ← statutes.json 法条库 + templates/ 标准模板
+├── backend/                     ← ★ FastAPI 服务层
+│   ├── main.py                  ← 应用入口（静态托管 dist + 审计中间件 + 8 组路由挂载）
+│   ├── database.py              ← Engine/Session/种子 + 轻量迁移 _run_lightweight_migrations
+│   ├── models.py                ← 7 张 ORM 表（含 T44 QaSession 历史会话）
+│   ├── schemas.py               ← Pydantic 契约（三档 reasoning_effort / 会话 / suggestions）
+│   ├── auth.py / worker.py / pathing.py   ← 鉴权审计 / 任务队列+SSE / 路径兜底(v2.0.2)
+│   └── routers/                 ← 8 组路由：tasks/dashboard/reports/qa/qa_sessions/rules/auth/audit
+├── frontend/                    ← ★ Vue3 + TS + Vite（dist 由 FastAPI 托管）
 │   └── src/
-│       ├── api/                 ← Axios 封装与 SSE EventSource 客户端
-│       ├── stores/              ← Pinia 状态管理（当前用户角色/租户/当前任务）
-│       ├── views/               ← 9 大模块视图（Login, Dashboard, Tasks, ReviewSplit, Reports, QaChat, RuleConfig, Roadmap, AuditLog）
-│       └── components/          ← ClauseViewer.vue(原文高亮滚动), RiskCard.vue, FlowStepper.vue
-└── tests/                       ← 自动化测试套件（V1.0 基线 88 项 → W5 达 124+ 项 → W6 终态突破 140+ 项）
-    ├── (V1.0 原有 10 个测试文件保持 100% 通过)
-    ├── test_preprocessor.py     ← ★ [新增 T14] 公告头尾剥离、OCR 兜底与合同正文保留测试
-    ├── test_rag_and_diff.py     ← ★ [新增 T15] 法规检索召回率与模板 Diff 准确性测试
-    ├── test_react_agent.py      ← ★ [新增 T16] FakeLLM 下 ReAct 工具调用循环、步数上限与防幻觉测试
-    ├── test_redline.py          ← ★ [新增 T17] Word 原生批注 XML 注入、PDF 高亮批注与可打开性测试
-    └── test_backend_api.py      ← ★ [新增 W6] FastAPI TestClient 全接口、SSE 流、多租户隔离与审计测试
+│       ├── api/                 ← http 封装 + qaStream(SSE 解析) + qaSessions(历史会话)
+│       ├── components/          ← QaMessageList(含答后追问) / QaDrawer / ReActSteps
+│       └── views/               ← 九大模块视图（QaChatView 含历史侧栏/三档选择器/智能chips）
+├── tests/                       ← ★ 26 个测试文件 / 271 项用例（第一验收线）
+├── docs/                        ← 演示脚本 / 答问手册 / 冷启动口令 / 压测报告 / 发布说明
+├── scripts/                     ← 部署与压测脚本
+└── output/                      ← 导出产物（报告/CSV，运行时生成）
 ~~~
 
 ---
@@ -583,6 +573,8 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   **compose 挂载 ./config:/app/config:ro——改 yaml 即时生效，切模型无需
   重建镜像无需重启**；计价口径：demo=CNY 元（智谱官网价）/ prod=网关积分 D；
   容器内 prod 端到端实测通过（602 token / 0.0017）；default_env 保持 demo；
+  【2026-10-20 实测补充】网关不透传 reasoning_effort（三型号全部强制思考），
+  切换后问答显著变慢 → **维持 demo 暂不切换**，阻塞点见 T43 卡；
 - **快捷问题合同感知**：选中合同后按真实高危发现动态生成贴身 chips
   （如「第五条的违约金比例过高风险怎么处理？」），不足补模板比对/敞口
   兜底，详情失败回退通用；对话开始后 chips 自动收起（纯前端确定性逻辑）；
@@ -698,7 +690,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   双 env 并存可随时回切；
 - **验收线**：MaaS 连通后 low/high/max 三档各实测 1 轮（答案完整、引用
   正常、无 400）+ llm 模式审查 1 份全链路通过；
-- **前置**：**正式环境 MaaS 账号与内网地址发放**（当前开发机不可达）。
+- **前置**：~~正式账号待发放~~ → **已发放，且实测发现阻塞点（2026-10-20）**：
+  网关**不透传 reasoning_effort**（Flash/FlashX/5.2 三型号实测全部强制深度思考，
+  content 烧穿上限为空）→ 切换后问答慢 3 倍且有空答案风险，**维持 demo 暂不切换**；
+  待网关侧支持思考控制参数透传后，改 default_env 一个词即完成切换；
+- **给网关管理员的反馈要点**：请在新版 API 网关透传 OpenAI `reasoning_effort`
+  参数（或提供等价的思考开关）——当前所有 GLM 型号经网关调用均无法控制思考量。
 
 ### 任务卡 T44 · 问答历史会话（✅ 已落地 2026-10-19 晚，v2.0.7 发版）
 
