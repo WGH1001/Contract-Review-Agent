@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T19 · 企业级关系型数据库 6 张核心 ORM 表（SQLAlchemy 2.0）。
+"""T19 / T42 · 企业级关系型数据库 7 张核心 ORM 表（SQLAlchemy 2.0）。
 
 表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
 Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改字段）。
@@ -43,6 +43,8 @@ class User(Base):
     display_name = Column(String(128), nullable=False)
     role = Column(String(16), nullable=False)                # 'specialist' | 'admin'
     tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False)
+    # T42 生产级密码哈希列（可空：空值代表演示兼容模式，非空时走 bcrypt 校验）
+    password_hash = Column(String(128), nullable=True)
 
     tenant = relationship('Tenant', back_populates='users')
     tasks = relationship('ReviewTask', back_populates='creator')

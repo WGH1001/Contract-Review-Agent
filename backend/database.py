@@ -443,6 +443,8 @@ def _run_lightweight_migrations(engine) -> None:
     statements = [
         # v2.0.8：qa_sessions 会话标题自定义标记（重命名保护）
         "ALTER TABLE qa_sessions ADD COLUMN title_custom BOOLEAN DEFAULT 0",
+        # T42：users 表生产级密码哈希列（可空，空值兼容演示模式）
+        "ALTER TABLE users ADD COLUMN password_hash VARCHAR(128)",
     ]
     for stmt in statements:
         try:

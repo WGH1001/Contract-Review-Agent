@@ -1,28 +1,99 @@
 # -*- coding: utf-8 -*-
-"""T23 · 鉴权与审计基础设施（架构侧完整定桩，Gemini 零改动直接使用）。
+"""T23 / T42 · 鉴权与审计基础设施（HMAC-SHA256 令牌 + bcrypt 密码哈希校验 + 生产密钥守卫）。
 
-设计决策（写死，不得翻案）：
-    1. 零新依赖：token = HMAC-SHA256 自实现轻量签名（结构类 JWT：
+设计决策：
+    1. 令牌：token = HMAC-SHA256 自实现轻量签名（结构类 JWT：
        base64url(payload_json) + '.' + hmac_hex），不引入 pyjwt；
-    2. 本地演示模式：users 表无密码字段（§4.7 契约），登录 = 用户名即
-       身份（对应前端"角色选择登录门"）；生产强化留 W8；
-    3. 宽松鉴权（T23 口径）：业务端点默认不强制登录（既有 199 项测试
-       零回归红线），token 用于身份识别与审计归属；强制鉴权由
-       REQUIRE_AUTH=1 环境变量开启（W8 生产模式启用）；
-    4. 密钥：环境变量 AUTH_SECRET，缺省 dev 值仅限本地开发。
+    2. 密码体系（T42）：引入 bcrypt 哈希存储与校验（hash_password / verify_password）；
+       User.password_hash 为空时保持演示免密/DEMO_PASSWORDS 兼容，非空时强制走 bcrypt 校验；
+    3. 宽松鉴权（T23 口径）：业务端点默认不强制登录（既有测试零回归红线），
+       强制鉴权由 REQUIRE_AUTH=1 环境变量开启；
+    4. 密钥守卫（T42）：环境变量 AUTH_SECRET 缺失时启动发出强警告；
+       开发默认密钥 dev-secret-contract-review-agent 仅允许在 DEBUG=1（默认开发态）下使用，
+       当显式设置 DEBUG=0/false 且未配置 AUTH_SECRET 时抛出 RuntimeError 阻断。
 """
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 from typing import Optional
+import warnings
 
+import bcrypt
 from fastapi import Header, HTTPException
 
+logger = logging.getLogger(__name__)
+
 _TOKEN_TTL_SECONDS = 12 * 3600   # token 有效期 12 小时
-_SECRET = os.environ.get('AUTH_SECRET', 'dev-secret-contract-review-agent')
+_DEV_DEFAULT_SECRET = 'dev-secret-contract-review-agent'
+_SECRET = os.environ.get('AUTH_SECRET', _DEV_DEFAULT_SECRET)
+
+
+def _check_startup_secret_warning() -> None:
+    """模块加载时检查 AUTH_SECRET 环境变量，缺失时打印强安全警告。"""
+    env_sec = os.environ.get('AUTH_SECRET', '').strip()
+    if not env_sec:
+        msg = (
+            "[SECURITY WARNING] 未配置环境变量 AUTH_SECRET，当前使用开发默认密钥！"
+            "生产环境部署请务必配置独立的 AUTH_SECRET（开发默认密钥仅允许在 DEBUG=1 时启用）。"
+        )
+        logger.warning(msg)
+        warnings.warn(msg, UserWarning, stacklevel=2)
+
+
+_check_startup_secret_warning()
+
+
+def get_auth_secret() -> str:
+    """获取当前生效的 HMAC 签名密钥。
+
+    规则：
+        1. 若环境变量 AUTH_SECRET 非空，直接采用；
+        2. 若模块级 _SECRET 被外部显式覆盖为非默认值，采用 _SECRET；
+        3. 若未设置 AUTH_SECRET：检查环境变量 DEBUG（缺省 '1' 兼容本地与单测），
+           若 DEBUG 显式设为 '0'/'false'/'no'/'off' 则抛出 RuntimeError 拒绝启动/签发；
+           否则返回开发默认密钥 _DEV_DEFAULT_SECRET。
+    """
+    env_sec = os.environ.get('AUTH_SECRET', '').strip()
+    if env_sec:
+        return env_sec
+    if _SECRET and _SECRET != _DEV_DEFAULT_SECRET:
+        return _SECRET
+    debug_flag = os.environ.get('DEBUG', '1').strip().lower()
+    if debug_flag in ('0', 'false', 'no', 'off'):
+        raise RuntimeError(
+            "未配置环境变量 AUTH_SECRET，且 DEBUG 已关闭（非 DEBUG=1 模式），"
+            "生产环境严禁使用开发默认密钥！"
+        )
+    return _DEV_DEFAULT_SECRET
+
+
+def hash_password(plain_password: str) -> str:
+    """使用 bcrypt 对明文密码进行加盐哈希，返回 UTF-8 哈希字符串（$2b$...）。"""
+    if not isinstance(plain_password, str) or not plain_password.strip():
+        raise ValueError("密码不能为空白字符串")
+    hashed = bcrypt.hashpw(plain_password.encode('utf-8'), bcrypt.gensalt())
+    return hashed.decode('utf-8')
+
+
+def verify_password(plain_password: Optional[str], password_hash: Optional[str]) -> bool:
+    """使用 bcrypt.checkpw 校验明文密码与数据库 password_hash 是否匹配。"""
+    if not plain_password or not isinstance(plain_password, str):
+        return False
+    if not password_hash or not isinstance(password_hash, str):
+        return False
+    try:
+        return bool(
+            bcrypt.checkpw(
+                plain_password.encode('utf-8'),
+                password_hash.encode('utf-8'),
+            )
+        )
+    except Exception:
+        return False
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -35,7 +106,8 @@ def _b64url_decode(data: str) -> bytes:
 
 
 def _sign(payload_b64: str) -> str:
-    return hmac.new(_SECRET.encode('utf-8'), payload_b64.encode('utf-8'),
+    secret = get_auth_secret()
+    return hmac.new(secret.encode('utf-8'), payload_b64.encode('utf-8'),
                     hashlib.sha256).hexdigest()
 
 

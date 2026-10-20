@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""T23 单元测试：W6 收官全后端 TestClient 端到端测试套件（共 18 个纯离线用例）。
+"""T23 / T29 / T42 单元测试：全后端 TestClient 端到端测试套件（共 24 个纯离线用例）。
 
 覆盖：登录与身份探测、RBAC 管理员守卫、审计日志查询与自动埋点中间件、
-端到端审查全链路（登录→上传→执行→详情→Redline/Word/CSV 导出→误报反馈→大盘→规则→QA）。
+端到端审查全链路（登录→上传→执行→详情→Redline/Word/CSV 导出→误报反馈→大盘→规则→QA）、
+T29 演示密码校验、以及 T42 生产安全三件套（bcrypt 哈希校验 / 首次改密标记 / 改密接口 / 运维脚本 / AUTH_SECRET 守卫）。
 """
 import io
 import json
@@ -486,3 +487,141 @@ def test_19_login_password_field_null_keeps_free_pass(e2e_env):
     resp = client.post("/api/auth/login", json={"username": "specialist", "password": None})
     assert resp.status_code == 200
     assert resp.json()["user"]["username"] == "specialist"
+
+
+# ── T42 生产安全三件套（bcrypt 哈希校验 / 首次改密标记 / 改密接口 / 运维脚本 / AUTH_SECRET 守卫）──
+
+
+def test_20_t42_empty_password_hash_compatible_and_must_change_flag(e2e_env):
+    """⑳ T42：password_hash 为空的存量演示账号保持免密/演示密码兼容，且登录响应附 must_change_password=True。"""
+    client = e2e_env["client"]
+    resp = client.post("/api/auth/login", json={"username": "specialist"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("must_change_password") is True
+    assert data["user"].get("must_change_password") is True
+
+
+def test_21_t42_set_password_endpoint_and_bcrypt_verification(e2e_env):
+    """㉑ T42：首次通过 POST /api/auth/password 设置 bcrypt 密码（无需 old_password）后，
+    新密码登录 200 且 must_change_password=False；空密码或原演示密码（123456）登录均返 401。"""
+    from backend.models import User
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+
+    token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. 首次置密（password_hash 为空，无需传 old_password）
+    r_set = client.post(
+        "/api/auth/password",
+        json={"new_password": "NewSecPass#2026"},
+        headers=headers,
+    )
+    assert r_set.status_code == 200
+    assert r_set.json()["must_change_password"] is False
+
+    with SessionLocal() as session:
+        u = session.query(User).filter_by(username="specialist").first()
+        assert u.password_hash is not None
+        assert u.password_hash.startswith("$2")
+
+    # 2. 置密后：不传密码或传旧演示密码 123456 一律 401
+    r_no_pwd = client.post("/api/auth/login", json={"username": "specialist"})
+    assert r_no_pwd.status_code == 401
+
+    r_old_demo = client.post("/api/auth/login", json={"username": "specialist", "password": "123456"})
+    assert r_old_demo.status_code == 401
+
+    # 3. 传正确新密码 -> 200 且 must_change_password=False
+    r_ok = client.post("/api/auth/login", json={"username": "specialist", "password": "NewSecPass#2026"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["must_change_password"] is False
+
+
+def test_22_t42_change_password_requires_old_password_when_hash_exists(e2e_env):
+    """㉒ T42：已有 password_hash 的账号再次调用 POST /api/auth/password 必须校验 old_password；
+    未登录或原密码错误返 401，过短新密码返 422。"""
+    client = e2e_env["client"]
+    token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 未登录访问改密接口 -> 401
+    assert client.post("/api/auth/password", json={"new_password": "ValidPass123"}).status_code == 401
+    # 密码过短 -> 422
+    assert client.post("/api/auth/password", json={"new_password": "123"}, headers=headers).status_code == 422
+
+    # 首次设置密码
+    assert client.post("/api/auth/password", json={"new_password": "FirstPass#1"}, headers=headers).status_code == 200
+
+    # 已有哈希时：不传 old_password 或传错 old_password -> 401
+    r_missing_old = client.post("/api/auth/password", json={"new_password": "SecondPass#2"}, headers=headers)
+    assert r_missing_old.status_code == 401
+
+    r_wrong_old = client.post(
+        "/api/auth/password",
+        json={"old_password": "WrongOldPass", "new_password": "SecondPass#2"},
+        headers=headers,
+    )
+    assert r_wrong_old.status_code == 401
+
+    # 传正确 old_password -> 200 更新成功
+    r_change_ok = client.post(
+        "/api/auth/password",
+        json={"old_password": "FirstPass#1", "new_password": "SecondPass#2"},
+        headers=headers,
+    )
+    assert r_change_ok.status_code == 200
+
+    assert client.post("/api/auth/login", json={"username": "specialist", "password": "FirstPass#1"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "specialist", "password": "SecondPass#2"}).status_code == 200
+
+
+def test_23_t42_reset_password_cli_tool_and_clear_fallback(e2e_env):
+    """㉓ T42：验证 scripts/reset_password.py 运维工具可重置 bcrypt 密码及清空恢复演示模式。"""
+    import sys
+    scripts_dir = str(Path(__file__).resolve().parent.parent / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import reset_password as rp_mod
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+
+    # 1. 使用运维工具为 admin 置密
+    rp_mod.reset_user_password("admin", "AdminProd#999", session_factory=SessionLocal)
+
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).status_code == 401
+    r_ok = client.post("/api/auth/login", json={"username": "admin", "password": "AdminProd#999"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["must_change_password"] is False
+
+    # 2. 使用 clear=True 清空哈希，恢复免密/演示兼容
+    rp_mod.reset_user_password("admin", None, session_factory=SessionLocal, clear=True)
+    r_demo = client.post("/api/auth/login", json={"username": "admin"})
+    assert r_demo.status_code == 200
+    assert r_demo.json()["must_change_password"] is True
+
+
+def test_24_t42_auth_secret_guard_rejects_dev_default_when_debug_off(monkeypatch):
+    """㉔ T42：未配置 AUTH_SECRET 且 DEBUG=0（非 DEBUG=1 模式）时拒绝使用开发默认密钥。"""
+    import backend.auth as auth_mod
+
+    monkeypatch.delenv("AUTH_SECRET", raising=False)
+    monkeypatch.setattr(auth_mod, "_SECRET", auth_mod._DEV_DEFAULT_SECRET)
+    monkeypatch.setenv("DEBUG", "0")
+
+    with pytest.raises(RuntimeError, match="AUTH_SECRET"):
+        auth_mod.create_token("admin", "admin", tenant_id=1)
+
+    # 开启 DEBUG=1 时允许使用默认密钥
+    monkeypatch.setenv("DEBUG", "1")
+    tok_dev = auth_mod.create_token("admin", "admin", tenant_id=1)
+    assert auth_mod.verify_token(tok_dev)["sub"] == "admin"
+
+    # DEBUG=0 但显式配置了独立 AUTH_SECRET 时正常工作
+    monkeypatch.setenv("DEBUG", "0")
+    monkeypatch.setenv("AUTH_SECRET", "prod-custom-hmac-secret-2026")
+    tok_prod = auth_mod.create_token("admin", "admin", tenant_id=1)
+    assert auth_mod.verify_token(tok_prod)["sub"] == "admin"
