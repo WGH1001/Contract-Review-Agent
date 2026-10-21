@@ -911,5 +911,11 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **任务卡维护备注**：T40~T46 状态——**T44 ✅（v2.0.7~v2.0.9）、T45 ✅（v2.0.9）、
 T42 ✅（v2.0.10）、T40 ✅（v2.0.11）、T41 ✅（v2.0.12）**；**T46 ✅（v2.0.13）**、T43 就绪待切换（等正式 token）。
-剩余顺序：T43 择机切 default_env（等正式 token）；**T40~T46 六卡全部落地**。新完成时在本节标注状态并
+剩余顺序：T43 择机切 default_env（等正式 token）；**T40~T46 六卡全部落地**。
+
+**构建性能备忘（下次 requirements.txt 变更时执行）**：当前 Dockerfile 的 pip 层
+用 `--no-cache-dir`，requirements 一变即全量重下（实测最慢 28 分钟）。届时把
+pip 层改为 BuildKit 缓存挂载（`RUN --mount=type=cache,target=/root/.cache/pip
+pip install ...` 并去掉 --no-cache-dir）——代价是切换后首次构建仍全量下载一次，
+此后永久增量下载。apt 层同理可加 `/var/cache/apt` 挂载。新完成时在本节标注状态并
 同步冷启动口令速览与 AGENTS.md 基线。
