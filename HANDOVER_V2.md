@@ -685,6 +685,29 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 ---
 
+## 【v2.0.12 追加发版记录】（2026-10-21 晨，T41 Redis 任务队列与热点缓存，架构侧直接实施）
+
+- **新增 `backend/cache.py`**：Redis 可选辅助层——REDIS_URL 非空 + ping
+  连通才启用（惰性探测一次）；任一不满足 → 全部静默回退进程内实现
+  （硬约束 1 零依赖回退，280 项离线单测零回归）；
+- **worker 队列后端抽象**：Redis 模式下 submit → RPUSH 任务负载 +
+  `queued_ids`/`completed_ids` 双 SET 幂等去重（delete 同步 SREM）；
+  消费者线程 BLPOP 认领后交本实例线程池执行（Redis 异常退避 1 秒重试）；
+  进程内路径零改动；SSE 广播仍进程内（跨实例广播列入后续候选）；
+- **大盘热点缓存**：`GET /api/dashboard/stats` 按租户维度 60s TTL 缓存
+  （仅 Redis 启用时生效）；创建/重试/删除/反馈/任务完成五处主动失效钩子；
+- **compose 三容器**：+redis:7-alpine（healthcheck redis-cli ping）；
+  app env 增 `REDIS_URL=${REDIS_URL:-}`（.env.example 附启用说明）；
+- **测试**：test_redis_worker.py 4 项（FakeRedis 桩：回退禁用/缓存回删/
+  大盘缓存命中与失效/worker Redis 幂等入队与 discard）；
+- **验收**：284 项 pytest 全绿（280 零回归 + 4 新增）；三容器联调实测：
+  Redis 缓存命中（dashboard:stats:all 键）✓、队列消费（#23 30 秒 done）✓、
+  15 份语料压测 15/15（1.526s，基线量级）✓、队列 0 积压 ✓。
+
+**基线：284 项测试全绿。**
+
+---
+
 ## 【后续升级任务卡 T40 ~ T46】（T44/T45 已落地；T40~T42/T46 待派发、T43 就绪待切换 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
@@ -712,7 +735,10 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   比对）+ compose 双容器拉起后七动线全链路体检通过；
 - **前置**：无（compose 已预留注释占位）。
 
-### 任务卡 T41 · Redis 任务队列与热点缓存（多 worker 横向扩容时执行）
+### 任务卡 T41 · Redis 任务队列与热点缓存（✅ 已落地 2026-10-21 晨，v2.0.12 发版）
+
+> 状态更新：架构侧直接实施并完成三容器联调（Redis 缓存命中/队列消费/
+  15 语料压测 15/15）。以下规格原文存档：
 
 - **目标**：进程内任务队列 → Redis 跨进程队列（多 worker 实例并发消费）；
   大盘 stats 加 60s 热点缓存降低 DB 压力；
