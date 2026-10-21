@@ -732,6 +732,34 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：288 项测试全绿。**
 
+### v2.0.13 补丁（同日午）：种子演示任务移除断根
+
+- **真相修正**：机房协议/智能客服"反复复活"的主因不是 WAL 僵尸帧，而是
+  `seed_demo_data` 里**代码预置的两个演示任务 spec**（status='failed'/
+  'pending'，error_msg/file_path 全部预置）——每次启动 `init_db(seed=True)`
+  幂等检查"不存在 → 补种"，删除自然无效（用户裁定移除断根）；
+- **改动**：`backend/database.py` 删除这两个 spec（其余 4 个成功案例保留，
+  纯成功台账）；两个种子断言测试对齐（288 不变）；
+- **新增运维工具** `scripts/reset_ledger.py`：上线交付前执行，清空业务台账
+  （任务/发现/会话/审计），保留账号/部门/规则配置——回答"上线总不能有
+  测试记录"：清空即可，一条命令。
+
+### 任务卡 T47 · 改密前端界面与首次改密提示（T42 的前端闭环，待派发）
+
+- **目标**：把 T42 的后端密码能力补上前端界面（登录响应已带
+  `must_change_password` 字段、改密接口 POST /api/auth/password 已就绪，
+  前端尚未接线）；
+- **改动文件**：`frontend/src/views/LoginView.vue`（登录响应
+  must_change_password=true 时顶部提示条「首次使用请设置密码」）；
+  新增 `frontend/src/views/ChangePasswordView.vue`（old_password/
+  new_password 表单调 /api/auth/password）；`frontend/src/router/index.ts`
+  注册路由；`frontend/src/App.vue` 侧栏菜单加「🔑 修改密码」项；
+- **验收线**：288 项零回归 + npm run build 零错误 + 手动三步：置密账号
+  登录提示出现 / 改密后新密码生效 / old_password 错误有人话提示；
+- **规模**：小（1 个新视图 + 1 个提示条 + 路由/菜单），适合 Gemini 或
+  架构侧直做，用户拍板分工；
+- **前置**：T42 已落地（v2.0.10）。
+
 ---
 
 ## 【后续升级任务卡 T40 ~ T46】（T44/T45 已落地；T40~T42/T46 待派发、T43 就绪待切换 · 规格全内嵌）
