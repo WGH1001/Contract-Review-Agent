@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.9 · 271 项自动化测试全绿 · Docker 一键部署 · 单端口全栈**
+**V2.0.13 · 288 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
 
 ---
 
@@ -17,8 +17,10 @@
 | 🗂 **问答历史会话** | 多轮对话自动持久化：历史侧栏、按合同归档、重命名、跨合同回看，切菜单/刷新/重登均不丢 |
 | 🎚️ **三档推理深度** | ⚡ 极速（2 轮工具/15s）· ⚖️ 均衡（3 轮/33s）· 🧠 深度（3 轮/12000 token 预算/1500 字详尽口径），档位联动 Token 预算与工具轮次 |
 | 🏢 **多租户隔离** | 部门级红线配置、误报记忆、台账数据互相隔离；角色双级（法务专员 / 管理员）+ 全自动审计日志 |
+| 🗄 **生产级存储** | PostgreSQL 16 主库（7 表迁移已对账）+ Redis 队列与热点缓存，三容器编排一键拉起 |
 | 🧠 **误报记忆（越用越准）** | 人工标记"误报/确认"沉淀为部门记忆，同类条款（规则 + 文本相似度 ≥85%）后续自动抑制 |
-| 📄 **扫描件 OCR** | 图片版 PDF 自动文字识别，纯扫描合同也能审，识别结果缓存复用 |
+| 📄 **扫描件 OCR + 批注** | 图片版 PDF 自动文字识别与完整审查（实测政采扫描件 1 高 2 中），OCR 夹心层让扫描件 Redline 批注精准回写（实测 3 处高亮） |
+| 🔐 **生产级安全** | bcrypt 账号密码加盐哈希（存量演示账号零破坏兼容）+ AUTH_SECRET 启动守卫 + 运维一键改密工具 |
 | ⚡ **实时体验** | SSE 服务器推送：审查进度逐节点点亮、问答逐字流式输出，非模拟动画 |
 | 📊 **实时大盘** | 24 项统计指标真实聚合自审查台账：任务量、风险分布、人机提效对比、部门切换联动 |
 
@@ -26,10 +28,11 @@
 
 ```
 ⑤ 应用层   Vue3 + TypeScript + Element Plus 九模块前端（Vite 构建）
-④ 服务层   FastAPI 异步后端 · 后台任务队列 Worker · SSE 实时推送 · JWT 鉴权 · 审计
+④ 服务层   FastAPI 异步后端 · Redis/进程内双模任务队列 · SSE 实时推送 · HMAC 鉴权 · 审计
 ③ 引擎层   规则引擎（15 条红线）· ReAct 循环 + 四工具 · 溯源校验 · Redline 批注 · OCR
 ② 网关层   llm_gateway 配置驱动：demo=智谱云端 / prod=内网私有化，一键切换
-① 数据层   SQLAlchemy（SQLite WAL，PostgreSQL 就绪）· 法条知识库 · 标准模板库 · 反馈记忆
+⓪ 基础层   Docker 三容器（app + PostgreSQL 16 + Redis）· 挂载卷持久化 · 一键迁移脚本
+① 数据层   SQLAlchemy 双驱动（生产 PostgreSQL 16 / 回退 SQLite）· 法条知识库 · 标准模板库 · 反馈记忆
 ```
 
 **模型网关是业务与模型间的唯一隔断层**：换部署形态只改 `config/models.yaml`，
@@ -62,15 +65,18 @@ python -m uvicorn backend.main:app --port 8000
 |---|---|
 | `ZHIPU_API_KEY` | 智谱开放平台 Key（demo 环境，问答与 LLM 审查需真实调用） |
 | `PRIVATE_API_KEY` | 内网私有化模型 Key（prod 环境，预留） |
+| `AUTH_SECRET` | HMAC 令牌签名密钥（生产必设；缺省仅 DEBUG 模式可用） |
+| `DATABASE_URL` | 数据库连接串（默认 SQLite；PG：postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review） |
+| `REDIS_URL` | Redis 连接串（三容器部署：redis://redis:6379/0；留空 = 进程内回退） |
 
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 257 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 288 项测试全绿
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 
-- 15 份合同语料并发压测：端到端 ~1.2s / 吞吐 ~13 任务/秒
+- 15 份合同语料并发压测：端到端 1.526s（PostgreSQL + Redis 队列三容器实测）/ 吞吐 ~10 任务/秒
 - V1.0 的 88 项基线测试全程零回归
 - 已知边界与踩坑记录：见 `HANDOVER_V2.md`「已知问题」与各发版记录
 
@@ -78,19 +84,20 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 | 文档 | 内容 |
 |---|---|
-| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.x 发版档案、待派发任务卡 T40~T43 |
+| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.1~13 发版档案、任务卡 T40~T46（T42/T40/T41/T46 已落地） |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
 | `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |
 | `docs/演示前准备与答问手册.md` | 概念速查、高频问答、应急预案 |
 | `AGENTS.md` / `CLAUDE.md` | AI 协作接入指引（新 Agent 零口令进场） |
 
-## 🗺 路线图（任务卡已就绪，见 HANDOVER_V2 文末）
+## 🗺 路线图（详见 HANDOVER_V2 文末任务卡区）
 
-- **T42** 生产安全三件套（bcrypt / AUTH_SECRET / 演示账号改密）— 上线前必做
-- **T40** PostgreSQL 16 切换（迁移脚本 + 双容器编排）— 随生产部署
-- **T41** Redis 任务队列与热点缓存（无 Redis 自动回退现状）— 随横向扩容
-- **T43** 公司 MaaS 对接（改 models.yaml 三行）— 等正式账号
+- ✅ **T42** 生产安全三件套（bcrypt / AUTH_SECRET 守卫 / 改密接口与运维工具）— v2.0.10
+- ✅ **T40** PostgreSQL 16 切换（迁移脚本 + 三容器编排 + 对账校验）— v2.0.11
+- ✅ **T41** Redis 任务队列与热点缓存（无 Redis 自动回退进程内）— v2.0.12
+- ✅ **T46** 扫描件 PDF Redline 批注（OCR 夹心层 + bbox 兜底）— v2.0.13
+- ⏳ **T43** 公司 MaaS 对接（models.yaml 三行切换）— 等正式账号（链路已实测打通）
 
 ## 🤝 协作模式
 
@@ -101,4 +108,4 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 ---
 
-*Docker · FastAPI · Vue3 · TypeScript · SQLAlchemy · ECharts · 智谱 glm-5.3-flash（可切换私有化模型）*
+*Docker 三容器 · FastAPI · PostgreSQL 16 · Redis · Vue3 · TypeScript · SQLAlchemy · ECharts · 智谱 glm-5.3-flash（可切换私有化模型）*
