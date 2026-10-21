@@ -26,12 +26,14 @@
     ★ 模块级单例 get_worker()：FastAPI 多路由共享同一 worker 与总线。
 """
 from concurrent.futures import ThreadPoolExecutor
+import json
 import queue
 import threading
 import time
 from typing import Optional
 
 from backend.database import get_session_factory
+from backend import cache as cache_mod
 from backend.models import ReviewFinding, ReviewTask, Tenant
 from backend.schemas import (
     CURRENT_STEPS,
@@ -137,6 +139,18 @@ class TaskWorker:
         self._max_progress: dict[int, int] = {}    # task_id -> 已发出的最大 progress（单调不回退）
         self._shutdown = False
 
+        # T41：Redis 队列后端（REDIS_URL 配置且连通时启用；缺省回退进程内
+        # 线程池直派，行为与 T41 之前完全一致——硬约束 1 零依赖回退）
+        self._redis = cache_mod.get_redis()
+        self._redis_qkey = 'worker:task_queue'
+        self._redis_queued = 'worker:queued_ids'
+        self._redis_completed = 'worker:completed_ids'
+        if self._redis is not None:
+            self._redis_consumer = threading.Thread(
+                target=self._redis_consume_loop, daemon=True,
+                name='redis_queue_consumer')
+            self._redis_consumer.start()
+
     def submit_task(self, task_id: int, file_path: str, mode: str = 'rules',
                     tenant_db_id: int = None, tenant_code: str = 'default',
                     disabled_rule_ids: list = None, preprocess: bool = False) -> None:
@@ -167,6 +181,12 @@ class TaskWorker:
             else 'default'
         )
         eff_disabled = list(disabled_rule_ids) if disabled_rule_ids else None
+
+        # T41：Redis 模式 → 任务负载 RPUSH 进 Redis 队列，由消费者线程认领
+        if self._redis is not None:
+            self._redis_submit(tid, file_path, eff_mode, eff_tenant_code,
+                               eff_disabled, bool(preprocess))
+            return
 
         try:
             self._executor.submit(
@@ -205,9 +225,64 @@ class TaskWorker:
         tid = int(task_id)
         with self._lock:
             self._completed_ids.discard(tid)
+            if self._redis is not None:
+                self._redis.srem(self._redis_completed, tid)
+                self._redis.srem(self._redis_queued, tid)
             self._in_flight.discard(tid)
             self._max_progress.pop(tid, None)
             self._lock.notify_all()
+
+    def _redis_submit(self, task_id: int, file_path: str, mode: str,
+                      tenant_code: str, disabled_rule_ids: list,
+                      preprocess: bool) -> None:
+        """T41：Redis 队列入队（幂等：queued/completed 双 SET 去重）。"""
+        if self._redis.sismember(self._redis_completed, task_id):
+            if not self._reused_pending_row(task_id):
+                return
+            self._redis.srem(self._redis_completed, task_id)
+        if self._redis.sismember(self._redis_queued, task_id):
+            return
+        payload = json.dumps({
+            'task_id': task_id,
+            'file_path': file_path,
+            'mode': mode,
+            'tenant_code': tenant_code,
+            'disabled_rule_ids': disabled_rule_ids,
+            'preprocess': preprocess,
+        })
+        pipe = self._redis.pipeline()
+        pipe.sadd(self._redis_queued, task_id)
+        pipe.rpush(self._redis_qkey, payload)
+        pipe.execute()
+
+    def _redis_consume_loop(self) -> None:
+        """T41：消费者线程——BLPOP 认领任务负载后交本实例线程池执行。
+
+        Redis 异常时退避 1 秒重试（连接恢复后自动续跑）；shutdown 置位
+        后退出。SSE 进度广播仍为进程内（跨实例广播列入后续候选）。"""
+        while not self._shutdown:
+            try:
+                item = self._redis.blpop(self._redis_qkey, timeout=1)
+            except Exception:
+                time.sleep(1)
+                continue
+            if not item:
+                continue
+            try:
+                payload = json.loads(item[1])
+                tid = int(payload['task_id'])
+            except Exception:
+                continue
+            self._redis.srem(self._redis_queued, tid)
+            with self._lock:
+                if self._shutdown:
+                    break
+                self._in_flight.add(tid)
+                self._max_progress.setdefault(tid, 0)
+            self._executor.submit(
+                self._execute_task, tid, payload['file_path'],
+                payload['mode'], payload['tenant_code'],
+                payload['disabled_rule_ids'], bool(payload['preprocess']))
 
     def submit_batch(self, specs: list[dict]) -> list[int]:
         """批量入队（T21 批量审查用）：specs 每项为 submit_task 的关键字参数
@@ -306,6 +381,8 @@ class TaskWorker:
                 if task_row is not None and task_row.status == 'done':
                     with self._lock:
                         self._completed_ids.add(task_id)
+                        if self._redis is not None:
+                            self._redis.sadd(self._redis_completed, task_id)
                     return
                 if task_row is not None:
                     task_row.status = 'running'
@@ -397,6 +474,8 @@ class TaskWorker:
 
             with self._lock:
                 self._completed_ids.add(task_id)
+                if self._redis is not None:
+                    self._redis.sadd(self._redis_completed, task_id)
                 self._max_progress[task_id] = 100
 
             done_frame = TaskProgressMessage(
@@ -448,6 +527,7 @@ class TaskWorker:
             with self._lock:
                 self._in_flight.discard(task_id)
                 self._lock.notify_all()
+            cache_mod.invalidate_dashboard()
 
     def wait_all(self, timeout: float = 60.0) -> bool:
         """测试辅助：阻塞等待队列清空且全部在途任务结束，超时返回 False。"""

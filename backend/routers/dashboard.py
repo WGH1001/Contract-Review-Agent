@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from backend.models import ReviewFinding, ReviewTask, Tenant
+from backend import cache as cache_mod
 
 _MANUAL_REVIEW_MIN_PER_PAGE = 8.0
 
@@ -16,6 +17,12 @@ def create_dashboard_router(session_factory) -> APIRouter:
         """工作台大盘统计（全部数字实时从 DB 聚合，不用缓存）。"""
         session = session_factory()
         try:
+            # T41：按租户维度 60s TTL 缓存（仅 REDIS_URL 配置且连通时生效）
+            cache_key = ('dashboard:stats:all' if tenant_id is None
+                         else f'dashboard:stats:{tenant_id}')
+            cached = cache_mod.cache_get(cache_key)
+            if cached is not None:
+                return cached
             task_query = session.query(ReviewTask)
             if tenant_id is not None:
                 task_query = task_query.filter(ReviewTask.tenant_id == tenant_id)
@@ -102,7 +109,7 @@ def create_dashboard_router(session_factory) -> APIRouter:
 
             saved_minutes = round(max(0.0, saved_min_total), 1)
 
-            return {
+            stats = {
                 'total_tasks': total_tasks,
                 'done_tasks': done_tasks,
                 'failed_tasks': failed_tasks,
@@ -124,6 +131,9 @@ def create_dashboard_router(session_factory) -> APIRouter:
                     'saved_minutes': saved_minutes,
                 },
             }
+            # T41：写入缓存（60s TTL；状态变更/删除/反馈时主动失效）
+            cache_mod.cache_set(cache_key, stats, ttl_seconds=60)
+            return stats
         finally:
             session.close()
 

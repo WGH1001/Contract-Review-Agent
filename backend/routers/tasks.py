@@ -37,6 +37,7 @@ from backend.schemas import (
     TaskOut,
     TaskProgressMessage,
 )
+from backend import cache as cache_mod
 from backend.worker import TaskWorker
 from core.feedback import add_feedback as fb_add_feedback
 
@@ -204,6 +205,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 disabled_rule_ids=disabled_rule_ids,
             )
 
+        cache_mod.invalidate_dashboard()
         return out_list
 
     @router.get('', response_model=TaskListResponse)
@@ -454,6 +456,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             task.low_count = sum(1 for f in effective_findings if f.severity == 'low')
 
             session.commit()
+            cache_mod.invalidate_dashboard()
             return _finding_to_out(finding)
         except HTTPException:
             session.rollback()
@@ -548,6 +551,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             session.close()
 
         worker.submit_task(**enqueue)
+        cache_mod.invalidate_dashboard()
         return out
 
     @router.delete('/{task_id}')
@@ -590,6 +594,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         # 可复用，不清的话复用同 id 的新任务会被旧的"已完成"记忆静默跳过
         try:
             worker.discard_task_records(task_id)
+            cache_mod.invalidate_dashboard()
         except Exception:
             pass  # 集合清理失败不影响删除主流程
 

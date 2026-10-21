@@ -22,6 +22,7 @@ services:
       - PRIVATE_API_KEY=${PRIVATE_API_KEY:-}
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-contract-review-agent}
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/enterprise.db}
+      - REDIS_URL=${REDIS_URL:-}
     volumes:
       # 持久化数据库台账（enterprise.db）、上传合同原件（uploads/）与 OCR 识别缓存（*.ocr.txt）
       - ./data:/app/data
@@ -56,5 +57,15 @@ services:
       test: ["CMD-SHELL", "pg_isready -U cra_user -d contract_review"]
       interval: 5s
       timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: contract-review-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
       retries: 10
     restart: unless-stopped
