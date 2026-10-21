@@ -50,8 +50,12 @@ docker compose up --build -d
 ### 方式 B · 本地开发
 
 ```bash
+# ── 首次搭建（全新机器一次性执行）──
 pip install -r requirements.txt
 cd frontend && npm ci && npm run build && cd ..
+
+# ── 日常迭代（已有 node_modules：改了前端源码只需重新 build，无需 npm ci）──
+cd frontend && npm run build && cd ..
 python -m uvicorn backend.main:app --port 8000
 # 浏览器打开 http://127.0.0.1:8000
 ```
