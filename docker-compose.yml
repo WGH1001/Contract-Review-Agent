@@ -33,21 +33,28 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # ----------------------------------------------------------------------------
-  # 【可选扩展预留】生产环境高并发 PostgreSQL 16 数据库服务（本期默认使用 SQLite WAL）
-  # 启用方式：取消下方 postgres 服务注释，并将上方 app 的 DATABASE_URL 改为：
-  #   postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review
+  # T40：PostgreSQL 16 生产级数据库服务（与 SQLite 双驱动并存，切换见 .env DATABASE_URL）
+  # 数据迁移：docker stop app 后跑 scripts/migrate_sqlite_to_pg.py（--pg 用 postgres 主机名）
   # ----------------------------------------------------------------------------
-  # postgres:
-  #   image: postgres:16-alpine
-  #   container_name: contract-review-postgres
-  #   environment:
-  #     POSTGRES_USER: cra_user
-  #     POSTGRES_PASSWORD: cra_pass
-  #     POSTGRES_DB: contract_review
-  #   volumes:
-  #     - ./data/pgdata:/var/lib/postgresql/data
-  #   ports:
-  #     - "5432:5432"
-  #   restart: unless-stopped
+  postgres:
+    image: postgres:16-alpine
+    container_name: contract-review-postgres
+    environment:
+      POSTGRES_USER: cra_user
+      POSTGRES_PASSWORD: cra_pass
+      POSTGRES_DB: contract_review
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cra_user -d contract_review"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped

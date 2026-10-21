@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+"""T40 · 迁移核心函数单元测试（方言无关：sqlite→sqlite 内存库，无需 PG）。
+
+验证 run_migration 的拷贝完整性、对账一致性、幂等（truncate 重跑）与
+外键依赖序——PG 专属的序列校正在双容器联调阶段验证。
+"""
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.database import Base
+from backend.models import (AuditLog, QaSession, ReviewFinding, ReviewTask,
+                            RuleConfig, Tenant, User)
+from scripts.migrate_sqlite_to_pg import run_migration, verify
+
+
+@pytest.fixture()
+def two_engines():
+    src = create_engine('sqlite://')
+    dst = create_engine('sqlite://')
+    Base.metadata.create_all(src)
+    Base.metadata.create_all(dst)
+    yield src, dst
+
+
+def _seed_src(src_engine):
+    """在源库种入覆盖全部 7 张表的最小数据集（外键链完整）。"""
+    s = sessionmaker(bind=src_engine)()
+    tenant = Tenant(id=1, name='法务部', code='dept_legal')
+    user = User(id=1, username='specialist', display_name='法务专员',
+                role='specialist', tenant_id=1)
+    rule = RuleConfig(id=1, tenant_id=1)
+    task = ReviewTask(id=1, title='迁移测试任务', file_name='a.docx',
+                      file_path='data/uploads/a.docx', status='done',
+                      mode='llm', tenant_id=1, creator_id=1,
+                      high_count=1, medium_count=0, low_count=0)
+    finding = ReviewFinding(id=1, task_id=1, rule_id='penalty_over_limit',
+                            rule_name='违约金过高', severity='high',
+                            quote='违约金为合同总额的 45%',
+                            message='违约金比例超过法定上限，建议调减',
+                            status='active')
+    audit = AuditLog(id=1, user_name='specialist', role='specialist',
+                     tenant_id=1, action='login', target='user:specialist')
+    qa = QaSession(id=1, task_id=1, tenant_id=1, username='specialist',
+                   title='迁移测试会话', messages=[{'role': 'user', 'text': 'q'}],
+                   title_custom=True)
+    for obj in (tenant, user, rule, task, finding, audit, qa):
+        s.add(obj)
+    s.commit()
+    s.close()
+
+
+def test_01_run_migration_copies_all_seven_tables(two_engines):
+    """① 全量拷贝：7 张表行数一致 + 对账 True。"""
+    src, dst = two_engines
+    _seed_src(src)
+    counts = run_migration(src, dst)
+    assert counts == {'tenants': 1, 'users': 1, 'rule_configs': 1,
+                      'review_tasks': 1, 'review_findings': 1,
+                      'qa_sessions': 1, 'audit_logs': 1}
+    assert verify(src, dst) is True
+
+
+def test_02_verify_detects_missing_rows(two_engines):
+    """② 对账能发现目标缺行（未迁移时 verify 必须为 False）。"""
+    src, dst = two_engines
+    _seed_src(src)
+    assert verify(src, dst) is False
+
+
+def test_03_truncate_rerun_idempotent(two_engines):
+    """③ 幂等：truncate 重跑后行数不翻倍、对账仍 True。"""
+    src, dst = two_engines
+    _seed_src(src)
+    run_migration(src, dst)
+    run_migration(src, dst, truncate=True)          # 幂等重跑
+    d = sessionmaker(bind=dst)()
+    assert d.query(Tenant).count() == 1
+    assert d.query(ReviewFinding).count() == 1
+    assert d.query(QaSession).count() == 1
+    d.close()
+    assert verify(src, dst) is True
+
+
+def test_04_json_and_boolean_fields_survive(two_engines):
+    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions 双列）。"""
+    src, dst = two_engines
+    _seed_src(src)
+    run_migration(src, dst)
+    d = sessionmaker(bind=dst)()
+    qa = d.query(QaSession).filter_by(id=1).first()
+    assert qa.title_custom is True
+    assert qa.messages == [{'role': 'user', 'text': 'q'}]
+    d.close()

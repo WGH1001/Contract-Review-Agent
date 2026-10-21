@@ -83,6 +83,16 @@ def get_engine(database_url: str = None):
         apply_sqlite_pragmas(engine)
         return engine
 
+    if resolved_url.startswith('postgresql'):
+        # T40：PG 生产级连接池（Gemini 硬约束 3——仅非 sqlite 方言启用，
+        # 本地 276 项 SQLite 单测零回归）：pre_ping 防连接失效 + 长连接回收
+        return create_engine(
+            resolved_url,
+            echo=False,
+            pool_pre_ping=True,
+            pool_recycle=3600,
+        )
+
     return create_engine(resolved_url, echo=False)
 
 
