@@ -48,7 +48,6 @@ _ROOT_DIR = Path(__file__).resolve().parent.parent
 _RULES_YAML_PATH = _ROOT_DIR / 'config' / 'rules.yaml'
 _GROUND_TRUTH_PATH = _ROOT_DIR / 'data' / 'ground_truth' / '测试服务合同-标注.json'
 
-
 def get_engine(database_url: str = None):
     """构建 SQLAlchemy Engine（双驱动）。
 
@@ -95,7 +94,6 @@ def get_engine(database_url: str = None):
 
     return create_engine(resolved_url, echo=False)
 
-
 def get_session_factory(engine=None):
     """返回 sessionmaker（SessionLocal）。engine=None 时用 get_engine() 默认引擎。
 
@@ -105,7 +103,6 @@ def get_session_factory(engine=None):
     if engine is None:
         engine = get_engine()
     return sessionmaker(bind=engine, expire_on_commit=False)
-
 
 def _load_rules_yaml_bundle() -> tuple[dict, dict]:
     """从 config/rules.yaml 加载 meta 阈值与 rule_id -> 规则定义映射。"""
@@ -130,7 +127,6 @@ def _load_rules_yaml_bundle() -> tuple[dict, dict]:
                 rule_map[r['id']] = r
     return default_meta, rule_map
 
-
 def _load_ground_truth_expected() -> list[dict]:
     """从 data/ground_truth/测试服务合同-标注.json 读取 13 处真实风险埋点。"""
     if _GROUND_TRUTH_PATH.exists():
@@ -154,7 +150,6 @@ def _load_ground_truth_expected() -> list[dict]:
         {'rule_id': 'missing_force_majeure', 'where': '全篇', 'note': '无不可抗力条款'},
         {'rule_id': 'missing_acceptance', 'where': '全篇', 'note': '无验收条款'},
     ]
-
 
 def _build_finding_dict(gt_item: dict, rule_map: dict, pos_idx: int, status: str = 'active') -> dict:
     """结合 ground_truth 埋点项与 rules.yaml 元信息组装单条 ReviewFinding 字典。"""
@@ -185,7 +180,6 @@ def _build_finding_dict(gt_item: dict, rule_map: dict, pos_idx: int, status: str
         'pos': -1 if where == '全篇' else pos_idx * 120,
         'status': status,
     }
-
 
 def seed_demo_data(session) -> dict:
     """幂等写入演示种子数据，返回统计 dict：
@@ -346,40 +340,7 @@ def seed_demo_data(session) -> dict:
                 (gt_items[9], 'active'),
             ],
         },
-        {
-            'title': '数据中心机房设备采购补充协议（扫描件异常）',
-            'file_name': '扫描件合同-01.pdf',
-            'file_path': 'data/corpus/扫描件合同-01.pdf',
-            'contract_type': None,
-            'mode': 'rules',
-            'status': 'failed',
-            'current_step': 'PARSE',
-            'pages': 5,
-            'chars': 18,
-            'cost': 0.0,
-            'elapsed_sec': 0.15,
-            'error_msg': '审查中断于 PARSE: 解析所得文本仅 18 字，疑似扫描件/图片型 PDF，请启用 OCR 或提供可复制文本版合同',
-            'tenant_code': 'dept_procurement',
-            'creator_name': 'specialist',
-            'finding_specs': [],
-        },
-        {
-            'title': '2026年度智能客服系统技术服务合同（待审排队）',
-            'file_name': '智能客服技术服务合同.docx',
-            'file_path': 'data/corpus/智能客服技术服务合同.docx',
-            'contract_type': '服务合同',
-            'mode': 'llm',
-            'status': 'pending',
-            'current_step': None,
-            'pages': 7,
-            'chars': 4600,
-            'cost': 0.0,
-            'elapsed_sec': None,
-            'error_msg': None,
-            'tenant_code': 'dept_sales',
-            'creator_name': 'admin',
-            'finding_specs': [],
-        },
+
     ]
 
     for t_spec in demo_tasks_spec:
@@ -443,7 +404,6 @@ def seed_demo_data(session) -> dict:
 
     return counts
 
-
 def _run_lightweight_migrations(engine) -> None:
     """轻量迁移：为已存在的旧表补新增列（create_all 只建新表不改旧表）。
 
@@ -464,7 +424,6 @@ def _run_lightweight_migrations(engine) -> None:
         except Exception:
             # 列已存在（或方言差异）→ 静默跳过，迁移幂等
             continue
-
 
 def init_db(database_url: str = None, seed: bool = True):
     """初始化数据库：建全部表 +（seed=True 时）写种子数据，返回 Engine。"""

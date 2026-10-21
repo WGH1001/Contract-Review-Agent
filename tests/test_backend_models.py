@@ -117,7 +117,10 @@ def test_seed_demo_data_idempotency(tmp_path):
 
 
 def test_seed_demo_data_completeness_and_roles(tmp_path):
-    """⑤ 种子内容完整性：3 租户、2 用户（specialist/admin 双角色）、3 配置、tasks>=6、findings>0。"""
+    """⑤ 种子内容完整性：3 租户、2 用户（specialist/admin 双角色）、3 配置、tasks>=4（纯成功台账）、findings>0。
+
+    T47 起 seed_demo_data 移除机房协议/智能客服两个演示任务（用户裁定）——
+    失败/排队场景改由演示时人工布防（#18 彩蛋），种子台账只保留成功案例。"""
     db_url = f"sqlite:///{(tmp_path / 'seed_content.db').as_posix()}"
     engine = init_db(db_url, seed=True)
     SessionLocal = get_session_factory(engine)
@@ -134,11 +137,11 @@ def test_seed_demo_data_completeness_and_roles(tmp_path):
         assert len(users) == 2
         assert {u.role for u in users} == {'specialist', 'admin'}
         assert len(configs) == 3
-        assert len(tasks) >= 6
+        assert len(tasks) >= 4
         assert len(findings) > 0
 
-        # 验证任务覆盖多状态（done/failed/pending）与双模式（rules/llm）
-        assert {'done', 'failed', 'pending'}.issubset({t.status for t in tasks})
+        # T47：种子台账为纯成功态（done）；失败/排队场景由演示操作人工布防
+        assert {'done'}.issubset({t.status for t in tasks})
         assert {'rules', 'llm'}.issubset({t.mode for t in tasks})
         # 验证发现覆盖三级严重度与 active/suppressed 状态
         assert {'high', 'medium', 'low'}.issubset({f.severity for f in findings})
