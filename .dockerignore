@@ -4,6 +4,7 @@ frontend/dist
 
 # 运行时数据库、用户上传文件、伴生缓存与真实评测语料（严禁打入镜像）
 data/enterprise.db*
+data/pgdata
 data/uploads
 data/real_contracts
 output/
