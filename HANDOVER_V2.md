@@ -659,13 +659,42 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 ---
 
+## 【v2.0.11 追加发版记录】（2026-10-21 晨，T40 PostgreSQL 16 生产级切换，架构侧直接实施）
+
+- **compose 启用 postgres:16-alpine**：healthcheck `pg_isready` + app
+  `depends_on: service_healthy`（双容器拉起）；PG 数据卷 `./data/pgdata`；
+- **连接池**：`get_engine` 对非 sqlite 方言启用 `pool_pre_ping=True` +
+  `pool_recycle=3600`（Gemini 硬约束 3：仅 PG 分支，276 项 SQLite 单测零回归）；
+- **迁移脚本** `scripts/migrate_sqlite_to_pg.py`：7 张表按外键序
+  （tenants→users→rule_configs→review_tasks→review_findings→qa_sessions→
+  audit_logs，Gemini 硬约束 1）ORM 直传 + `setval(pg_get_serial_sequence)`
+  全表序列校正（硬约束 2）+ `--verify-only` 对账 + `--truncate` 幂等重跑 +
+  源库先补轻量迁移（users.password_hash 等待执行迁移前置）；核心函数
+  方言无关，配 4 项 sqlite→sqlite 单测（迁移/对账/幂等/JSON 保真）；
+- **迁移实录**：tenants 3 / users 2 / rule_configs 3 / review_tasks 13 /
+  review_findings 67 / qa_sessions 5 / audit_logs 305，对账全一致；
+  迁移前 `docker stop app`（停机读库铁律）；
+- **七动线冒烟（App on PG）**：登录/任务列表/详情/大盘/规则/审计/会话全过；
+- **附带修复**：`data/pgdata/` 入 .gitignore/.dockerignore（PG 内脏严禁
+  入库/入镜像——GitHub Desktop 曾出现 1315 文件误提交风险）；
+- **僵尸终审**：#16 智能客服 pending 随 WAL 僵尸帧迁移进入 PG——已从 PG
+  物理删除（PG 无历史 WAL 帧，永不复活）；SQLite enterprise.db 保留为
+  迁移前快照（回退可用）。
+
+**基线：280 项测试全绿。**
+
+---
+
 ## 【后续升级任务卡 T40 ~ T46】（T44/T45 已落地；T40~T42/T46 待派发、T43 就绪待切换 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
 > （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 271 项测试零回归。**
 
-### 任务卡 T40 · PostgreSQL 16 生产级切换（上线部署前执行）
+### 任务卡 T40 · PostgreSQL 16 生产级切换（✅ 已落地 2026-10-21 晨，v2.0.11 发版）
+
+> 状态更新：架构侧直接实施（基础设施卡），迁移/对账/七动线冒烟全过。
+> 以下规格原文存档（"6 张表"已按 Gemini 硬约束修正为 7 张表）：
 
 - **目标**：SQLite WAL → PostgreSQL 16，支撑多进程部署与更高并发写入；
 - **改动文件**：`requirements.txt`（+`psycopg2-binary==2.9.9`）；
