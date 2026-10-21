@@ -42,6 +42,7 @@ import pymupdf
 import lxml.etree as ET
 
 from core.quote_verifier import normalize_zh
+from core.parser import OCR_MIN_CHARS, get_pdf_ocr_data
 
 # severity → PDF 高亮颜色（RGB 0~1 浮点，Word 侧颜色仅用于说明文字不设底色）
 _SEVERITY_COLORS = {
@@ -299,7 +300,7 @@ def _ensure_document_rels_xml(rels_bytes: bytes) -> bytes:
 
 
 def inject_word_comments(src_docx_path: str, findings: list,
-                         out_docx_path: str = None, author: str = 'AI法务初审员') -> bytes:
+                          out_docx_path: str = None, author: str = 'AI法务初审员') -> bytes:
     """在原版 .docx 合同中按 Finding.quote 精确定位文本，直接写入 Word 原生
     修订批注气泡（Comments）。
     """
@@ -455,6 +456,139 @@ def _search_quote_in_pdf(pdf_doc, quote: str) -> list[tuple[int, list]]:
     return hits
 
 
+# ── T46 扫描件双路线 Redline 支持（路线 A 夹心层 + 路线 B 直接高亮兜底）───────
+def _apply_sandwich_layer(pdf_doc, ocr_pages_data: list[dict]):
+    """路线 A：将 OCR 识别的文本按 bbox 写入透明夹心层（Sandwich PDF）。
+
+    使用 render_mode=3（完全透明文本）+ 内置中文字体 'china-s'，
+    使图片式扫描件成为原生可搜索 PDF，现有 search_for 链路可无缝命中。
+    写入后在内存中重新打开文档，固化内容流与搜索索引。
+    """
+    if not ocr_pages_data:
+        return pdf_doc
+
+    for page_data in ocr_pages_data:
+        p_idx = page_data.get('page_index', 0)
+        if p_idx >= len(pdf_doc):
+            continue
+        page = pdf_doc[p_idx]
+        img_w = page_data.get('img_width', page.rect.width) or page.rect.width
+        img_h = page_data.get('img_height', page.rect.height) or page.rect.height
+        scale_x = page.rect.width / img_w if img_w > 0 else 1.0
+        scale_y = page.rect.height / img_h if img_h > 0 else 1.0
+
+        for line in page_data.get('lines', []):
+            text = (line.get('text') or '').strip()
+            box = line.get('box')
+            if not text or not box or len(box) < 4:
+                continue
+
+            xs = [pt[0] * scale_x for pt in box]
+            ys = [pt[1] * scale_y for pt in box]
+            x0 = min(xs) + page.rect.x0
+            y0 = min(ys) + page.rect.y0
+            x1 = max(xs) + page.rect.x0
+            y1 = max(ys) + page.rect.y0
+
+            rect = pymupdf.Rect(x0, y0, x1, y1)
+            if rect.width <= 0 or rect.height <= 0:
+                continue
+
+            fontsize = max(6.0, min(rect.height * 0.85, 36.0))
+            # T46 修复：insert_textbox 在文本装不下矩形时返回负数且【不抛异常】
+            # （原 except 兜底永不触发 → 零写入）。改为：字号逐步收缩重试，
+            # 仍装不下再退化为 insert_text（从矩形左下方写入，不检查容纳性）。
+            rc = page.insert_textbox(
+                rect,
+                text,
+                fontsize=fontsize,
+                fontname="china-s",
+                render_mode=3,
+            )
+            shrink = fontsize
+            while rc < 0 and shrink > 4.0:
+                shrink = max(4.0, shrink - 1.0)
+                rc = page.insert_textbox(
+                    rect,
+                    text,
+                    fontsize=shrink,
+                    fontname="china-s",
+                    render_mode=3,
+                )
+            if rc < 0:
+                try:
+                    pt = pymupdf.Point(rect.x0, rect.y0 + rect.height * 0.8)
+                    page.insert_text(
+                        pt,
+                        text,
+                        fontsize=fontsize,
+                        fontname="china-s",
+                        render_mode=3,
+                    )
+                except Exception:
+                    pass
+
+    # 重新在内存中载入，固化内容流并建立完整的文本搜索索引
+    sandwich_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+    return pymupdf.open(stream=sandwich_bytes, filetype="pdf")
+
+
+def _match_ocr_boxes_fallback(ocr_pages_data: list[dict], quote: str, pdf_doc) -> list[tuple[int, list]]:
+    """路线 B 兜底：当 Sandwich search_for 未命中时，根据 OCR bbox 进行模糊匹配定位。"""
+    raw_q = (quote or '').strip()
+    if not raw_q or not ocr_pages_data:
+        return []
+
+    norm_q = normalize_zh(raw_q)
+    if not norm_q:
+        return []
+
+    hits_by_page = {}
+
+    for page_data in ocr_pages_data:
+        p_idx = page_data.get('page_index', 0)
+        if p_idx >= len(pdf_doc):
+            continue
+        page = pdf_doc[p_idx]
+        img_w = page_data.get('img_width', page.rect.width) or page.rect.width
+        img_h = page_data.get('img_height', page.rect.height) or page.rect.height
+        scale_x = page.rect.width / img_w if img_w > 0 else 1.0
+        scale_y = page.rect.height / img_h if img_h > 0 else 1.0
+
+        for line in page_data.get('lines', []):
+            line_text = line.get('text', '').strip()
+            if not line_text:
+                continue
+            norm_line = normalize_zh(line_text)
+            if not norm_line:
+                continue
+
+            matched = False
+            if norm_line in norm_q or norm_q in norm_line:
+                matched = True
+            elif len(norm_line) >= 4 and len(norm_q) >= 4:
+                matcher = difflib.SequenceMatcher(None, norm_q, norm_line, autojunk=False)
+                longest = matcher.find_longest_match(0, len(norm_q), 0, len(norm_line))
+                if longest.size >= max(4, int(min(len(norm_q), len(norm_line)) * 0.6)):
+                    matched = True
+
+            if matched:
+                box = line.get('box')
+                if box and len(box) >= 4:
+                    xs = [pt[0] * scale_x for pt in box]
+                    ys = [pt[1] * scale_y for pt in box]
+                    x0 = min(xs) + page.rect.x0
+                    y0 = min(ys) + page.rect.y0
+                    x1 = max(xs) + page.rect.x0
+                    y1 = max(ys) + page.rect.y0
+                    r = pymupdf.Rect(x0, y0, x1, y1)
+                    if r.width > 0 and r.height > 0:
+                        hits_by_page.setdefault(p_idx, []).append(r)
+
+    return [(p_idx, rects) for p_idx, rects in hits_by_page.items()]
+
+
 def inject_pdf_highlights(src_pdf_path: str, findings: list,
                           out_pdf_path: str = None, author: str = 'AI法务初审员') -> bytes:
     """在原版 .pdf 合同中按 Finding.quote 检索文本坐标，注入高危红/中危橙/
@@ -496,6 +630,21 @@ def inject_pdf_highlights(src_pdf_path: str, findings: list,
     global_fallback_count = 0
     author_name = author or 'AI法务初审员'
 
+    # 扫描件判定与夹心层预处理（与 core.parser OCR 判据保持严格一致）
+    total_chars = sum(len(p.get_text().strip()) for p in pdf_doc)
+    max_page_chars = max((len(p.get_text().strip()) for p in pdf_doc), default=0)
+    is_scanned = (total_chars < OCR_MIN_CHARS and max_page_chars < 20)
+    ocr_data = []
+
+    if is_scanned:
+        try:
+            ocr_data = get_pdf_ocr_data(src_pdf_path)
+            if ocr_data:
+                # 路线 A：构建可搜索夹心层（Sandwich PDF）
+                pdf_doc = _apply_sandwich_layer(pdf_doc, ocr_data)
+        except Exception:
+            pass
+
     try:
         for finding in findings:
             sev = getattr(finding, 'severity', 'low') or 'low'
@@ -505,6 +654,9 @@ def inject_pdf_highlights(src_pdf_path: str, findings: list,
                 hits = []
             else:
                 hits = _search_quote_in_pdf(pdf_doc, finding.quote)
+                # 路线 B 兜底：若 search_for 未命中，但具有 OCR bbox 数据，尝试模糊 bbox 定位
+                if not hits and is_scanned and ocr_data:
+                    hits = _match_ocr_boxes_fallback(ocr_data, finding.quote, pdf_doc)
 
             if hits:
                 comment_text = _format_comment_text(finding, is_global=False)

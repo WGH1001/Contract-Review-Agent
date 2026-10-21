@@ -369,3 +369,166 @@ def test_invalid_source_path_raises_runtime_error(tmp_path):
     bad_file.write_text("plain text not a docx", encoding="utf-8")
     with pytest.raises(RuntimeError):
         inject_word_comments(str(bad_file), [_make_finding()])
+# ---------------------------------------------------------------- T46 扫描件双路线专项测试用例
+def _create_scanned_image_pdf(path: str, text_lines: list[str]) -> None:
+    """动态构造纯位图扫描件 PDF（页内无任何文本层）。"""
+    src = pymupdf.open()
+    page = src.new_page(width=595, height=842)
+    y = 80
+    for line in text_lines:
+        page.insert_text(pymupdf.Point(50, y), line, fontsize=14, fontname="china-s")
+        y += 28
+    pix = page.get_pixmap(dpi=200)
+
+    dst = pymupdf.open()
+    dst_page = dst.new_page(width=595, height=842)
+    dst_page.insert_image(dst_page.rect, pixmap=pix)
+    dst.save(path)
+    dst.close()
+    src.close()
+
+
+def test_t46_pdf_sandwich_text_insertion(tmp_path):
+    """T46-① 夹心层透明文本写入与可搜索性：
+    纯图片 PDF 注入夹心层后，页面 get_text 包含文字，且 search_for 可命中对应文本坐标。
+    """
+    from core.redline import _apply_sandwich_layer
+
+    pdf_path = str(tmp_path / "sandwich_test.pdf")
+    lines = ["工程设备采购合同", "第一条 合同金额：本合同总价为人民币伍拾万元整。"]
+    _create_scanned_image_pdf(pdf_path, lines)
+
+    doc_raw = pymupdf.open(pdf_path)
+    # 原扫描件位图确认无任何文字
+    assert doc_raw[0].get_text().strip() == ""
+    assert doc_raw[0].search_for("合同金额") == []
+
+    # 模拟 OCR 提取的数据
+    ocr_data = [{
+        'page_index': 0,
+        'page_width': 595.0,
+        'page_height': 842.0,
+        'img_width': 1653.0,
+        'img_height': 2339.0,
+        'lines': [
+            {'box': [[138.0, 222.0], [500.0, 222.0], [500.0, 260.0], [138.0, 260.0]],
+             'text': "第一条 合同金额：本合同总价为人民币伍拾万元整。", 'score': 0.99}
+        ]
+    }]
+
+    doc_sandwich = _apply_sandwich_layer(doc_raw, ocr_data)
+    # 注入夹心层后：可提取文字且 search_for 能命中
+    page0 = doc_sandwich[0]
+    assert "合同金额" in page0.get_text()
+    rects = page0.search_for("合同金额")
+    assert len(rects) >= 1
+    assert rects[0].width > 0 and rects[0].height > 0
+    doc_sandwich.close()
+
+
+def test_t46_pdf_scanned_redline_highlight_injection(tmp_path):
+    """T46-② 扫描件端到端导出有效高亮批注：
+    纯图片扫描件输入带 quote 的 Finding，导出 Redline 包含有效 Highlight 批注（而非退化为首页顶部 Text 批注）。
+    """
+    from core.parser import parse_document
+
+    pdf_path = str(tmp_path / "scanned_contract.pdf")
+    out_pdf_path = str(tmp_path / "scanned_out.pdf")
+    lines = [
+        "工程设备采购合同",
+        "第一条 合同金额：本合同总价为人民币伍拾万元整。",
+        "第二条 付款方式：合同签订后七个工作日内支付预付款。",
+        "第三条 违约责任：任何一方违约应支付合同总额50%的违约金。",
+        "第四条 验收标准：设备安装调试完成后，由甲方组织连续七十二小时试运行验收。",
+        "第五条 质保期：验收合格之日起提供三十六个月免费质保服务。",
+    ]
+    _create_scanned_image_pdf(pdf_path, lines)
+
+    # 先走正常文档解析，生成伴生 OCR 缓存与 .ocr.json
+    parsed = parse_document(pdf_path)
+    assert len(parsed.text) >= 50
+
+    finding = _make_finding(
+        rule_id="r1",
+        rule_name="违约金比例过高",
+        severity="high",
+        clause_no="第三条",
+        quote="违约应支付合同总额50%的违约金",
+        message="50%违约金超过红线",
+        suggestion="调减至20%以内",
+        legal_basis="《民法典》第五百八十五条"
+    )
+
+    out_bytes = inject_pdf_highlights(pdf_path, [finding], out_pdf_path=out_pdf_path)
+    assert len(out_bytes) > 0
+
+    doc_out = pymupdf.open(stream=out_bytes, filetype="pdf")
+    page0 = doc_out[0]
+    annots = list(page0.annots())
+
+    # 验证产生的高亮批注
+    highlight_annots = [a for a in annots if a.type[1] == "Highlight"]
+    assert len(highlight_annots) >= 1, "扫描件必须命中并生成 Highlight 类型批注"
+
+    info = highlight_annots[0].info
+    assert "【高风险 · 违约金比例过高】" in info.get("content", "")
+    assert "修改建议：调减至20%以内" in info.get("content", "")
+    doc_out.close()
+
+
+def test_t46_pdf_text_layer_behavior_unaffected(tmp_path):
+    """T46-③ 文本型 PDF 行为不回归验证：
+    普通含文本层的 PDF 导出 Redline 时不触发 OCR、不生成 .ocr.json，既有高亮行为保持一致。
+    """
+    from pathlib import Path
+
+    pdf_path = str(tmp_path / "normal_text.pdf")
+    _create_sample_pdf(pdf_path)
+
+    finding = _make_finding(
+        severity="medium",
+        clause_no="Clause 2",
+        quote="Payment cycle is 120 days after acceptance."
+    )
+
+    out_bytes = inject_pdf_highlights(pdf_path, [finding])
+    # 确认普通文本型 PDF 不会产生 .ocr.json 缓存
+    assert not Path(pdf_path + ".ocr.json").exists()
+
+    doc_out = pymupdf.open(stream=out_bytes, filetype="pdf")
+    page0 = doc_out[0]
+    annots = [a for a in page0.annots() if a.type[1] == "Highlight"]
+    assert len(annots) >= 1
+    doc_out.close()
+
+
+def test_t46_pdf_route_b_ocr_fuzzy_bbox_fallback(tmp_path):
+    """T46-④ 路线 B 兜底容错验证：
+    当 Finding.quote 包含 OCR 漏字/错别字致 search_for 无法精确匹配时，路线 B 通过 OCR bbox 实现模糊匹配高亮。
+    """
+    from core.redline import _match_ocr_boxes_fallback
+
+    doc = pymupdf.open()
+    doc.new_page(width=595, height=842)
+
+    ocr_data = [{
+        'page_index': 0,
+        'page_width': 595.0,
+        'page_height': 842.0,
+        'img_width': 1000.0,
+        'img_height': 1400.0,
+        'lines': [
+            {'box': [[100.0, 200.0], [400.0, 200.0], [400.0, 240.0], [100.0, 240.0]],
+             'text': "逾期付款违约金按日万分之五计算", 'score': 0.95}
+        ]
+    }]
+
+    # quote 与 OCR 文本有轻微差异（末尾缺少几字），测试路线 B 依然能锁定 bbox
+    imperfect_quote = "逾期付款违约金按日"
+    hits = _match_ocr_boxes_fallback(ocr_data, imperfect_quote, doc)
+    assert len(hits) == 1
+    p_idx, rects = hits[0]
+    assert p_idx == 0
+    assert len(rects) == 1
+    assert rects[0].width > 0 and rects[0].height > 0
+    doc.close()

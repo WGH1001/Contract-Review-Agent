@@ -25,8 +25,9 @@
     - 不得修改函数签名与 core/interfaces.py；
     - 不得 print（库模块静默工作）。
 """
-import threading
+import json
 from pathlib import Path
+import threading
 
 from core.interfaces import ParsedDoc
 
@@ -61,6 +62,11 @@ def _ocr_cache_path(pdf_path: Path) -> Path:
     return Path(str(pdf_path) + '.ocr.txt')
 
 
+def _ocr_json_cache_path(pdf_path: Path) -> Path:
+    """T46 OCR 结构化结果（含 bbox）伴生缓存：<原文件路径>.ocr.json。"""
+    return Path(str(pdf_path) + '.ocr.json')
+
+
 def _render_page_image(page):
     """pymupdf 页面 → ndarray（BGR 连续内存），供 RapidOCR 识别。"""
     import numpy as np
@@ -77,7 +83,7 @@ def _render_page_image(page):
 def _ocr_pdf_text(pdf_path: Path) -> str:
     """扫描件 OCR 主流程：缓存秒读 → 逐页渲染识别 → 成功写缓存。
 
-    缓存策略：识别成功才写 <pdf路径>.ocr.txt；后续 parse_document（含
+    缓存策略：识别成功才写 <pdf路径>.ocr.txt 与 .ocr.json；后续 parse_document（含
     /api/qa/ask 读取源合同）检测到缓存直接返回，绝不重复跑 OCR。
 
     Raises:
@@ -92,15 +98,38 @@ def _ocr_pdf_text(pdf_path: Path) -> str:
 
     engine = _get_ocr_engine()
     ocr_parts = []
+    ocr_pages_data = []
     import pymupdf
     with pymupdf.open(str(pdf_path)) as doc:
-        for page in doc:
-            result, _ = engine(_render_page_image(page))
+        for p_idx, page in enumerate(doc):
+            pix = page.get_pixmap(dpi=200)
+            img_bgr = _render_page_image(page)
+            result, _ = engine(img_bgr)
+            page_lines = []
             if result:
                 for line in result:
                     # RapidOCR 返回 [box, text, score]
                     if len(line) >= 2 and line[1]:
-                        ocr_parts.append(str(line[1]).strip())
+                        txt = str(line[1]).strip()
+                        ocr_parts.append(txt)
+                        raw_box = line[0]
+                        box = []
+                        if isinstance(raw_box, (list, tuple)):
+                            box = [[float(pt[0]), float(pt[1])] for pt in raw_box]
+                        score = float(line[2]) if len(line) >= 3 else 1.0
+                        page_lines.append({
+                            'box': box,
+                            'text': txt,
+                            'score': score
+                        })
+            ocr_pages_data.append({
+                'page_index': p_idx,
+                'page_width': float(page.rect.width),
+                'page_height': float(page.rect.height),
+                'img_width': float(pix.width),
+                'img_height': float(pix.height),
+                'lines': page_lines
+            })
 
     text = '\n'.join(p for p in ocr_parts if p)
     if len(text.strip()) < OCR_MIN_CHARS:
@@ -109,7 +138,46 @@ def _ocr_pdf_text(pdf_path: Path) -> str:
             '图片内容无法识别，请确认上传的是有效合同扫描件'
         )
     cache.write_text(text, encoding='utf-8')
+    try:
+        _ocr_json_cache_path(pdf_path).write_text(
+            json.dumps(ocr_pages_data, ensure_ascii=False),
+            encoding='utf-8'
+        )
+    except Exception:
+        pass
     return text
+
+
+def get_pdf_ocr_data(pdf_path: str | Path) -> list[dict]:
+    """T46 获取扫描件 PDF 的 OCR 结构化数据（含每页 boxes、文本、页面尺寸与图像尺寸）。
+
+    优先秒读伴生缓存 <pdf>.ocr.json；若缓存不存在则触发一次 OCR 流程。
+    若该 PDF 并非扫描件或 OCR 无有效文本，返回空列表 []。
+    """
+    path = Path(pdf_path)
+    json_cache = _ocr_json_cache_path(path)
+    if json_cache.exists():
+        try:
+            data = json.loads(json_cache.read_text(encoding='utf-8'))
+            if isinstance(data, list) and data:
+                return data
+        except Exception:
+            pass
+
+    # 若 json 缓存尚不存在，触发一次 OCR（若是扫描件则会生成 json 缓存）
+    try:
+        _ocr_pdf_text(path)
+    except Exception:
+        pass
+
+    if json_cache.exists():
+        try:
+            data = json.loads(json_cache.read_text(encoding='utf-8'))
+            if isinstance(data, list):
+                return data
+        except Exception:
+            pass
+    return []
 
 
 def parse_document(file_path: str) -> ParsedDoc:
