@@ -564,13 +564,20 @@ def _match_ocr_boxes_fallback(ocr_pages_data: list[dict], quote: str, pdf_doc) -
             if not norm_line:
                 continue
 
+            # T46 验收修正：OCR 在表格/签名区产出大量碎片段（"年"/"月"/短单元格），
+            # 旧门槛（任意子串命中 / 4 字公共子串）导致批注错位（用户实测：
+            # 质保期风险被锚到表格、签名区堆图标）。收紧为：片段 ≥8 字且
+            # 公共子串 ≥8 字——中文法律文本中 8 字连续重合基本可断定同源。
+            if len(norm_line) < 8:
+                continue
+
             matched = False
-            if norm_line in norm_q or norm_q in norm_line:
+            if len(norm_q) >= 8 and (norm_line in norm_q or norm_q in norm_line):
                 matched = True
-            elif len(norm_line) >= 4 and len(norm_q) >= 4:
+            elif len(norm_line) >= 8 and len(norm_q) >= 8:
                 matcher = difflib.SequenceMatcher(None, norm_q, norm_line, autojunk=False)
                 longest = matcher.find_longest_match(0, len(norm_q), 0, len(norm_line))
-                if longest.size >= max(4, int(min(len(norm_q), len(norm_line)) * 0.6)):
+                if longest.size >= max(8, int(min(len(norm_q), len(norm_line)) * 0.6)):
                     matched = True
 
             if matched:
