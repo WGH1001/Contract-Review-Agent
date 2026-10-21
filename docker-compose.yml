@@ -23,6 +23,7 @@ services:
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-contract-review-agent}
       - DATABASE_URL=${DATABASE_URL:-sqlite:////app/data/enterprise.db}
       - REDIS_URL=${REDIS_URL:-}
+      - TZ=Asia/Shanghai
     volumes:
       # 持久化数据库台账（enterprise.db）、上传合同原件（uploads/）与 OCR 识别缓存（*.ocr.txt）
       - ./data:/app/data

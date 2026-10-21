@@ -141,9 +141,10 @@ function handleUserCommand(cmd: string): void {
         </el-menu>
 
         <div class="sidebar-footer">
-          <div><b>内核基线：</b>215 passed 全绿</div>
+          <div><b>内核基线：</b>288 passed 全绿</div>
           <div><b>双路 RAG：</b>民法典 65 条 + 3 模板</div>
-          <div><b>Redline：</b>Word OOXML / PDF 高亮</div>
+          <div><b>Redline：</b>Word OOXML / PDF 高亮 / 扫描件夹心层</div>
+          <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>
         </div>
       </aside>
 

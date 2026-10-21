@@ -12,7 +12,7 @@ interface TimelineNode {
 const NODES: TimelineNode[] = [
   {
     version: 'V1.0 MVP',
-    date: '2025.11 - 2026.03',
+    date: '2026.10.12 - 10.15',
     title: '单Agent端到端工作台与盲测基线',
     status: 'done',
     highlights: [
@@ -25,7 +25,7 @@ const NODES: TimelineNode[] = [
   },
   {
     version: 'V2.0 W5 内核层',
-    date: '2026.05 - 2026.07',
+    date: '2026.10.16 - 10.17',
     title: '混合智能体核心：RAG + 受控 ReAct + Redline 双引擎',
     status: 'done',
     highlights: [
@@ -39,11 +39,11 @@ const NODES: TimelineNode[] = [
   },
   {
     version: 'V2.0 W6 服务层',
-    date: '2026.08 - 2026.10',
+    date: '2026.10.18',
     title: '企业级异步服务全栈：FastAPI + 队列 + HMAC + 审计 + Docker',
     status: 'done',
     highlights: [
-      'SQLAlchemy 2.0 六张核心 ORM 表（多租户与部门隔离）',
+      'SQLAlchemy 2.0 七张核心 ORM 表（多租户与部门隔离）',
       'ThreadPool TaskWorker 异步线程池队列与 SSE 7节点实时进度流',
       'HMAC-SHA256 轻量鉴权与 FastAPI 写操作审计日志自动埋点中间件',
       'Docker & Docker-Compose 容器化编排雏形'
@@ -53,7 +53,7 @@ const NODES: TimelineNode[] = [
   },
   {
     version: 'V2.0 W7 前端攻坚',
-    date: '2026.10 至今',
+    date: '2026.10.19',
     title: '企业级旗舰前端：Vue3 + TS + Vite + Pinia + Element Plus (9大模块)',
     status: 'done',
     highlights: [
@@ -66,14 +66,30 @@ const NODES: TimelineNode[] = [
     desc: '实现了前后端完全分离的现代化商业级产品交付形态。'
   },
   {
+    version: 'V2.0.1 - 13 快速迭代',
+    date: '2026.10.19 - 10.21',
+    title: '真实使用驱动的 13 个版本：三档深度 / 历史会话 / 答后推荐 / 生产三升级',
+    status: 'done',
+    highlights: [
+      '问答推理深度三档切换 + 历史会话持久化 + 答后 AI 追问推荐 (T45)',
+      '生产安全：bcrypt 账号密码体系 + AUTH_SECRET 启动守卫 + 运维改密工具 (T42)',
+      '数据库升级：PostgreSQL 16 生产切换与 7 表迁移对账 (T40)',
+      '队列与缓存：Redis 任务队列 + 大盘 60s TTL 热点缓存 (T41)',
+      '扫描件 Redline：OCR 夹心层批注打通，真实政采件 3 处高亮 (T46)'
+    ],
+    metrics: '测试基线冲至 288 项全绿 · 三容器编排',
+    desc: '两天真实使用驱动的快速迭代：从演示原型到三容器生产级架构（PostgreSQL 16 + Redis + bcrypt）。'
+  },
+  {
     version: '未来规划 (W8+)',
-    date: '2026.11 及以后',
-    title: '生产环境强化与私有化容器部署演进',
+    date: '2026.10.22 及以后',
+    title: 'MaaS 正式接入与多实例横向扩容',
     status: 'planned',
     highlights: [
-      'PostgreSQL 16 生产数据库主从高可用与向量数据库扩展',
-      '大规模合同整包并发压测与模型网关一键私有化切换 (GLM-4)',
-      '合同履约台账与临期履约节点自动化智能预警'
+      'T43 公司 MaaS 网关正式 token 接入（链路已打通，切 default_env 即切换）',
+      'OA / 合同管理系统标准 REST API 集成',
+      '多实例横向扩容与跨实例 SSE 广播',
+      '扫描件批注表格场景置信度增强与合同履约台账预警'
     ],
     metrics: '商用级高并发与离线信创适配',
     desc: '面向大型企事业单位的全国产信创私有化部署与智能化资产演进。'
@@ -131,7 +147,7 @@ const NODES: TimelineNode[] = [
         </div>
         <div class="arch-mini-card">
           <div class="am-title">④ 企业异步服务层</div>
-          <div class="am-desc">FastAPI + SQLAlchemy 2.0 (6表) + ThreadPool TaskWorker 异步队列与 SSE 推送。</div>
+          <div class="am-desc">FastAPI + PostgreSQL 16 + Redis 队列与热点缓存 + TaskWorker 异步队列与 SSE 推送 (7表多租户)。</div>
         </div>
         <div class="arch-mini-card">
           <div class="am-title">③ 混合智能体编排层</div>
