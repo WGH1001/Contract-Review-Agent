@@ -61,6 +61,6 @@ docker compose up --build -d
 
 ## 协作模式（历史约定）
 
-架构/验收 AI（WorkBuddy/Claude）出任务卡与验收存档，实现 AI（Gemini）按卡编码，
+架构/验收 AI（WorkBuddy/Claude）出任务卡与验收存档，实现 AI（Gemini/Codex）按卡编码，
 用户实测驱动；一卡一存档（一卡一 commit）。`.workbuddy/` 是 WorkBuddy 私有记忆
 （不入库），本文件 + 仓库文档才是所有 agent 的公共事实源。
