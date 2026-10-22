@@ -10,6 +10,7 @@ import RuleConfigView from '@/views/RuleConfigView.vue'
 import ReportsView from '@/views/ReportsView.vue'
 import RoadmapView from '@/views/RoadmapView.vue'
 import AuditLogView from '@/views/AuditLogView.vue'
+import ChangePasswordView from '@/views/ChangePasswordView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -69,6 +70,12 @@ const routes: RouteRecordRaw[] = [
     name: 'audit',
     component: AuditLogView,
     meta: { title: '安全审计日志', requiresAdmin: true },
+  },
+  {
+    path: '/change-password',
+    name: 'change-password',
+    component: ChangePasswordView,
+    meta: { title: '修改密码' },
   },
 ]
 

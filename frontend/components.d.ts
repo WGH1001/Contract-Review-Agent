@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     ClauseViewer: typeof import('./src/components/ClauseViewer.vue')['default']
+    ElAlert: typeof import('element-plus/es/components/alert/index')['ElAlert']
     ElButton: typeof import('element-plus/es/components/button/index')['ElButton']
     ElDialog: typeof import('element-plus/es/components/dialog/index')['ElDialog']
     ElDropdown: typeof import('element-plus/es/components/dropdown/index')['ElDropdown']

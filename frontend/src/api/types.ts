@@ -24,17 +24,34 @@ export interface UserInfo {
   display_name: string
   role: UserRole
   tenant_id: number
+  /** T42 / T47 首次登录未设置密码标记（true 表示数据库 password_hash 为空） */
+  must_change_password?: boolean
 }
 
 export interface LoginResponse {
   token: string
   user: UserInfo
+  /** T42 / T47 首次登录未设置密码标记 */
+  must_change_password?: boolean
 }
 
 export interface MeResponse {
   username: string
   role: UserRole
   tenant_id: number | null
+}
+
+/** T42 / T47 POST /api/auth/password 请求体 */
+export interface ChangePasswordRequest {
+  new_password: string
+  old_password?: string
+}
+
+/** T42 / T47 POST /api/auth/password 响应体 */
+export interface ChangePasswordResponse {
+  status: string
+  username: string
+  must_change_password: boolean
 }
 
 export interface TaskProgressMessage {

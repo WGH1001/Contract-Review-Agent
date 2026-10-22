@@ -13,6 +13,8 @@ const username = ref<string>('')
 const password = ref<string>('')
 const selectedTenantId = ref<number>(3) // 默认法务部 (id=3)
 const loading = ref<boolean>(false)
+// T47 首次使用改密提示状态（与登录后顶部 el-alert 联动）
+const showFirstUseAlert = ref<boolean>(false)
 
 /** 演示快捷填入账号（点击卡片填入表单，一键登录演示用） */
 const DEMO_ACCOUNTS = [
@@ -40,6 +42,10 @@ function fillDemo(account: (typeof DEMO_ACCOUNTS)[number]): void {
   ElMessage.info(`已填入「${account.title}」演示账号，点击下方按钮登录`)
 }
 
+function goToChangePassword(): void {
+  router.push('/change-password')
+}
+
 async function handleLogin(): Promise<void> {
   if (loading.value) return
   if (!username.value.trim()) {
@@ -57,6 +63,13 @@ async function handleLogin(): Promise<void> {
       selectedTenantId.value,
       password.value,
     )
+    const mustChange = Boolean(
+      userInfo.must_change_password ??
+        (authStore as unknown as { mustChangePassword?: boolean }).mustChangePassword,
+    )
+    if (mustChange) {
+      showFirstUseAlert.value = true
+    }
     ElMessage.success(
       `欢迎回来，${userInfo.display_name}（当前部门：${authStore.tenantName}）`,
     )
@@ -82,6 +95,24 @@ async function handleLogin(): Promise<void> {
 <template>
   <div class="login-backdrop">
     <div class="login-card" v-loading="loading" element-loading-text="正在校验账号密码并签发安全令牌…">
+      <!-- T47 首次使用请设置密码提示条（el-alert warning 风格 + 去设置入口） -->
+      <el-alert
+        v-if="showFirstUseAlert"
+        type="warning"
+        show-icon
+        :closable="false"
+        class="first-use-alert"
+      >
+        <template #title>
+          <div class="alert-inline">
+            <span>首次使用请设置密码</span>
+            <el-button type="warning" size="small" link @click="goToChangePassword">
+              去设置 →
+            </el-button>
+          </div>
+        </template>
+      </el-alert>
+
       <div class="login-logo">⚖️</div>
       <h1>合同风险审查 Agent</h1>
       <div class="ver-pill">V2.0 企业级全栈工作台 · 混合智能体架构</div>
@@ -165,6 +196,18 @@ async function handleLogin(): Promise<void> {
   box-shadow: var(--shadow-lg);
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.first-use-alert {
+  margin-bottom: 14px;
+  text-align: left;
+}
+
+.alert-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .login-logo {

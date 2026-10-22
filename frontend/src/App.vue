@@ -26,6 +26,19 @@ const currentDetailMenuPath = computed(() => {
   return `/tasks/${fallbackId}`
 })
 
+// T47：检测当前登录账号是否需要首次设置密码（兼容读取 store.mustChangePassword 与 user.must_change_password）
+const showMustChangePasswordBanner = computed<boolean>(() => {
+  if (route.path === '/change-password') return false
+  const storeRef = authStore as unknown as {
+    mustChangePassword?: boolean
+    user?: { must_change_password?: boolean } | null
+  }
+  if (typeof storeRef.mustChangePassword === 'boolean') {
+    return storeRef.mustChangePassword
+  }
+  return Boolean(storeRef.user?.must_change_password)
+})
+
 function handleTenantCommand(tid: number): void {
   authStore.setTenant(tid)
   const found = TENANT_OPTIONS.find((t) => t.id === tid)
@@ -33,6 +46,10 @@ function handleTenantCommand(tid: number): void {
 }
 
 function handleUserCommand(cmd: string): void {
+  if (cmd === 'change-password') {
+    router.push('/change-password')
+    return
+  }
   if (cmd === 'logout') {
     authStore.logout()
     ElMessage.info('已安全退出登录')
@@ -92,14 +109,15 @@ function handleUserCommand(cmd: string): void {
             <el-dropdown-item disabled>
               账号：{{ authStore.user?.username }}（{{ authStore.tenantCode }}）
             </el-dropdown-item>
-            <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+            <el-dropdown-item divided command="change-password">🔑 修改密码</el-dropdown-item>
+            <el-dropdown-item command="logout">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
     </header>
 
     <div class="app-body">
-      <!-- 深色侧栏（9 模块导航） -->
+      <!-- 深色侧栏（9 模块导航 + T47 修改密码入口） -->
       <aside class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
@@ -138,6 +156,9 @@ function handleUserCommand(cmd: string): void {
           <el-menu-item v-if="authStore.isAdmin" index="/audit">
             <span>🧾 审计日志 (Admin)</span>
           </el-menu-item>
+          <el-menu-item index="/change-password">
+            <span>🔑 修改密码</span>
+          </el-menu-item>
         </el-menu>
 
         <div class="sidebar-footer">
@@ -150,6 +171,28 @@ function handleUserCommand(cmd: string): void {
 
       <!-- 主内容视图区 -->
       <main class="app-main">
+        <!-- T47 首次登录未设密码全局提示条（el-alert warning 风格 + 去设置入口） -->
+        <el-alert
+          v-if="showMustChangePasswordBanner"
+          type="warning"
+          show-icon
+          :closable="false"
+          class="must-change-pwd-alert"
+        >
+          <template #title>
+            <div class="pwd-alert-row">
+              <span>首次使用请设置密码：当前账号尚未设置独立的生产级密码，请尽快完成密码设置。</span>
+              <el-button
+                type="warning"
+                size="small"
+                @click="router.push('/change-password')"
+              >
+                去设置 →
+              </el-button>
+            </div>
+          </template>
+        </el-alert>
+
         <router-view />
       </main>
     </div>
@@ -336,5 +379,19 @@ function handleUserCommand(cmd: string): void {
   padding: 24px 32px;
   max-width: 1380px;
   overflow-x: hidden;
+}
+
+.must-change-pwd-alert {
+  margin-bottom: 16px;
+  border-radius: 10px;
+}
+
+.pwd-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  width: 100%;
 }
 </style>
