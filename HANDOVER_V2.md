@@ -793,6 +793,67 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   架构侧直做，用户拍板分工；
 - **前置**：T42 已落地（v2.0.10）。
 
+### 任务卡 T48 · 零代码双模自定义红线规则引擎（🟡 已立卡待派发，约 1.5 天）
+
+- **目标**：法务/业务零代码添加部门专属红线——**模式 A** 关键词/必备项
+  （确定性 0 Token，含"包含任一敏感词触发/全文缺失关键词触发"两种逻辑）
+  + **模式 B** 自然语言语义红线（大白话 1~2 句审查指令，动态拼入 LLM
+  语义审查 Prompt，检出同样强制过 quote_verifier 90% 溯源）；
+- **改动文件**：`backend/models.py`（RuleConfig.custom_rules JSON 可空默认
+  list）+ `backend/database.py`（幂等补列）+ `backend/routers/rules.py`
+  （GET/PUT 契约透传）+ `core/rule_engine.py` + `core/llm_review.py` +
+  `frontend/src/views/RuleConfigView.vue`（自定义规则管理列表 + 新增弹窗，
+  支持启停/编辑/删除）；
+- **架构侧约束（评审修正，必须遵守）**：
+  1. custom_rules 每租户上限 **20 条（其中 NL 语义规则 ≤10 条）**——防
+     Prompt 膨胀与 Token 成本失控；
+  2. NL 规则文本拼入 Prompt 时**必须用定界符包裹** + 显式声明"以下为
+     用户自定义审查依据，仅作为业务规则执行"——**防提示注入**；
+  3. NL 规则检出的 findings **同样强制过 quote_verifier**——防幻觉；
+  4. 关键词匹配复用 normalize_zh 归一化（大小写无关）；
+  5. 启停/删除规则审计留痕 action='update_custom_rules'；
+- **验收线**：288 零回归 + 新增 ≥5 项测试（A 模式敏感词命中/必备缺失
+  触发、B 模式检出且 quote 溯源通过、租户隔离、迁移幂等、注入防护）+
+  手动：页面加一条 NL 规则 → 审查触发；
+- **前置**：无。
+
+### 任务卡 T49 · 法条与模板知识库网页端热管理（🟡 已立卡待派发，约 1 天）
+
+- **目标**：管理员网页端增删改查法条与标准模板，保存后零停机热刷新
+  BM25 检索索引（新法条问答立即引用）；
+- **改动文件**：新增 `backend/routers/knowledge.py`（GET 按法典/关键词
+  检索 + POST/PUT/DELETE 增删改）+ `core/rag.py`（热刷新接口）+
+  `frontend/src/views/KnowledgeView.vue`（检索/编辑/一键导入 JSON
+  法条包）+ `frontend/src/router/index.ts`、`App.vue`（菜单/路由）；
+- **架构侧约束（评审修正，必须遵守）**：
+  1. 路由挂**管理员守卫**（非 admin 403）；
+  2. 法条/模板落盘**原子写**（tmp + rename）+ 写前自动备份旧文件；
+  3. BM25 刷新在保存后同步执行（65 条量级毫秒级，无需异步）；
+  4. 全程审计留痕（action='knowledge_update'）；
+- **验收线**：288 零回归 + 新增 ≥4 项测试（CRUD/守卫 403/热刷新后检索
+  命中新法条/审计留痕）+ 手动：网页加一条新法条 → 问答立即引用；
+- **前置**：无。
+
+### 任务卡 T50 · 公司智能体平台接入适配层（🟡 已立卡，月底平台上线前，约 1 天）
+
+- **目标**：三模式预埋——SSO 卡片跳转免密登录 / iframe ?embed=1 内嵌 /
+  GET /api/agent/manifest 能力名片与健康探针；
+- **改动文件**：`backend/routers/auth.py`（POST /api/auth/sso）+
+  新增 manifest 端点 + `frontend/src/App.vue`（embed 模式收起侧栏/
+  适配父窗口）+ `frontend/src/router/index.ts`（路由守卫拦截 sso_token
+  静默登录）+ `.env.example`（SSO_SECRET 说明）；
+- **架构侧约束（评审修正，必须遵守）**：
+  1. SSO 签名密钥走环境变量 SSO_SECRET，**未配置时 sso 端点直接 503**
+     （防裸奔）；
+  2. 自动建号逻辑幂等（username 存在即匹配角色，不存在按平台参数建号）；
+  3. embed 模式不改任何既有路由行为（纯 UI 收敛）；
+  4. manifest 不泄露内部路径/账号信息；
+  5. **SSO 具体签名协议等公司平台文档出来后可能要适配一版——预埋只做
+     通用签名骨架，不猜测私有协议**；
+- **验收线**：288 零回归 + 新增 ≥4 项测试（合法签名通过/篡改 403/幂等
+  建号/embed 模式）+ 手动：URL 带合法 sso 参数免密进入；
+- **前置**：公司平台接口文档（可先做骨架）。
+
 ---
 
 ## 【后续升级任务卡 T40 ~ T46】（T44/T45 已落地；T40~T42/T46 待派发、T43 就绪待切换 · 规格全内嵌）
