@@ -13,9 +13,17 @@ import type {
   QAResponseOut,
   RuleConfigOut,
   RulesResponse,
+  StatuteBatchImportRequest,
+  StatuteBatchImportResponse,
+  StatuteItem,
+  StatuteMutationResponse,
+  StatutesListResponse,
+  StatuteUpdateRequest,
   TaskDetailResponse,
   TaskListResponse,
   TaskOut,
+  TemplateDetailResponse,
+  TemplatesListResponse,
 } from './types'
 
 export const authApi = {
@@ -158,5 +166,41 @@ export const auditApi = {
     page_size?: number
   }): Promise<AuditLogListResponse> {
     return get<AuditLogListResponse>('/audit/logs', { params })
+  },
+}
+
+/** T49 法规与标准模板知识库热管理 API */
+export const knowledgeApi = {
+  listStatutes(params?: { keyword?: string; law?: string }): Promise<StatutesListResponse> {
+    return get<StatutesListResponse>('/knowledge/statutes', { params })
+  },
+  addStatute(payload: StatuteItem): Promise<StatuteMutationResponse> {
+    return post<StatuteMutationResponse>('/knowledge/statutes', payload)
+  },
+  updateStatute(payload: StatuteUpdateRequest): Promise<StatuteMutationResponse> {
+    return put<StatuteMutationResponse>('/knowledge/statutes', payload)
+  },
+  deleteStatute(law: string, article: string): Promise<{ status: string; message: string }> {
+    return del<{ status: string; message: string }>('/knowledge/statutes', {
+      params: { law, article },
+    })
+  },
+  batchImportStatutes(payload: StatuteBatchImportRequest): Promise<StatuteBatchImportResponse> {
+    return post<StatuteBatchImportResponse>('/knowledge/statutes/batch', payload)
+  },
+  listTemplates(): Promise<TemplatesListResponse> {
+    return get<TemplatesListResponse>('/knowledge/templates')
+  },
+  getTemplateDetail(templateKey: string): Promise<TemplateDetailResponse> {
+    return get<TemplateDetailResponse>(`/knowledge/templates/${encodeURIComponent(templateKey)}`)
+  },
+  updateTemplate(
+    templateKey: string,
+    content: string,
+  ): Promise<{ status: string; message: string }> {
+    return put<{ status: string; message: string }>(
+      `/knowledge/templates/${encodeURIComponent(templateKey)}`,
+      { content },
+    )
   },
 }

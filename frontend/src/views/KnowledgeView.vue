@@ -1,0 +1,964 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+
+import { knowledgeApi } from '@/api'
+import type { StatuteItem, TemplateMetaItem } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+// 顶部模式切换：statutes（法规条文库）| templates（我方标准合同模板）
+const activeTab = ref<'statutes' | 'templates'>('statutes')
+
+// ── 1. 法规条文库状态 ─────────────────────────────────────────────
+const loadingStatutes = ref<boolean>(false)
+const keywordFilter = ref<string>('')
+const lawFilter = ref<string>('')
+const statutesList = ref<StatuteItem[]>([])
+const availableLaws = ref<string[]>([])
+const statutesMeta = ref<{ count?: number; updated_at?: string; source?: string }>({})
+const currentPage = ref<number>(1)
+const pageSize = ref<number>(15)
+
+const pagedStatutes = computed<StatuteItem[]>(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return statutesList.value.slice(start, start + pageSize.value)
+})
+
+// 新增/编辑单条法条弹窗状态
+const statuteDialogVisible = ref<boolean>(false)
+const isEditingStatute = ref<boolean>(false)
+const savingStatute = ref<boolean>(false)
+const targetLawOrig = ref<string>('')
+const targetArticleOrig = ref<string>('')
+const keywordsInputStr = ref<string>('')
+const statuteForm = ref<StatuteItem>({
+  law: '《中华人民共和国民法典》',
+  article: '',
+  title: '',
+  keywords: [],
+  content: '',
+})
+
+// JSON 批量导入弹窗状态
+const importDialogVisible = ref<boolean>(false)
+const importingBatch = ref<boolean>(false)
+const importMode = ref<'append' | 'replace'>('append')
+const importJsonText = ref<string>('')
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+// ── 2. 标准合同模板在线维护状态 ──────────────────────────────────
+const loadingTemplates = ref<boolean>(false)
+const savingTemplate = ref<boolean>(false)
+const templatesMetaList = ref<TemplateMetaItem[]>([])
+const selectedTemplateKey = ref<string>('采购')
+const templateFilename = ref<string>('标准采购合同.md')
+const templateUpdatedAt = ref<string | null>(null)
+const templateContent = ref<string>('')
+const templateOrigSnapshot = ref<string>('')
+
+const isTemplateDirty = computed<boolean>(() => {
+  return templateContent.value !== templateOrigSnapshot.value
+})
+
+const parsedTemplateClauses = computed<Array<{ title: string; body: string }>>(() => {
+  const raw = (templateContent.value || '').trim()
+  if (!raw) return []
+  const lines = raw.split(/\r?\n/)
+  const blocks: Array<{ title: string; body: string }> = []
+  let currentTitle = '模板首部说明'
+  let currentLines: string[] = []
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^(?:#+\s*)?第[零一二三四五六七八九十百千万0-9]+[条章节]/.test(trimmed)) {
+      if (currentLines.length > 0) {
+        blocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
+      }
+      currentTitle = trimmed.replace(/^#+\s*/, '')
+      currentLines = []
+    } else {
+      currentLines.push(line)
+    }
+  }
+  if (currentLines.length > 0) {
+    blocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
+  }
+  return blocks
+})
+
+// ── 法规条文 CRUD 与导入方法 ──────────────────────────────────────
+async function fetchStatutes(): Promise<void> {
+  if (!authStore.isAdmin) return
+  loadingStatutes.value = true
+  try {
+    const res = await knowledgeApi.listStatutes({
+      keyword: keywordFilter.value.trim() || undefined,
+      law: lawFilter.value.trim() || undefined,
+    })
+    statutesList.value = res.items || []
+    availableLaws.value = res.available_laws || []
+    statutesMeta.value = res.meta || {}
+    currentPage.value = 1
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '加载法规库列表失败')
+  } finally {
+    loadingStatutes.value = false
+  }
+}
+
+function handleSearchStatutes(): void {
+  currentPage.value = 1
+  fetchStatutes()
+}
+
+function openAddStatuteDialog(): void {
+  isEditingStatute.value = false
+  targetLawOrig.value = ''
+  targetArticleOrig.value = ''
+  keywordsInputStr.value = ''
+  statuteForm.value = {
+    law: '《中华人民共和国民法典》',
+    article: '',
+    title: '',
+    keywords: [],
+    content: '',
+  }
+  statuteDialogVisible.value = true
+}
+
+function openEditStatuteDialog(row: StatuteItem): void {
+  isEditingStatute.value = true
+  targetLawOrig.value = row.law
+  targetArticleOrig.value = row.article
+  keywordsInputStr.value = (row.keywords || []).join('，')
+  statuteForm.value = {
+    law: row.law,
+    article: row.article,
+    title: row.title,
+    keywords: [...(row.keywords || [])],
+    content: row.content,
+  }
+  statuteDialogVisible.value = true
+}
+
+async function handleSaveStatute(): Promise<void> {
+  if (savingStatute.value) return
+  const law = statuteForm.value.law.trim()
+  const article = statuteForm.value.article.trim()
+  const title = statuteForm.value.title.trim()
+  const content = statuteForm.value.content.trim()
+
+  if (!law || !article || !title || !content) {
+    ElMessage.warning('请完整填写法规名称、条文号、主旨简称与条文正文')
+    return
+  }
+
+  const parsedKeywords = keywordsInputStr.value
+    .split(/[,，;；\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+
+  savingStatute.value = true
+  try {
+    if (isEditingStatute.value) {
+      const res = await knowledgeApi.updateStatute({
+        law,
+        article,
+        target_law: targetLawOrig.value,
+        target_article: targetArticleOrig.value,
+        title,
+        keywords: parsedKeywords,
+        content,
+      })
+      ElMessage.success(res.message || '法条已更新并热刷新 BM25 索引')
+    } else {
+      const res = await knowledgeApi.addStatute({
+        law,
+        article,
+        title,
+        keywords: parsedKeywords,
+        content,
+      })
+      ElMessage.success(res.message || '新法条已入库并热刷新 BM25 索引')
+    }
+    statuteDialogVisible.value = false
+    await fetchStatutes()
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '保存法条失败')
+  } finally {
+    savingStatute.value = false
+  }
+}
+
+async function handleDeleteStatute(row: StatuteItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定要从知识库中删除「${row.law} ${row.article}（${row.title}）」吗？删除前系统将自动备份旧版文件。`,
+      '删除法条确认',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    const res = await knowledgeApi.deleteStatute(row.law, row.article)
+    ElMessage.success(res.message || '已删除法条并刷新检索索引')
+    await fetchStatutes()
+  } catch (err: unknown) {
+    if (err === 'cancel' || err === 'close') return
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    if (axiosErr?.response?.data?.detail || axiosErr?.message) {
+      ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '删除法条失败')
+    }
+  }
+}
+
+function openBatchImportDialog(): void {
+  importMode.value = 'append'
+  importJsonText.value = ''
+  importDialogVisible.value = true
+}
+
+function triggerJsonFileSelect(): void {
+  fileInputRef.value?.click()
+}
+
+function handleJsonFileChange(e: Event): void {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    importJsonText.value = String(reader.result || '')
+    ElMessage.info(`已读取文件「${file.name}」，请核对后点击确认导入`)
+  }
+  reader.readAsText(file, 'utf-8')
+  input.value = ''
+}
+
+function fillSampleImportJson(): void {
+  const sample: StatuteItem[] = [
+    {
+      law: '《中华人民共和国招标投标法》',
+      article: '第四十六条',
+      title: '按招标文件订立书面合同',
+      keywords: ['招标投标', '中标通知书', '三十日', '阴阳合同'],
+      content:
+        '招标人和中标人应当自中标通知书发出之日起三十日内，按照招标文件和中标人的投标文件订立书面合同。招标人和中标人不得再行订立背离合同实质性内容的其他协议。',
+    },
+  ]
+  importJsonText.value = JSON.stringify(sample, null, 2)
+}
+
+async function handleConfirmBatchImport(): Promise<void> {
+  if (importingBatch.value) return
+  const raw = importJsonText.value.trim()
+  if (!raw) {
+    ElMessage.warning('请粘贴或选择要导入的法条 JSON 内容')
+    return
+  }
+
+  let parsedArticles: StatuteItem[] = []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed)) {
+      parsedArticles = parsed as StatuteItem[]
+    } else if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray((parsed as { articles?: unknown }).articles)
+    ) {
+      parsedArticles = (parsed as { articles: StatuteItem[] }).articles
+    } else {
+      throw new Error('JSON 须为条文数组 [...] 或包含 articles 数组的对象 {"articles": [...]}')
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'JSON 语法错误'
+    ElMessage.error(`JSON 解析失败：${msg}`)
+    return
+  }
+
+  if (parsedArticles.length === 0) {
+    ElMessage.warning('解析出的法条列表为空')
+    return
+  }
+
+  importingBatch.value = true
+  try {
+    const res = await knowledgeApi.batchImportStatutes({
+      mode: importMode.value,
+      articles: parsedArticles,
+    })
+    ElMessage.success(
+      `成功导入 ${res.imported_count} 条法条，当前知识库共 ${res.total_count} 条（BM25 索引已实时重建）`,
+    )
+    importDialogVisible.value = false
+    await fetchStatutes()
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '批量导入法条失败')
+  } finally {
+    importingBatch.value = false
+  }
+}
+
+// ── 标准合同模板维护方法 ──────────────────────────────────────────
+async function fetchTemplatesListAndDetail(targetKey?: string): Promise<void> {
+  if (!authStore.isAdmin) return
+  loadingTemplates.value = true
+  try {
+    const listRes = await knowledgeApi.listTemplates()
+    templatesMetaList.value = listRes.items || []
+    const keyToLoad = targetKey || selectedTemplateKey.value || '采购'
+    selectedTemplateKey.value = keyToLoad
+
+    const detail = await knowledgeApi.getTemplateDetail(keyToLoad)
+    templateFilename.value = detail.filename
+    templateUpdatedAt.value = detail.updated_at
+    templateContent.value = detail.content
+    templateOrigSnapshot.value = detail.content
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '读取标准合同模板失败')
+  } finally {
+    loadingTemplates.value = false
+  }
+}
+
+async function handleSelectTemplateChange(newKey: string): Promise<void> {
+  if (newKey === selectedTemplateKey.value) return
+  if (isTemplateDirty.value) {
+    try {
+      await ElMessageBox.confirm(
+        '当前模板有尚未保存的修改，切换模板将丢弃未保存内容，是否继续？',
+        '未保存修改提醒',
+        {
+          confirmButtonText: '放弃修改并切换',
+          cancelButtonText: '留在本模板',
+          type: 'warning',
+        },
+      )
+    } catch {
+      return
+    }
+  }
+  await fetchTemplatesListAndDetail(newKey)
+}
+
+async function handleSaveTemplate(): Promise<void> {
+  if (savingTemplate.value) return
+  const clean = templateContent.value.trim()
+  if (!clean) {
+    ElMessage.warning('模板 Markdown 内容不能为空')
+    return
+  }
+  savingTemplate.value = true
+  try {
+    const res = await knowledgeApi.updateTemplate(selectedTemplateKey.value, templateContent.value)
+    templateOrigSnapshot.value = templateContent.value
+    ElMessage.success(res.message || '标准合同模板已保存并自动备份')
+    await fetchTemplatesListAndDetail(selectedTemplateKey.value)
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '保存标准模板失败')
+  } finally {
+    savingTemplate.value = false
+  }
+}
+
+function handleTabSwitch(tab: 'statutes' | 'templates'): void {
+  activeTab.value = tab
+  if (tab === 'templates' && templatesMetaList.value.length === 0) {
+    fetchTemplatesListAndDetail('采购')
+  }
+}
+
+onMounted(() => {
+  if (authStore.isAdmin) {
+    fetchStatutes()
+  }
+})
+</script>
+
+<template>
+  <div class="page-container knowledge-page">
+    <!-- 顶部标题与双资产切换导航 -->
+    <div class="page-hd">
+      <div>
+        <h1>📚 法规条文与标准合同模板知识库热管理</h1>
+        <div class="sub">
+          零停机维护 <code>data/knowledge/statutes.json</code> 与标准合同模板 ·
+          保存即执行原子写备份（<code>backup/</code>）、实时重建 BM25 检索索引并记录
+          <code>knowledge_update</code> 审计日志
+        </div>
+      </div>
+
+      <div v-if="authStore.isAdmin" class="hd-controls">
+        <el-radio-group
+          :model-value="activeTab"
+          size="default"
+          @change="(val: string | number | boolean | undefined) => handleTabSwitch(val as 'statutes' | 'templates')"
+        >
+          <el-radio-button value="statutes">
+            ⚖️ 法规条文库 ({{ statutesList.length || statutesMeta.count || 65 }} 条)
+          </el-radio-button>
+          <el-radio-button value="templates">
+            📄 我方标准合同模板 (3 套)
+          </el-radio-button>
+        </el-radio-group>
+      </div>
+    </div>
+
+    <!-- 权限守卫：非 admin 渲染 403 无权限页（对齐 AuditLogView 模式） -->
+    <div v-if="!authStore.isAdmin" class="cra-card forbidden-card">
+      <el-result
+        icon="error"
+        title="403 权限不足"
+        sub-title="法规与标准模板知识库热管理仅限系统管理员（admin）操作。当前账号为法务专员，无权修改底层法务知识库。"
+      >
+        <template #extra>
+          <el-button type="primary" @click="router.push('/dashboard')">
+            返回工作台大盘
+          </el-button>
+        </template>
+      </el-result>
+    </div>
+
+    <!-- Admin 专属工作区 -->
+    <template v-else>
+      <!-- ══════════════ Tab 1：法规条文库管理 ══════════════ -->
+      <template v-if="activeTab === 'statutes'">
+        <div class="cra-card filter-toolbar">
+          <el-input
+            v-model="keywordFilter"
+            placeholder="🔍 检索条文号、主旨、关键词或正文（如：第五百八十五条 / 违约金 / 数据安全）…"
+            clearable
+            style="width: 380px"
+            @clear="handleSearchStatutes"
+            @keyup.enter="handleSearchStatutes"
+          />
+
+          <el-select
+            v-model="lawFilter"
+            placeholder="全部法律法规"
+            clearable
+            style="width: 280px"
+            @change="handleSearchStatutes"
+          >
+            <el-option
+              v-for="lawName in availableLaws"
+              :key="lawName"
+              :label="lawName"
+              :value="lawName"
+            />
+          </el-select>
+
+          <el-button type="primary" @click="handleSearchStatutes">检索条文</el-button>
+          <el-button :loading="loadingStatutes" @click="fetchStatutes">🔄 刷新</el-button>
+
+          <div class="toolbar-right">
+            <el-button type="primary" plain @click="openBatchImportDialog">
+              📥 JSON 一键导入法条包
+            </el-button>
+            <el-button type="primary" @click="openAddStatuteDialog">
+              ➕ 新增单条法条
+            </el-button>
+          </div>
+        </div>
+
+        <div class="cra-card table-card">
+          <div class="meta-strip">
+            <span>
+              📊 当前匹配条文：<b>{{ statutesList.length }}</b> 条
+              <template v-if="statutesMeta.updated_at">
+                · 最近更新：<code>{{ statutesMeta.updated_at }}</code>
+              </template>
+            </span>
+            <span class="meta-tip">
+              💡 提示：新增或修改后的法条将立即同步至 ReAct 工具
+              <code>search_statutes</code>，法务问答可即刻引用
+            </span>
+          </div>
+
+          <el-table v-loading="loadingStatutes" :data="pagedStatutes" stripe style="width: 100%">
+            <el-table-column prop="law" label="所属法律法规" width="230">
+              <template #default="{ row }">
+                <span class="law-title">{{ row.law }}</span>
+              </template>
+            </el-table-column>
+
+            <el-table-column prop="article" label="条文号" width="130">
+              <template #default="{ row }">
+                <code class="article-code">{{ row.article }}</code>
+              </template>
+            </el-table-column>
+
+            <el-table-column prop="title" label="条文主旨" width="170">
+              <template #default="{ row }">
+                <b>{{ row.title }}</b>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="BM25 检索锚词 (Keywords)" width="240">
+              <template #default="{ row }">
+                <div class="kw-tags-wrap">
+                  <span v-for="kw in row.keywords || []" :key="kw" class="kw-pill">
+                    {{ kw }}
+                  </span>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column prop="content" label="法条正文原文" min-width="320">
+              <template #default="{ row }">
+                <div class="statute-content-cell">{{ row.content }}</div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="操作" width="130" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" @click="openEditStatuteDialog(row)">
+                  编辑
+                </el-button>
+                <el-button size="small" link type="danger" @click="handleDeleteStatute(row)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div class="pagination-bar">
+            <el-pagination
+              v-model:current-page="currentPage"
+              v-model:page-size="pageSize"
+              :page-sizes="[10, 15, 30, 50]"
+              :total="statutesList.length"
+              layout="total, sizes, prev, pager, next"
+            />
+          </div>
+        </div>
+      </template>
+
+      <!-- ══════════════ Tab 2：标准合同模板在线维护 ══════════════ -->
+      <template v-else>
+        <div class="cra-card filter-toolbar">
+          <span class="tpl-label">📄 选择我方标准合同模板：</span>
+          <el-radio-group
+            :model-value="selectedTemplateKey"
+            @change="(val: string | number | boolean | undefined) => handleSelectTemplateChange(String(val || '采购'))"
+          >
+            <el-radio-button value="采购">🛒 标准采购合同 (采购)</el-radio-button>
+            <el-radio-button value="销售">💼 标准销售合同 (销售)</el-radio-button>
+            <el-radio-button value="NDA">🔒 标准保密协议 (NDA)</el-radio-button>
+          </el-radio-group>
+
+          <span class="tpl-meta-info" v-if="templateFilename">
+            文件：<code>data/knowledge/templates/{{ templateFilename }}</code>
+            <template v-if="templateUpdatedAt"> · 更新于 {{ templateUpdatedAt }}</template>
+          </span>
+
+          <div class="toolbar-right">
+            <el-button
+              :disabled="!isTemplateDirty || loadingTemplates"
+              @click="templateContent = templateOrigSnapshot"
+            >
+              放弃未保存修改
+            </el-button>
+            <el-button
+              type="primary"
+              :loading="savingTemplate"
+              :disabled="loadingTemplates"
+              @click="handleSaveTemplate"
+            >
+              💾 保存并备份标准模板
+            </el-button>
+          </div>
+        </div>
+
+        <div class="tpl-editor-grid" v-loading="loadingTemplates">
+          <!-- 左栏：Markdown 源码在线编辑 -->
+          <div class="cra-card tpl-col">
+            <div class="sec-hd">
+              <h2>✍️ 模板 Markdown 源码编辑（按 `# 第X条 标题` 分块）</h2>
+              <span v-if="isTemplateDirty" class="dirty-pill">● 未保存修改</span>
+            </div>
+            <textarea
+              v-model="templateContent"
+              class="tpl-textarea"
+              placeholder="请输入我方标准合同模板 Markdown 内容（以 # 第一条 ... 分隔条款，供 ReAct 工具 diff_template 自动比对）"
+            ></textarea>
+          </div>
+
+          <!-- 右栏：切分条款结构实时预览 -->
+          <div class="cra-card tpl-col">
+            <div class="sec-hd">
+              <h2>🔍 `diff_template` 条款级切分实时预览（共 {{ parsedTemplateClauses.length }} 块）</h2>
+            </div>
+            <div class="tpl-preview-box">
+              <div
+                v-for="(blk, idx) in parsedTemplateClauses"
+                :key="idx"
+                class="tpl-clause-card"
+              >
+                <div class="tpl-clause-title">{{ blk.title }}</div>
+                <div class="tpl-clause-body">{{ blk.body }}</div>
+              </div>
+              <el-empty v-if="parsedTemplateClauses.length === 0" description="暂无模板内容" />
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- 新增/编辑单条法条弹窗 -->
+      <el-dialog
+        v-model="statuteDialogVisible"
+        :title="isEditingStatute ? '✎ 编辑修订法规条文' : '➕ 新增法规或司法解释条文'"
+        width="620px"
+      >
+        <div class="dialog-form">
+          <div class="form-row2">
+            <div class="field-item">
+              <label class="field-label">1. 法律法规名称（含书名号）</label>
+              <el-input
+                v-model="statuteForm.law"
+                placeholder="如：《中华人民共和国民法典》"
+              />
+            </div>
+            <div class="field-item">
+              <label class="field-label">2. 条文编号（article）</label>
+              <el-input
+                v-model="statuteForm.article"
+                placeholder="如：第五百八十五条"
+              />
+            </div>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">3. 条文主旨简称（title）</label>
+            <el-input
+              v-model="statuteForm.title"
+              placeholder="如：违约金约定与过高调减"
+            />
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">4. BM25 检索扩展关键词（多个词用逗号分隔）</label>
+            <el-input
+              v-model="keywordsInputStr"
+              placeholder="如：违约金，请求调减，过分高于造成的损失，百分之三十"
+            />
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">5. 法条全文（content）</label>
+            <el-input
+              v-model="statuteForm.content"
+              type="textarea"
+              :rows="4"
+              placeholder="请输入权威法条原文全文…"
+            />
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button @click="statuteDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="savingStatute" @click="handleSaveStatute">
+            💾 保存并热刷新 BM25 索引
+          </el-button>
+        </template>
+      </el-dialog>
+
+      <!-- JSON 法条包一键导入弹窗 -->
+      <el-dialog
+        v-model="importDialogVisible"
+        title="📥 一键批量导入 JSON 法条包"
+        width="660px"
+      >
+        <div class="dialog-form">
+          <div class="field-item">
+            <label class="field-label">1. 导入合并策略</label>
+            <div class="import-actions-row">
+              <el-radio-group v-model="importMode">
+                <el-radio-button value="append">
+                  增量追加 / 同名覆盖 (append，推荐)
+                </el-radio-button>
+                <el-radio-button value="replace">
+                  全量替换整个法规库 (replace)
+                </el-radio-button>
+              </el-radio-group>
+
+              <div class="file-btn-group">
+                <input
+                  ref="fileInputRef"
+                  type="file"
+                  accept=".json,application/json"
+                  style="display: none"
+                  @change="handleJsonFileChange"
+                />
+                <el-button size="small" @click="triggerJsonFileSelect">
+                  📂 选择本地 .json 文件
+                </el-button>
+                <el-button size="small" type="primary" plain @click="fillSampleImportJson">
+                  ⚡ 填入示例法条 JSON
+                </el-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">
+              2. 法条 JSON 内容（支持数组 <code>[{"law":..., "article":..., "title":..., "keywords":[...], "content":...}]</code>）
+            </label>
+            <el-input
+              v-model="importJsonText"
+              type="textarea"
+              :rows="10"
+              placeholder="请粘贴 JSON 数组，或点击上方「选择本地 .json 文件」/「填入示例法条 JSON」…"
+            />
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button @click="importDialogVisible = false">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="importingBatch"
+            @click="handleConfirmBatchImport"
+          >
+            🚀 确认导入并重建索引
+          </el-button>
+        </template>
+      </el-dialog>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.forbidden-card {
+  padding: 40px 20px;
+}
+
+.filter-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+}
+
+.toolbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-card {
+  padding: 12px 18px 18px;
+}
+
+.meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12.5px;
+  color: var(--txt-sec);
+}
+
+.meta-tip {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.law-title {
+  font-weight: 700;
+  color: var(--navy);
+  font-size: 12.5px;
+}
+
+.article-code {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border: 1px solid #bfdbfe;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-family: Consolas, monospace;
+}
+
+.kw-tags-wrap {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.kw-pill {
+  background: #f1f5f9;
+  border: 1px solid var(--line);
+  color: var(--txt-sec);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-weight: 600;
+}
+
+.statute-content-cell {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--txt);
+}
+
+.pagination-bar {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── 标准模板编辑器双栏样式 ── */
+.tpl-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.tpl-meta-info {
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.tpl-editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .tpl-editor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tpl-col {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 250px);
+  min-height: 500px;
+  margin-bottom: 0;
+}
+
+.sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sec-hd h2 {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--navy);
+  margin: 0;
+}
+
+.dirty-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.tpl-textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  font-family: Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
+  background: #fafbfc;
+  color: var(--navy);
+  outline: none;
+}
+
+.tpl-textarea:focus {
+  border-color: var(--blue);
+  background: #ffffff;
+}
+
+.tpl-preview-box {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.tpl-clause-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.tpl-clause-title {
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--blue);
+  margin-bottom: 4px;
+}
+
+.tpl-clause-body {
+  font-size: 12.5px;
+  color: var(--txt-sec);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+/* ── 弹窗表单样式 ── */
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-row2 {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 12px;
+}
+
+.field-label {
+  display: block;
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--navy);
+  margin-bottom: 6px;
+}
+
+.import-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.file-btn-group {
+  display: flex;
+  gap: 8px;
+}
+</style>

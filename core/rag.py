@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""T15 · 法规库混合检索 + 标准合同模板 Diff 引擎。
+"""T15 / T49 · 法规库混合检索 + 标准合同模板 Diff 引擎 + 知识库热刷新。
 
 模块定位（V2.0 混合智能体编排层 ③ 的知识基座，HANDOVER_V2.md 第二节）：
     为 ReAct 引擎（T16）的 Tool 1 [search_statutes] 与 Tool 2 [diff_template]
     提供底层实现，也为 rule_engine / llm_review 的 legal_basis 提供《民法典》
     原文级引用来源。本模块 100% 离线、零 token、确定性可复现——检索与比对
     全部在本地知识资产（data/knowledge/）上进行，不调用任何 LLM。
+    T49 新增 reload_statutes_cache() 接口，支持知识库在保存后零停机热刷新。
 
 数据资产（由本任务卡一并构建，规格见 data/knowledge/README.md）：
     data/knowledge/statutes.json      《民法典》合同编及司法解释核心条文库（≥60条）
@@ -64,6 +65,12 @@ _STATUTES_CACHE = {}
 
 # 中文与数字分词单元提取：提取 2-gram / 3-gram 及完整词汇，保证纯 Python 离线召回精度
 _STOP_CHARS = set('的了是在有和与及或等将对由按向于之其但而若如则被把为以可也应当可以或者以及')
+
+
+def reload_statutes_cache() -> None:
+    """热刷新法规库缓存（T49）：清空内部缓存，使下一次检索强制重新读取并解析 statutes.json。"""
+    global _STATUTES_CACHE
+    _STATUTES_CACHE.clear()
 
 
 def _tokenize_zh(text: str) -> list[str]:

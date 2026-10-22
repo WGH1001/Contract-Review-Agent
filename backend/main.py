@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理）。
 
 职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
@@ -83,6 +83,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     from backend.routers.auth import create_auth_router
     app.include_router(create_auth_router(session_factory))
     app.include_router(create_audit_router(session_factory))
+    # T49 挂载：法规与标准模板知识库热管理（管理员守卫 + BM25 实时热刷新）
+    from backend.routers.knowledge import create_knowledge_router
+    app.include_router(create_knowledge_router(session_factory))
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），

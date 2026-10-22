@@ -117,7 +117,7 @@ function handleUserCommand(cmd: string): void {
     </header>
 
     <div class="app-body">
-      <!-- 深色侧栏（9 模块导航 + T47 修改密码入口） -->
+      <!-- 深色侧栏（9 模块导航 + T49 知识库热管理 + T47 修改密码入口） -->
       <aside class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
@@ -145,6 +145,9 @@ function handleUserCommand(cmd: string): void {
           <el-menu-item index="/rules">
             <span>🛠 红线规则配置</span>
           </el-menu-item>
+          <el-menu-item v-if="authStore.isAdmin" index="/knowledge">
+            <span>📚 知识库</span>
+          </el-menu-item>
           <el-menu-item index="/reports">
             <span>📑 报告中心</span>
           </el-menu-item>
@@ -162,7 +165,7 @@ function handleUserCommand(cmd: string): void {
         </el-menu>
 
         <div class="sidebar-footer">
-          <div><b>内核基线：</b>288 passed 全绿</div>
+          <div><b>内核基线：</b>295+ passed 全绿</div>
           <div><b>双路 RAG：</b>民法典 65 条 + 3 模板</div>
           <div><b>Redline：</b>Word OOXML / PDF 高亮 / 扫描件夹心层</div>
           <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>

@@ -11,6 +11,7 @@ import ReportsView from '@/views/ReportsView.vue'
 import RoadmapView from '@/views/RoadmapView.vue'
 import AuditLogView from '@/views/AuditLogView.vue'
 import ChangePasswordView from '@/views/ChangePasswordView.vue'
+import KnowledgeView from '@/views/KnowledgeView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -72,6 +73,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '安全审计日志', requiresAdmin: true },
   },
   {
+    path: '/knowledge',
+    name: 'knowledge',
+    component: KnowledgeView,
+    meta: { title: '知识库热管理', requiresAdmin: true },
+  },
+  {
     path: '/change-password',
     name: 'change-password',
     component: ChangePasswordView,
@@ -100,9 +107,9 @@ router.beforeEach((to) => {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
 
-  // 3. 访问管理员专属路由（/audit）但角色非 admin → 拦截并重定向 /dashboard
+  // 3. 访问管理员专属路由（/audit 或 /knowledge）但角色非 admin → 拦截并重定向 /dashboard
   if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
-    ElMessage.warning('安全审计日志仅限系统管理员（admin）访问')
+    ElMessage.warning(`${to.meta.title || '该模块'}仅限系统管理员（admin）访问`)
     return { path: '/dashboard' }
   }
 

@@ -277,3 +277,67 @@ export interface QaSessionMeta {
 export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
 }
+
+/** T49 法规条文与标准模板知识库热管理类型定义 */
+export interface StatuteItem {
+  law: string
+  article: string
+  title: string
+  keywords: string[]
+  content: string
+}
+
+export interface StatuteUpdateRequest extends StatuteItem {
+  target_law?: string
+  target_article?: string
+}
+
+export interface StatutesListResponse {
+  meta: {
+    version?: string
+    source?: string
+    count?: number
+    description?: string
+    updated_at?: string
+  }
+  total: number
+  items: StatuteItem[]
+  available_laws: string[]
+}
+
+export interface StatuteMutationResponse {
+  status: string
+  message: string
+  entry?: StatuteItem
+}
+
+export interface StatuteBatchImportRequest {
+  mode: 'append' | 'replace'
+  articles: StatuteItem[]
+}
+
+export interface StatuteBatchImportResponse {
+  status: string
+  imported_count: number
+  total_count: number
+}
+
+export interface TemplateMetaItem {
+  type: string
+  name: string
+  filename: string
+  exists: boolean
+  size_bytes: number
+  updated_at: string | null
+}
+
+export interface TemplatesListResponse {
+  items: TemplateMetaItem[]
+}
+
+export interface TemplateDetailResponse {
+  type: string
+  filename: string
+  content: string
+  updated_at: string | null
+}

@@ -798,11 +798,41 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：295 项测试全绿。**
 
-## 【当前任务卡 T48 ~ T50】（均已立卡待派发 · 规格全内嵌）
+## 【v2.0.16 追加发版记录】（2026-10-22，T49 法条与模板知识库网页端热管理，Gemini 实现 + 架构侧验收）
+
+- **后端与内核**：`core/rag.py` 新增 `reload_statutes_cache()`（清空
+  (path, mtime) 键控缓存，下次检索强制重读 statutes.json，实现零停机热刷新）；
+  新建 `backend/routers/knowledge.py`：GET /api/knowledge/statutes（登录用户
+  检索，支持关键词/法典筛选）+ POST/PUT/DELETE 增删改 + POST /statutes/batch
+  批量导入（append/replace 双模式，append 对同键条文自动覆盖更新）+
+  GET/PUT /api/knowledge/templates/{key}（3 套标准模板预览与在线编辑）；
+  `backend/main.py` 挂载 create_knowledge_router；
+- **安全与一致性设计（全部写操作统一链路）**：tmp + replace 原子写、写前
+  自动备份至 data/knowledge/backup/（时间戳文件名）、保存后同步触发 BM25
+  热刷新（65 条量级毫秒级）、审计留痕 action='knowledge_update'；增删改
+  路由全部 require_admin 守卫（无凭据 401 / 非 admin 403）；
+- **前端**：`api/types.ts`（T49 类型定义）+ `api/index.ts`（knowledgeApi
+  八方法）+ 新建 `views/KnowledgeView.vue`（法规库检索/增删改/JSON 文件
+  导入 + 3 套标准模板在线编辑与条款切分预览 + 非管理员 403 守卫页）+
+  `router/index.ts`（/knowledge 注册 requiresAdmin）+ `App.vue`（侧栏
+  「📚 知识库」菜单项仅 isAdmin 可见）；
+- **架构侧验收修正**：KnowledgeView.vue 两处 TS 语法笔误——L50
+  `ref<HTMLInputElement null |>` 泛型顺序颠倒 → `ref<HTMLInputElement | null>`；
+  L66 `computed<Array<{ body: string string; title: }>>` 类型残缺 →
+  `computed<Array<{ title: string; body: string }>>`（修后 build 零错误）；
+- **验收**：**301 项 pytest 全绿**（295 零回归 + 6 项 T49 单测：检索权限/
+  新增热刷新召回/更新删除闭环/非管理员 403/模板原子写与备份/审计留痕，
+  tmp_path + monkeypatch 全隔离不污染生产 statutes.json）+ 前端
+  vue-tsc/build 零错误；
+- **注意**：容器镜像尚未含 v2.0.15/v2.0.16——下次 --build 一并收编。
+
+**基线：301 项测试全绿。**
+
+## 【当前任务卡 T48 ~ T50】（T48/T49 已落地 · T50 已立卡待派发 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
-> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 288 项测试零回归。**
+> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 301 项测试零回归。**
 
 ### 任务卡 T48 · 零代码双模自定义红线规则引擎（✅ 已落地 2026-10-22，v2.0.15 发版）
 
@@ -832,7 +862,10 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   手动：页面加一条 NL 规则 → 审查触发；
 - **前置**：无。
 
-### 任务卡 T49 · 法条与模板知识库网页端热管理（🔴 派发中 2026-10-22，Gemini 实现）
+### 任务卡 T49 · 法条与模板知识库网页端热管理（✅ 已落地 2026-10-22，v2.0.16 发版）
+
+> 状态更新：Gemini 实现全套（9 文件，既有注释 0 删除）+ 架构侧验收
+> （修正 KnowledgeView.vue 两处 TS 语法笔误）。以下规格原文存档：
 
 - **目标**：管理员网页端增删改查法条与标准模板，保存后零停机热刷新
   BM25 检索索引（新法条问答立即引用）；
