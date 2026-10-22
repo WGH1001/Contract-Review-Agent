@@ -840,6 +840,8 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   检索 + POST/PUT/DELETE 增删改）+ `core/rag.py`（热刷新接口）+
   `frontend/src/views/KnowledgeView.vue`（检索/编辑/一键导入 JSON
   法条包）+ `frontend/src/router/index.ts`、`App.vue`（菜单/路由）；
+  守卫与视图模式参考 = `backend/routers/audit.py`（require_admin）与
+  `frontend/src/views/AuditLogView.vue`（isAdmin 守卫渲染）；
 - **架构侧约束（评审修正，必须遵守）**：
   1. 路由挂**管理员守卫**（非 admin 403）；
   2. 法条/模板落盘**原子写**（tmp + rename）+ 写前自动备份旧文件；
