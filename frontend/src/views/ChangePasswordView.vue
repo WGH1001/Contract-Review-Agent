@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 // ElMessage 由 AutoImport 深路径自动注入（T28 规范：禁止根 barrel 导入）
-import http from '@/api/http'
+import { authApi } from '@/api'
 import type { ChangePasswordRequest, ChangePasswordResponse } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
@@ -91,7 +91,7 @@ async function handleSubmit(): Promise<void> {
       payload.old_password = oldPassword.value
     }
 
-    await http.post<ChangePasswordResponse>('/auth/password', payload)
+    await authApi.changePassword(payload)
     syncStorePasswordChanged()
     handleResetForm()
     ElMessage.success('密码已更新')

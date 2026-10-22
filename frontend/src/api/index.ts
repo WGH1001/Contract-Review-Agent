@@ -5,6 +5,8 @@ import type {
   DashboardStats,
   FeedbackAction,
   FindingOut,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
   LoginResponse,
   MeResponse,
   QARequest,
@@ -23,6 +25,10 @@ export const authApi = {
   },
   me(): Promise<MeResponse> {
     return get<MeResponse>('/auth/me')
+  },
+  // T47：设置或修改当前登录用户密码（首次设置不要求 old_password）
+  async changePassword(payload: ChangePasswordRequest): Promise<ChangePasswordResponse> {
+    return post<ChangePasswordResponse>('/auth/password', payload)
   },
 }
 

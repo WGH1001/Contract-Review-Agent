@@ -747,8 +747,9 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   成功更新 authStore 并 el-message 提示；失败人话 error 展示；
 - **LoginView 首次改密提示条**：登录响应 must_change_password=true →
   顶部 el-alert warning「首次使用请设置密码」+ 去设置入口；
-- **API 直调**：http.post('/auth/password')，stores/api 可选增量未应用
-  （视图直读 user?.must_change_password，TS 全过——设计成立）；
+- **API 分层对齐（验收收尾）**：authApi 补 changePassword 方法（走既有
+  post 助手），ChangePasswordView 从 http 直调改走 authApi 包装——对齐
+  「视图调 api 包装层」的分层惯例；
 - **验收**：vue-tsc && vite build 零错误；288 项 pytest 零回归（后端
   零改动）；接线点核验全过；交付 475 插入/3 删除（注释零删除 ✓）；
 - **注意**：容器镜像尚未含 v2.0.14 前端——下次 --build 收编。
