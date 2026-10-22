@@ -7,9 +7,9 @@
 
 ---
 
-> ══ **当前状态横幅（2026-10-21 午更新）：V2.0.13 已发版** ══
+> ══ **当前状态横幅（2026-10-22 更新）：V2.0.14 已发版** ══
 >
-> - 后端 **284 项 pytest 全绿**（V1.0 的 88 项零回归）+ 前端 vue-tsc / build 零错误；
+> - 后端 **288 项 pytest 全绿**（V1.0 的 88 项零回归）+ 前端 vue-tsc / build 零错误；
 > - **三容器编排**：app + PostgreSQL 16（生产库，已迁移对账）+ redis:7-alpine
 >   （队列与缓存；REDIS_URL 清空即回退进程内，离线单测零依赖）；
 > - **生产安全**：bcrypt 账号密码体系（存量演示账号兼容）+ AUTH_SECRET
@@ -19,16 +19,18 @@
 > - 问答**推理深度三档切换** + **历史会话持久化** + **答后 AI 追问推荐** +
 >   **扫描件 OCR 审查**（真实-01 = 1 高 2 中）；
 > - MaaS：个人网关已实测（思考参数不透传，暂维持智谱直连）；公司开发网关
->   10.0.3.27 已知，正式 token 待发放后按 T43 卡四步切换；
-> - **文档导读**：一~五章为规划期存档；其后为收官记录与 v2.0.1~v2.0.12 发版
+>   10.0.3.27 已知，T43 正式 token 已发放；当前阻塞是网关不透传
+>   `reasoning_effort`，待支持后仅切 `models.yaml` 的 `default_env`；
+> - **文档导读**：一~五章为规划期存档；其后为收官记录与 v2.0.1~v2.0.14 发版
 >   档案（各版本基线为当时快照，当前以本横幅为准）；文末任务卡区：
->   **T40~T46 五卡全部落地（含扫描件 Redline），T43 就绪待切换**（规格全内嵌）。
+>   **T40~T47 已落地，T48/T49/T50 待派发，T43 就绪待切换**（规格全内嵌）。
 
 
 > **📋 全文目录导航**：
 > 「一~五」规划期存档（含 W8 的 T29/T31/T32 实施记录）→
 > 「══ V2.0 全线收官记录 ══」（内含收官一~五，注意与规划期编号区分）→
-> 「v2.0.1~v2.0.9 追加发版记录」→「任务卡 T40~T46」。**找现状看横幅与本导航，
+> 「v2.0.1~v2.0.14 追加发版记录」→「当前任务卡 T48~T50」→「历史任务卡 T40~T47」。
+> **找现状看横幅与本导航，
 > 找历史看各记录节，找待办看文末任务卡区。**
 ---
 
@@ -138,7 +140,7 @@ Contract-Review-Agent/                        ← v2.0.9 实况结构（2026-10-
 │       ├── api/                 ← http 封装 + qaStream(SSE 解析) + qaSessions(历史会话)
 │       ├── components/          ← QaMessageList(含答后追问) / QaDrawer / ReActSteps
 │       └── views/               ← 九大模块视图（QaChatView 含历史侧栏/三档选择器/智能chips）
-├── tests/                       ← ★ 26 个测试文件 / 271 项用例（第一验收线）
+├── tests/                       ← ★ 29 个测试文件 / 288 项用例（第一验收线）
 ├── docs/                        ← 演示脚本 / 答问手册 / 冷启动口令 / 压测报告 / 发布说明
 ├── scripts/                     ← 部署与压测脚本
 └── output/                      ← 导出产物（报告/CSV，运行时生成）
@@ -737,6 +739,18 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：288 项测试全绿。**
 
+### v2.0.13 补丁（2026-10-22 午）：种子演示任务移除断根
+
+- **真相修正**：机房协议/智能客服“反复复活”的主因不是 WAL 僵尸帧，而是
+  `seed_demo_data` 里**代码预置的两个演示任务 spec**（status='failed'/
+  'pending'，error_msg/file_path 全部预置）——每次启动 `init_db(seed=True)`
+  幂等检查“不存在 → 补种”，删除自然无效（用户裁定移除断根）；
+- **改动**：`backend/database.py` 删除这两个 spec（其余 4 个成功案例保留，
+  纯成功台账）；两个种子断言测试对齐（288 不变）；
+- **新增运维工具** `scripts/reset_ledger.py`：上线交付前执行，清空业务台账
+  （任务/发现/会话/审计），保留账号/部门/规则配置——回答“上线总不能有
+  测试记录”：清空即可，一条命令。
+
 ---
 
 ## 【v2.0.14 追加发版记录】（2026-10-22，T47 改密前端界面，Gemini 实现 + 架构侧验收）
@@ -760,40 +774,41 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：288 项测试全绿。**
 
-### v2.0.13 补丁（同日午）：种子演示任务移除断根
+---
 
-- **真相修正**：机房协议/智能客服"反复复活"的主因不是 WAL 僵尸帧，而是
-  `seed_demo_data` 里**代码预置的两个演示任务 spec**（status='failed'/
-  'pending'，error_msg/file_path 全部预置）——每次启动 `init_db(seed=True)`
-  幂等检查"不存在 → 补种"，删除自然无效（用户裁定移除断根）；
-- **改动**：`backend/database.py` 删除这两个 spec（其余 4 个成功案例保留，
-  纯成功台账）；两个种子断言测试对齐（288 不变）；
-- **新增运维工具** `scripts/reset_ledger.py`：上线交付前执行，清空业务台账
-  （任务/发现/会话/审计），保留账号/部门/规则配置——回答"上线总不能有
-  测试记录"：清空即可，一条命令。
+## 【v2.0.15 追加发版记录】（2026-10-22，T48 零代码双模自定义红线规则引擎，Gemini 实现 + 架构侧接线）
 
-### 任务卡 T47 · 改密前端界面与首次改密提示（✅ 已落地 2026-10-22，v2.0.14 发版）
+- **模式 A**：关键词/必备项规则（contains_any / missing_all，normalize_zh
+  归一化大小写无关，0 Token 确定性触发）；**模式 B**：自然语言语义红线
+  （NL 指令定界符包裹 + 防注入声明动态拼入 LLM Prompt，检出强制过
+  quote_verifier 90% 溯源）；上限：每租户 20 条（NL ≤10，路由 422 强校验）；
+- **数据**：RuleConfig.custom_rules JSON 列（轻量迁移幂等补列）+ GET/PUT
+  /api/rules 契约透传（向后兼容）+ update_custom_rules 审计留痕；
+- **架构侧链路接线（15 处，本次合入核心）**：orchestrator.run_review 新增
+  可选末位参数 custom_rules（INTERFACE.md 已补记，向后兼容）+ RULE_CHECK
+  config 注入 + LLM_SEMANTIC ctx 注入 + worker submit_task/_redis_submit/
+  consume/_execute_task 全链透传 + tasks create/retry 双路加载；
+- **已知修正**：executor.submit 位置参数错位（eff_custom 插在
+  bool(preprocess) 前 → preprocess 收到列表、custom_rules 收到 False）——
+  探针定位后修正为 eff_disabled → bool(preprocess) → eff_custom 顺序；
+- **验收**：**295 项 pytest 全绿**（288 + 6 T48 单测 + 1 链路验证测试
+  test_07：RuleConfig.custom_rules → API 上传 → worker → 引擎命中 →
+  findings 落库全链路贯通）+ 前端 build 零错误；
+- **注意**：容器镜像尚未含 v2.0.15——下次 --build 收编。
 
-> 状态更新：Gemini 实现（纯前端接线，后端零改动），架构侧验收入库——
-> build 零错误 + 288 零回归 + 接线点全过。stores/api 可选增量未应用
-> （视图直读 user?.must_change_password + http 直调，设计成立）。
+**基线：295 项测试全绿。**
+
+## 【当前任务卡 T48 ~ T50】（均已立卡待派发 · 规格全内嵌）
+
+> 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
+> 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
+> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 288 项测试零回归。**
+
+### 任务卡 T48 · 零代码双模自定义红线规则引擎（✅ 已落地 2026-10-22，v2.0.15 发版）
+
+> 状态更新：Gemini 实现引擎与前端 + 架构侧完成全链路接线（orchestrator/
+> worker/tasks/INTERFACE 四文件 15 处）+ 链路验证测试（295 全绿）。
 > 以下规格原文存档：
-
-- **目标**：把 T42 的后端密码能力补上前端界面（登录响应已带
-  `must_change_password` 字段、改密接口 POST /api/auth/password 已就绪，
-  前端尚未接线）；
-- **改动文件**：`frontend/src/views/LoginView.vue`（登录响应
-  must_change_password=true 时顶部提示条「首次使用请设置密码」）；
-  新增 `frontend/src/views/ChangePasswordView.vue`（old_password/
-  new_password 表单调 /api/auth/password）；`frontend/src/router/index.ts`
-  注册路由；`frontend/src/App.vue` 侧栏菜单加「🔑 修改密码」项；
-- **验收线**：288 项零回归 + npm run build 零错误 + 手动三步：置密账号
-  登录提示出现 / 改密后新密码生效 / old_password 错误有人话提示；
-- **规模**：小（1 个新视图 + 1 个提示条 + 路由/菜单），适合 Gemini 或
-  架构侧直做，用户拍板分工；
-- **前置**：T42 已落地（v2.0.10）。
-
-### 任务卡 T48 · 零代码双模自定义红线规则引擎（🟡 已立卡待派发，约 1.5 天）
 
 - **目标**：法务/业务零代码添加部门专属红线——**模式 A** 关键词/必备项
   （确定性 0 Token，含"包含任一敏感词触发/全文缺失关键词触发"两种逻辑）
@@ -856,11 +871,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 ---
 
-## 【后续升级任务卡 T40 ~ T46】（T44/T45 已落地；T40~T42/T46 待派发、T43 就绪待切换 · 规格全内嵌）
+## 【历史任务卡 T40 ~ T47】（T40~T47 已全部落地 · 规格存档）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
-> （WorkBuddy）跑全量 pytest。**任何改动第一验收线：既有 271 项测试零回归。**
+> （WorkBuddy）跑全量 pytest。**以下为任务卡原文与当时基线快照，后续改动
+> 一律以 AGENTS.md 当前 288 项验收线为准。**
 
 ### 任务卡 T40 · PostgreSQL 16 生产级切换（✅ 已落地 2026-10-21 晨，v2.0.11 发版）
 
@@ -922,7 +938,11 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   错误密码 401/空值兼容）；
 - **前置**：无（独立）。
 
-### 任务卡 T43 · 公司 MaaS 对接（等正式账号，改动≈0）
+### 任务卡 T43 · 公司 MaaS 对接（待网关透传 `reasoning_effort`，改动≈0）
+
+> 状态更新（2026-10-22）：正式 token 已发放、链路已打通；当前阻塞点是
+> 网关不透传 `reasoning_effort`。待支持后仅需调整 `models.yaml` 的
+> `default_env`，并按验收线跑三档实测。
 
 - **目标**：模型出口从智谱开放平台切公司私有化 MaaS（models.yaml 已预留
   prod env）；
@@ -944,7 +964,7 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 - **公司网关现状（2026-10-20 确认）**：公司已有**开发环境网关**
   `http://10.0.3.27:3000`（管理员账号同事已提供，**纪律：勿改配置、勿建
   账号**，仅只读了解）；**"正式环境"即员工个人在网关上的正式账号
-  （公司统一发放 token）**，几天后发放，仅公司内网可用；
+  （公司统一发放 token，已发放；当前阻塞为 `reasoning_effort` 不透传）**；
 - **企业接入路径（已与实际机制对齐）**：员工持公司 token 做应用 →
   演示获认可 → 应用接入公司生产 API。本项目当前正处第二步；
 - **届时 T43 收尾动作**：正式 token 发放后 → 探测其模型与
@@ -1029,11 +1049,30 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   Redline 含 ≥3 个有效批注 + 文本型 PDF 行为不变；
 - **前置**：无（演示后按用户反馈排期）。
 
+### 任务卡 T47 · 改密前端界面与首次改密提示（✅ 已落地 2026-10-22，v2.0.14 发版）
+
+> 状态更新：Gemini 实现（纯前端接线，后端零改动），架构侧验收入库——
+> build 零错误 + 288 零回归 + 接线点全过。stores/api 可选增量已落地
+> （authStore 顶层 mustChangePassword 标记 + authApi.changePassword 包装）。
+> 以下规格原文存档：
+
+- **目标**：把 T42 的后端密码能力补上前端界面（登录响应已带
+  `must_change_password` 字段、改密接口 POST /api/auth/password 已就绪，
+  前端尚未接线）；
+- **改动文件**：`frontend/src/views/LoginView.vue`（登录响应
+  must_change_password=true 时顶部提示条「首次使用请设置密码」）；
+  新增 `frontend/src/views/ChangePasswordView.vue`（old_password/
+  new_password 表单调 /api/auth/password）；`frontend/src/router/index.ts`
+  注册路由；`frontend/src/App.vue` 侧栏菜单加「🔑 修改密码」项；
+- **验收线**：288 项零回归 + npm run build 零错误 + 手动三步：置密账号
+  登录提示出现 / 改密后新密码生效 / old_password 错误有人话提示；
+- **规模**：小（1 个新视图 + 1 个提示条 + 路由/菜单）；
+- **前置**：T42 已落地（v2.0.10）。
+
 ---
 
-**任务卡维护备注**：T40~T46 状态——**T44 ✅（v2.0.7~v2.0.9）、T45 ✅（v2.0.9）、
-T42 ✅（v2.0.10）、T40 ✅（v2.0.11）、T41 ✅（v2.0.12）**；**T46 ✅（v2.0.13）**、T43 就绪待切换（等正式 token）。
-剩余顺序：T43 择机切 default_env（等正式 token）；**T40~T46 六卡全部落地**。
+**任务卡维护备注**：**T40~T47 全部落地**；T43 就绪待切换（等公司网关侧
+支持 `reasoning_effort` 透传）。当前待派发：T48 / T49 / T50。
 
 **构建性能备忘（基础镜像 digest 已钉死 2026-10-22）**：Dockerfile 两个 FROM
 已按 digest 钉死（python@cb33f7f7… / node@ebc216c2…）——终结上游标签漂移与

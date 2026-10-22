@@ -201,6 +201,26 @@ export interface ClauseBlock {
   text: string
 }
 
+/** T48 自定义规则模式：keyword（确定性关键词/必备项）| nl（AI 自然语言语义红线） */
+export type CustomRuleMode = 'keyword' | 'nl'
+export type CustomKeywordLogic = 'contains_any' | 'missing_all'
+
+/** T48 单条部门自定义红线规则 */
+export interface CustomRuleItem {
+  id: string
+  name: string
+  mode: CustomRuleMode
+  severity: SeverityLevel
+  category?: string
+  enabled: boolean
+  logic?: CustomKeywordLogic
+  keywords?: string[]
+  instruction?: string
+  message?: string
+  suggestion?: string
+  legal_basis?: string
+}
+
 export interface RuleConfigOut {
   tenant_id: number
   penalty_max_pct: number
@@ -210,6 +230,8 @@ export interface RuleConfigOut {
   our_side?: string | null
   our_city?: string | null
   disabled_rule_ids: string[]
+  /** T48 部门零代码双模自定义红线规则列表（上限 20 条，其中 NL <= 10 条） */
+  custom_rules?: CustomRuleItem[]
   updated_at?: string | null
 }
 

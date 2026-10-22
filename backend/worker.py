@@ -153,7 +153,8 @@ class TaskWorker:
 
     def submit_task(self, task_id: int, file_path: str, mode: str = 'rules',
                     tenant_db_id: int = None, tenant_code: str = 'default',
-                    disabled_rule_ids: list = None, preprocess: bool = False) -> None:
+                    disabled_rule_ids: list = None, custom_rules: list = None,
+                    preprocess: bool = False) -> None:
         """把一个已建档（DB 行已存在，status='pending'）的任务入队执行。"""
         tid = int(task_id)
         with self._lock:
@@ -181,11 +182,12 @@ class TaskWorker:
             else 'default'
         )
         eff_disabled = list(disabled_rule_ids) if disabled_rule_ids else None
+        eff_custom = list(custom_rules) if custom_rules else None
 
         # T41：Redis 模式 → 任务负载 RPUSH 进 Redis 队列，由消费者线程认领
         if self._redis is not None:
             self._redis_submit(tid, file_path, eff_mode, eff_tenant_code,
-                               eff_disabled, bool(preprocess))
+                               eff_disabled, bool(preprocess), eff_custom)
             return
 
         try:
@@ -197,6 +199,7 @@ class TaskWorker:
                 eff_tenant_code,
                 eff_disabled,
                 bool(preprocess),
+                eff_custom,
             )
         except Exception:
             with self._lock:
@@ -234,7 +237,7 @@ class TaskWorker:
 
     def _redis_submit(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
-                      preprocess: bool) -> None:
+                      preprocess: bool, custom_rules: list = None) -> None:
         """T41：Redis 队列入队（幂等：queued/completed 双 SET 去重）。"""
         if self._redis.sismember(self._redis_completed, task_id):
             if not self._reused_pending_row(task_id):
@@ -248,6 +251,7 @@ class TaskWorker:
             'mode': mode,
             'tenant_code': tenant_code,
             'disabled_rule_ids': disabled_rule_ids,
+            'custom_rules': custom_rules,
             'preprocess': preprocess,
         })
         pipe = self._redis.pipeline()
@@ -282,7 +286,8 @@ class TaskWorker:
             self._executor.submit(
                 self._execute_task, tid, payload['file_path'],
                 payload['mode'], payload['tenant_code'],
-                payload['disabled_rule_ids'], bool(payload['preprocess']))
+                payload['disabled_rule_ids'], bool(payload['preprocess']),
+                payload.get('custom_rules'))
 
     def submit_batch(self, specs: list[dict]) -> list[int]:
         """批量入队（T21 批量审查用）：specs 每项为 submit_task 的关键字参数
@@ -340,7 +345,7 @@ class TaskWorker:
 
     def _execute_task(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
-                      preprocess: bool) -> None:
+                      preprocess: bool, custom_rules: list = None) -> None:
         """线程体（在 worker 线程执行，绝不向调用方抛异常）。"""
         last_step_holder = {'step': 'PARSE', 'elapsed': 0.0}
 
@@ -397,7 +402,7 @@ class TaskWorker:
             finally:
                 session.close()
 
-            # b. 调用 core.orchestrator.run_review
+                # b. 调用 core.orchestrator.run_review
             result = run_review(
                 file_path=file_path,
                 use_llm=(mode == 'llm'),
@@ -405,6 +410,7 @@ class TaskWorker:
                 preprocess=preprocess,
                 tenant_id=tenant_code,
                 disabled_rule_ids=disabled_rule_ids,
+                custom_rules=custom_rules,
             )
 
             # c. 成功：按 tenant_code 调用 apply_feedback 分级后写入 ReviewFinding

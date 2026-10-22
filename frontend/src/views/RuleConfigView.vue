@@ -4,7 +4,14 @@ import { onBeforeRouteLeave } from 'vue-router'
 
 
 import { rulesApi } from '@/api'
-import type { RuleConfigOut, RuleMetaItem, SeverityLevel } from '@/api/types'
+import type {
+  CustomKeywordLogic,
+  CustomRuleItem,
+  CustomRuleMode,
+  RuleConfigOut,
+  RuleMetaItem,
+  SeverityLevel,
+} from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
@@ -13,6 +20,10 @@ const selectedTenantId = ref<number>(authStore.tenantId)
 const loading = ref<boolean>(true)
 const saving = ref<boolean>(false)
 const loadError = ref<string | null>(null)
+
+// T48 架构侧硬约束上限常量
+const MAX_CUSTOM_RULES = 20
+const MAX_NL_CUSTOM_RULES = 10
 
 // 行业参考默认基准（对齐 config/rules.yaml meta 段）
 const BENCHMARK_DEFAULTS = {
@@ -33,11 +44,31 @@ const form = ref<RuleConfigOut>({
   our_side: '乙方',
   our_city: '北京市',
   disabled_rule_ids: [],
+  custom_rules: [],
   updated_at: null,
 })
 
 const availableRules = ref<RuleMetaItem[]>([])
 const originalSnapshot = ref<string>('')
+
+// ── T48 自定义红线规则新增/编辑弹窗状态 ────────────────────────────
+const dialogVisible = ref<boolean>(false)
+const editingIndex = ref<number | null>(null)
+const draftKeywordsInput = ref<string>('')
+const draftRule = ref<CustomRuleItem>({
+  id: '',
+  name: '',
+  mode: 'keyword',
+  severity: 'high',
+  category: '部门自定义红线',
+  enabled: true,
+  logic: 'contains_any',
+  keywords: [],
+  instruction: '',
+  message: '',
+  suggestion: '建议按本部门自定义红线标准修订该条款',
+  legal_basis: '部门自定义风控红线',
+})
 
 const SEVERITY_LABEL: Record<SeverityLevel, string> = {
   high: '高危红线',
@@ -59,6 +90,19 @@ function buildSnapshot(cfg: RuleConfigOut): string {
     our_side: (cfg.our_side || '').trim(),
     our_city: (cfg.our_city || '').trim(),
     disabled_rule_ids: [...(cfg.disabled_rule_ids || [])].sort(),
+    custom_rules: (cfg.custom_rules || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      mode: r.mode,
+      severity: r.severity,
+      enabled: Boolean(r.enabled),
+      logic: r.logic || 'contains_any',
+      keywords: [...(r.keywords || [])],
+      instruction: (r.instruction || '').trim(),
+      message: (r.message || '').trim(),
+      suggestion: (r.suggestion || '').trim(),
+      legal_basis: (r.legal_basis || '').trim(),
+    })),
   })
 }
 
@@ -72,6 +116,11 @@ const enabledRulesCount = computed<number>(() => {
   const disabledSet = new Set(form.value.disabled_rule_ids || [])
   return availableRules.value.filter((r) => !disabledSet.has(r.id)).length
 })
+
+const customRulesList = computed<CustomRuleItem[]>(() => form.value.custom_rules || [])
+const nlCustomRulesCount = computed<number>(
+  () => customRulesList.value.filter((r) => r.mode === 'nl').length,
+)
 
 // 按 category 分组渲染 15 条规则
 const groupedRules = computed<Array<{ category: string; rules: RuleMetaItem[] }>>(() => {
@@ -114,6 +163,129 @@ function toggleRuleEnabled(ruleId: string, enabled: boolean): void {
   form.value.disabled_rule_ids = Array.from(set)
 }
 
+// ── T48 自定义红线规则增删改查逻辑 ─────────────────────────────────
+function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
+  if (!authStore.isAdmin) return
+  if (customRulesList.value.length >= MAX_CUSTOM_RULES) {
+    ElMessage.warning(`每个部门最多可配置 ${MAX_CUSTOM_RULES} 条自定义红线规则`)
+    return
+  }
+  if (defaultMode === 'nl' && nlCustomRulesCount.value >= MAX_NL_CUSTOM_RULES) {
+    ElMessage.warning(`自然语言语义红线（模式 B）最多可配置 ${MAX_NL_CUSTOM_RULES} 条`)
+    return
+  }
+  editingIndex.value = null
+  draftKeywordsInput.value = ''
+  draftRule.value = {
+    id: `custom_${Date.now().toString(36)}`,
+    name: '',
+    mode: defaultMode,
+    severity: 'high',
+    category: '部门自定义红线',
+    enabled: true,
+    logic: 'contains_any',
+    keywords: [],
+    instruction: '',
+    message: '',
+    suggestion: '建议按本部门自定义红线标准修订该条款',
+    legal_basis: '部门自定义风控红线',
+  }
+  dialogVisible.value = true
+}
+
+function openEditCustomRuleModal(idx: number): void {
+  if (!authStore.isAdmin) return
+  const target = customRulesList.value[idx]
+  if (!target) return
+  editingIndex.value = idx
+  draftKeywordsInput.value = (target.keywords || []).join('，')
+  draftRule.value = {
+    id: target.id,
+    name: target.name,
+    mode: target.mode,
+    severity: target.severity,
+    category: target.category || '部门自定义红线',
+    enabled: Boolean(target.enabled),
+    logic: (target.logic || 'contains_any') as CustomKeywordLogic,
+    keywords: [...(target.keywords || [])],
+    instruction: target.instruction || '',
+    message: target.message || '',
+    suggestion: target.suggestion || '建议按本部门自定义红线标准修订该条款',
+    legal_basis: target.legal_basis || '部门自定义风控红线',
+  }
+  dialogVisible.value = true
+}
+
+function handleConfirmCustomRuleDialog(): void {
+  const cleanName = (draftRule.value.name || '').trim()
+  if (!cleanName) {
+    ElMessage.warning('请填写自定义规则名称')
+    return
+  }
+
+  const parsedKeywords = draftKeywordsInput.value
+    .split(/[,，;；\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+
+  const cleanInstruction = (draftRule.value.instruction || '').trim()
+
+  if (draftRule.value.mode === 'keyword' && parsedKeywords.length === 0) {
+    ElMessage.warning('模式 A（关键词/必备项）请至少输入 1 个关键词')
+    return
+  }
+  if (draftRule.value.mode === 'nl' && !cleanInstruction) {
+    ElMessage.warning('模式 B（AI 自然语言语义红线）请输入审查指令描述')
+    return
+  }
+
+  // 检查模式 B 10 条上限
+  const currentList = [...customRulesList.value]
+  const otherNlCount = currentList.filter(
+    (r, idx) => idx !== editingIndex.value && r.mode === 'nl',
+  ).length
+  if (draftRule.value.mode === 'nl' && otherNlCount >= MAX_NL_CUSTOM_RULES) {
+    ElMessage.warning(`自然语言语义红线（模式 B）不能超过 ${MAX_NL_CUSTOM_RULES} 条上限`)
+    return
+  }
+
+  const normalizedItem: CustomRuleItem = {
+    id: (draftRule.value.id || `custom_${Date.now().toString(36)}`).trim(),
+    name: cleanName,
+    mode: draftRule.value.mode,
+    severity: draftRule.value.severity,
+    category: '部门自定义红线',
+    enabled: Boolean(draftRule.value.enabled),
+    logic: draftRule.value.logic || 'contains_any',
+    keywords: draftRule.value.mode === 'keyword' ? parsedKeywords : [],
+    instruction: draftRule.value.mode === 'nl' ? cleanInstruction : '',
+    message:
+      (draftRule.value.message || '').trim() ||
+      (draftRule.value.mode === 'keyword'
+        ? `检出部门自定义红线【${cleanName}】风险`
+        : `违反部门自定义语义红线【${cleanName}】`),
+    suggestion:
+      (draftRule.value.suggestion || '').trim() || '建议按本部门自定义红线标准修订该条款',
+    legal_basis: (draftRule.value.legal_basis || '').trim() || '部门自定义风控红线',
+  }
+
+  if (editingIndex.value === null) {
+    currentList.push(normalizedItem)
+  } else {
+    currentList.splice(editingIndex.value, 1, normalizedItem)
+  }
+  form.value.custom_rules = currentList
+  dialogVisible.value = false
+  ElMessage.success('已更新列表，请点击右上角「保存红线配置」持久化生效')
+}
+
+function removeCustomRule(idx: number): void {
+  if (!authStore.isAdmin) return
+  const next = [...customRulesList.value]
+  next.splice(idx, 1)
+  form.value.custom_rules = next
+}
+
 async function fetchRulesConfig(tid: number): Promise<void> {
   loading.value = true
   loadError.value = null
@@ -128,6 +300,7 @@ async function fetchRulesConfig(tid: number): Promise<void> {
       our_side: res.config.our_side || '乙方',
       our_city: res.config.our_city || '北京市',
       disabled_rule_ids: [...(res.config.disabled_rule_ids || [])],
+      custom_rules: (res.config.custom_rules || []).map((r) => ({ ...r })),
       updated_at: res.config.updated_at,
     }
     availableRules.value = res.available_rules || []
@@ -192,11 +365,13 @@ async function handleSaveConfig(): Promise<void> {
       our_side: (form.value.our_side || '乙方').trim(),
       our_city: (form.value.our_city || '北京市').trim(),
       disabled_rule_ids: [...(form.value.disabled_rule_ids || [])],
+      custom_rules: (form.value.custom_rules || []).map((r) => ({ ...r })),
     }
     const res = await rulesApi.updateRules(payload)
     form.value = {
       ...res.config,
       disabled_rule_ids: [...(res.config.disabled_rule_ids || [])],
+      custom_rules: (res.config.custom_rules || []).map((r) => ({ ...r })),
     }
     availableRules.value = res.available_rules || []
     originalSnapshot.value = buildSnapshot(form.value)
@@ -496,6 +671,122 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- 中部卡片（T48 新增）：部门零代码双模自定义红线规则引擎 -->
+      <div class="cra-card custom-rules-card">
+        <div class="sec-hd">
+          <div>
+            <h2>🧩 部门专属零代码双模自定义红线规则（T48）</h2>
+            <div class="custom-sub-desc">
+              支持 <b>模式 A（关键词/必备项 · 毫秒级 0 Token）</b> 与
+              <b>模式 B（AI 自然语言语义红线 · 定界符防注入 + 90% 原文溯源）</b>
+            </div>
+          </div>
+
+          <div class="custom-hd-right">
+            <span class="enabled-counter-badge">
+              已配 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条（NL 语义
+              {{ nlCustomRulesCount }}/{{ MAX_NL_CUSTOM_RULES }} 条）
+            </span>
+            <template v-if="authStore.isAdmin">
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
+                @click="openAddCustomRuleModal('keyword')"
+              >
+                ➕ 新增关键词规则 (模式 A)
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="
+                  customRulesList.length >= MAX_CUSTOM_RULES ||
+                  nlCustomRulesCount >= MAX_NL_CUSTOM_RULES
+                "
+                @click="openAddCustomRuleModal('nl')"
+              >
+                ✨ 新增 AI 语义红线 (模式 B)
+              </el-button>
+            </template>
+          </div>
+        </div>
+
+        <el-empty
+          v-if="customRulesList.length === 0"
+          description="当前部门暂未添加自定义红线规则（可点击右上角按钮零代码添加关键词规则或自然语言 AI 审查规则）"
+          :image-size="72"
+        />
+
+        <div v-else class="custom-rules-list">
+          <div
+            v-for="(cRule, idx) in customRulesList"
+            :key="cRule.id"
+            class="custom-rule-item"
+            :class="{ 'is-disabled': !cRule.enabled }"
+          >
+            <div class="cr-main">
+              <div class="cr-top-row">
+                <span class="cr-mode-badge" :class="cRule.mode">
+                  {{ cRule.mode === 'nl' ? '🧠 模式 B · AI 语义红线' : '⚡ 模式 A · 确定性关键词' }}
+                </span>
+                <span class="tag-pill" :class="cRule.severity">
+                  {{ SEVERITY_LABEL[cRule.severity] || cRule.severity }}
+                </span>
+                <span class="cr-name">{{ cRule.name }}</span>
+                <code class="rule-id-code">{{ cRule.id }}</code>
+              </div>
+
+              <div class="cr-detail-row">
+                <template v-if="cRule.mode === 'keyword'">
+                  <span class="cr-logic-tag">
+                    {{
+                      cRule.logic === 'missing_all'
+                        ? '全文缺失以下关键词时报警：'
+                        : '包含以下任一敏感词时报警：'
+                    }}
+                  </span>
+                  <span
+                    v-for="kw in cRule.keywords || []"
+                    :key="kw"
+                    class="cr-kw-pill"
+                  >
+                    {{ kw }}
+                  </span>
+                </template>
+                <template v-else>
+                  <span class="cr-logic-tag">AI 审查指令：</span>
+                  <span class="cr-inst-text">“{{ cRule.instruction }}”</span>
+                </template>
+              </div>
+
+              <div class="cr-meta-row">
+                <span><b>修改建议：</b>{{ cRule.suggestion || '按部门红线修订' }}</span>
+                <span><b>依据：</b>{{ cRule.legal_basis || '部门自定义风控红线' }}</span>
+              </div>
+            </div>
+
+            <div class="cr-actions">
+              <el-switch
+                v-model="cRule.enabled"
+                :disabled="!authStore.isAdmin"
+                active-text="启用"
+                inactive-text="停用"
+                inline-prompt
+              />
+              <template v-if="authStore.isAdmin">
+                <el-button size="small" link type="primary" @click="openEditCustomRuleModal(idx)">
+                  编辑
+                </el-button>
+                <el-button size="small" link type="danger" @click="removeCustomRule(idx)">
+                  删除
+                </el-button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 下半区：15 条确定性红线规则按 category 分组独立开关 -->
       <div class="cra-card">
         <div class="sec-hd">
@@ -547,7 +838,8 @@ onMounted(() => {
 
         <div class="rules-footer-bar">
           <span>
-            📊 底部汇总：<b>当前启用 {{ enabledRulesCount }}/{{ totalRulesCount }} 条</b>
+            📊 底部汇总：<b>当前启用 {{ enabledRulesCount }}/{{ totalRulesCount }} 条内置规则</b>
+            · <b>自定义规则 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条</b>
             <template v-if="form.disabled_rule_ids.length > 0">
               （已停用规则 ID：<code>{{ form.disabled_rule_ids.join(', ') }}</code>）
             </template>
@@ -563,6 +855,97 @@ onMounted(() => {
           </el-button>
         </div>
       </div>
+
+      <!-- T48 新增/编辑自定义红线规则弹窗 -->
+      <el-dialog
+        v-model="dialogVisible"
+        :title="editingIndex === null ? '➕ 新增部门自定义红线规则' : '✎ 编辑部门自定义红线规则'"
+        width="580px"
+      >
+        <div class="party-form">
+          <div class="field-item">
+            <label class="field-label">1. 规则执行模式</label>
+            <div class="field-desc">
+              模式 A 在确定性规则引擎执行（0 Token 毫秒级）；模式 B 动态注入大模型语义审查并强制做 90% 原文逐字溯源校验
+            </div>
+            <el-radio-group v-model="draftRule.mode">
+              <el-radio-button value="keyword">⚡ 模式 A：确定性关键词 / 必备项</el-radio-button>
+              <el-radio-button value="nl">🧠 模式 B：AI 自然语言语义红线</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">2. 规则名称与风险等级</label>
+            <div class="dialog-row2">
+              <el-input
+                v-model="draftRule.name"
+                placeholder="例如：严禁单方无限期免责 / 必备源代码交付条款"
+              />
+              <el-select v-model="draftRule.severity" style="width: 150px">
+                <el-option label="高危红线 (high)" value="high" />
+                <el-option label="中危风险 (medium)" value="medium" />
+                <el-option label="低危完备 (low)" value="low" />
+              </el-select>
+            </div>
+          </div>
+
+          <!-- 模式 A 专属配置 -->
+          <template v-if="draftRule.mode === 'keyword'">
+            <div class="field-item">
+              <label class="field-label">3. 关键词触发逻辑</label>
+              <el-radio-group v-model="draftRule.logic">
+                <el-radio-button value="contains_any">包含任一敏感词即触发</el-radio-button>
+                <el-radio-button value="missing_all">全文缺失关键词时触发</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <div class="field-item">
+              <label class="field-label">4. 关键词列表（多个词用逗号分隔，大小写无关）</label>
+              <el-input
+                v-model="draftKeywordsInput"
+                placeholder="例如：概不退还，放弃追索权，最终解释权归对方"
+              />
+            </div>
+          </template>
+
+          <!-- 模式 B 专属配置 -->
+          <template v-else>
+            <div class="field-item">
+              <label class="field-label">3. 自然语言审查指令（1~2 句人话描述，受定界符沙盒保护）</label>
+              <div class="field-desc">
+                直接用大白话告诉 AI 法务需要拦截什么风险，系统会自动定位合同原句并校验
+              </div>
+              <el-input
+                v-model="draftRule.instruction"
+                type="textarea"
+                :rows="3"
+                placeholder="例如：若软件开发合同未明确约定源代码及技术文档归买方（甲方）所有，一律判为高危风险。"
+              />
+            </div>
+          </template>
+
+          <div class="field-item">
+            <label class="field-label">修改建议与合规依据（选填）</label>
+            <div class="dialog-row2">
+              <el-input
+                v-model="draftRule.suggestion"
+                placeholder="修改建议，如：建议增补源代码移交条款"
+              />
+              <el-input
+                v-model="draftRule.legal_basis"
+                placeholder="法规或内控依据，如：公司采购风控指引第8条"
+              />
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button type="primary" @click="handleConfirmCustomRuleDialog">
+            确认加入列表
+          </el-button>
+        </template>
+      </el-dialog>
     </template>
   </div>
 </template>
@@ -803,6 +1186,140 @@ onMounted(() => {
   border-radius: 99px;
   font-size: 12px;
   font-weight: 800;
+}
+
+/* ── T48 自定义红线规则列表样式 ── */
+.custom-rules-card {
+  margin-bottom: 16px;
+}
+
+.custom-sub-desc {
+  font-size: 11.5px;
+  color: var(--mut);
+  margin-top: 3px;
+}
+
+.custom-hd-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.custom-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.custom-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafbfc;
+  transition: opacity 0.15s;
+}
+
+.custom-rule-item.is-disabled {
+  opacity: 0.55;
+}
+
+.cr-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cr-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cr-mode-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.cr-mode-badge.keyword {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.cr-mode-badge.nl {
+  background: #faf5ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6ff;
+}
+
+.cr-name {
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--navy);
+}
+
+.cr-detail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--txt-sec);
+}
+
+.cr-logic-tag {
+  font-weight: 700;
+  color: var(--mut);
+  font-size: 12px;
+}
+
+.cr-kw-pill {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.cr-inst-text {
+  color: #4c1d95;
+  background: #f3e8ff;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.cr-meta-row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.cr-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dialog-row2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
 }
 
 .category-groups-grid {

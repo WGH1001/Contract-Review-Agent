@@ -236,6 +236,7 @@ def seed_demo_data(session) -> dict:
                 our_side=str(meta_vals['our_side']),
                 our_city=str(meta_vals['our_city']),
                 disabled_rule_ids=[],
+                custom_rules=[],
             )
             session.add(rc)
             session.flush()
@@ -415,6 +416,8 @@ def _run_lightweight_migrations(engine) -> None:
         "ALTER TABLE qa_sessions ADD COLUMN title_custom BOOLEAN DEFAULT 0",
         # T42：users 表生产级密码哈希列（可空，空值兼容演示模式）
         "ALTER TABLE users ADD COLUMN password_hash VARCHAR(128)",
+        # T48：rule_configs 表部门自定义双模红线规则列表（JSON 数组）
+        "ALTER TABLE rule_configs ADD COLUMN custom_rules JSON",
     ]
     for stmt in statements:
         try:

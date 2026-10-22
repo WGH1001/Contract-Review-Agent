@@ -164,6 +164,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
                 else None
             )
+            custom_rules = (
+                list(rule_cfg.custom_rules)
+                if (rule_cfg is not None and rule_cfg.custom_rules)
+                else None
+            )
 
             created_tasks: list[ReviewTask] = []
             for up_file in files:
@@ -203,6 +208,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 tenant_db_id=tenant_id,
                 tenant_code=tenant_code,
                 disabled_rule_ids=disabled_rule_ids,
+                custom_rules=custom_rules,
             )
 
         cache_mod.invalidate_dashboard()
@@ -529,6 +535,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
                 else None
             )
+            custom_rules = (
+                list(rule_cfg.custom_rules)
+                if (rule_cfg is not None and rule_cfg.custom_rules)
+                else None
+            )
             # 入队参数在 session 关闭前捕获（commit 后对象属性仍可读，
             # 但显式捕获更稳，不依赖 expire_on_commit 配置）
             enqueue = {
@@ -538,6 +549,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 'tenant_db_id': task.tenant_id,
                 'tenant_code': tenant_code,
                 'disabled_rule_ids': disabled_rule_ids,
+                'custom_rules': custom_rules,
             }
             out = _task_to_out(task)
             session.commit()

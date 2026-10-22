@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token（T18 兼容扩展）
+r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token（T18 / T48 兼容扩展）
 
 实现规格（签名向后兼容扩展）：
     load_rules(path=None) -> dict            # 加载 config/rules.yaml
-    run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]
+    run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None, custom_rules=None) -> list[Finding]
 
 规则 type 一共 9 种，逐一实现（规则内容已在 config/rules.yaml，不要改规则文件）：
 
@@ -54,6 +54,7 @@ from pathlib import Path
 import yaml
 
 from core.interfaces import Finding, Clause
+from core.quote_verifier import normalize_zh
 
 DEFAULT_RULES_PATH = Path(__file__).resolve().parents[1] / 'config' / 'rules.yaml'
 SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
@@ -124,6 +125,108 @@ def _get_context(text: str, pos: int, window: int) -> str:
     return text[start:end]
 
 
+def _find_normalized_keyword_pos(text: str, norm_text_lower: str, pos_map: list[int], keyword: str) -> int:
+    """T48 约束 4：复用 normalize_zh 归一化且大小写无关检索关键词，返回原文偏移 pos（未命中返 -1）。"""
+    norm_kw = normalize_zh(keyword or '').lower()
+    if not norm_kw or not norm_text_lower:
+        return -1
+    hit_idx = norm_text_lower.find(norm_kw)
+    if hit_idx == -1 or hit_idx >= len(pos_map):
+        return -1
+    return pos_map[hit_idx]
+
+
+def _run_custom_keyword_rules(
+    text: str,
+    clauses: list[Clause],
+    custom_rules: list,
+    disabled_set: set,
+) -> list[Finding]:
+    """T48 模式 A：执行部门自定义关键词/必备项规则（确定性 0 Token，大小写无关归一化匹配）。"""
+    if not custom_rules or not isinstance(custom_rules, (list, tuple)):
+        return []
+
+    norm_chars: list[str] = []
+    pos_map: list[int] = []
+    for idx, ch in enumerate(text or ''):
+        n_ch = normalize_zh(ch).lower()
+        for sub_ch in n_ch:
+            norm_chars.append(sub_ch)
+            pos_map.append(idx)
+    norm_text_lower = ''.join(norm_chars)
+
+    out: list[Finding] = []
+    # 遵循每租户自定义规则 <= 20 条上限
+    for idx, raw_item in enumerate(custom_rules[:20], start=1):
+        try:
+            item = raw_item if isinstance(raw_item, dict) else getattr(raw_item, '__dict__', {})
+            if not isinstance(item, dict):
+                continue
+            if not item.get('enabled', True):
+                continue
+            mode = str(item.get('mode') or 'keyword').strip().lower()
+            if mode != 'keyword':
+                continue
+
+            rid = str(item.get('id') or f'custom_kw_{idx}').strip()
+            if disabled_set and rid in disabled_set:
+                continue
+
+            rname = str(item.get('name') or '自定义关键词红线').strip()
+            severity = str(item.get('severity') or 'medium').strip().lower()
+            if severity not in ('high', 'medium', 'low'):
+                severity = 'medium'
+            category = str(item.get('category') or '部门自定义红线').strip()
+            legal_basis = str(item.get('legal_basis') or '部门自定义风控红线').strip()
+            logic = str(item.get('logic') or 'contains_any').strip().lower()
+            keywords = [
+                str(k).strip()
+                for k in (item.get('keywords') or [])
+                if isinstance(k, (str, int, float)) and str(k).strip()
+            ]
+            if not keywords:
+                continue
+
+            msg_tmpl = str(item.get('message') or '').strip()
+            sugg_tmpl = str(item.get('suggestion') or '建议按本部门自定义红线标准修订该条款').strip()
+
+            if logic == 'missing_all':
+                # 全文缺失关键词触发：任一关键词命中即通过，全部未出现则报全篇缺失风险
+                found_any = False
+                for kw in keywords:
+                    if _find_normalized_keyword_pos(text, norm_text_lower, pos_map, kw) != -1:
+                        found_any = True
+                        break
+                if not found_any:
+                    msg = msg_tmpl or f"合同全文缺失部门必备关键词（需包含：{' / '.join(keywords)}）"
+                    out.append(Finding(
+                        rid, rname, severity, category, legal_basis,
+                        '全篇', '', msg, sugg_tmpl, -1
+                    ))
+            else:
+                # 默认 contains_any：包含任一敏感词即触发
+                hit_pos = -1
+                hit_kw = ''
+                for kw in keywords:
+                    pos = _find_normalized_keyword_pos(text, norm_text_lower, pos_map, kw)
+                    if pos != -1:
+                        hit_pos = pos
+                        hit_kw = kw
+                        break
+                if hit_pos != -1:
+                    msg = msg_tmpl or f"检出部门自定义敏感词【{hit_kw}】"
+                    out.append(Finding(
+                        rid, rname, severity, category, legal_basis,
+                        _get_clause_no(hit_pos, clauses),
+                        _get_context(text, hit_pos, 25),
+                        msg, sugg_tmpl, hit_pos
+                    ))
+        except Exception:
+            continue
+
+    return out
+
+
 def load_rules(path=None) -> dict:
     """加载规则库 YAML，返回 {'meta': {...}, 'rules': [...]}；缺省键补空。"""
     p = Path(path) if path else DEFAULT_RULES_PATH
@@ -136,12 +239,14 @@ def load_rules(path=None) -> dict:
 
 
 def run_rules(text: str, clauses: list[Clause], config: dict = None,
-              contract_type: str = None, disabled_rule_ids: list[str] = None) -> list[Finding]:
+              contract_type: str = None, disabled_rule_ids: list[str] = None,
+              custom_rules: list = None) -> list[Finding]:
     """对全文执行全部规则，返回排序后的 Finding 列表。
 
     contract_type: 合同类型（来自全局定义提取）；规则带 applies_to 字段时，
     类型不在列表内则跳过该规则（Planner 路由：不同合同类型启用不同规则子集）。
     disabled_rule_ids: V2.0 T18 新增可选参数，规则 id 在其中则跳过该规则。
+    custom_rules: V2.0 T48 新增可选参数，支持传入部门自定义规则列表（亦可置于 config['custom_rules']）。
     """
     if config is None:
         config = load_rules()
@@ -358,6 +463,15 @@ def run_rules(text: str, clauses: list[Clause], config: dict = None,
         except Exception as e:
             # 单条规则抛异常不得中断整体，记录日志或者忽略
             continue
+
+    # T48：执行模式 A 部门自定义关键词/必备项规则（支持显式传参或置于 config['custom_rules']）
+    effective_custom_rules = (
+        custom_rules
+        if custom_rules is not None
+        else (config.get('custom_rules') if isinstance(config, dict) else None)
+    )
+    if effective_custom_rules:
+        findings.extend(_run_custom_keyword_rules(text, clauses, effective_custom_rules, disabled_set))
 
     # 排序：severity (high<0, medium<1, low<2) -> pos 升序
     findings.sort(key=lambda x: (SEVERITY_RANK.get(x.severity, 3), x.pos))

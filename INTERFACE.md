@@ -32,6 +32,8 @@
 | splitter | `split_clauses(text) -> list[Clause]` | W1-T2 |
 | rule_engine | `load_rules(path=None) -> dict` / `run_rules(text, clauses, config) -> list[Finding]` | W1-T3 |
 | orchestrator | `run_review(file_path, config_dir=None, use_llm=False) -> ReviewResult` | W1-T4 |
+> **T48 增量（2026-10-22）**：新增可选末位参数
+> custom_rules: list[dict] = None（部门自定义规则，默认 None 行为不变，向后兼容）。
 | llm_gateway | `get_llm_client(env=None) -> LLMClient`; `LLMClient.chat(messages, model_tier, max_tokens=None, reasoning_effort=None) -> LLMResponse`; `total_usage() -> dict` | W1-T5 |
 | quote_verifier | `normalize_zh(text) -> str`; `verify_quote(quote, source, threshold=0.90) -> bool` | W1-T6 |
 

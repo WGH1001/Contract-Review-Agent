@@ -70,7 +70,8 @@ def _emit_step(on_step, step_name: str, status: str, detail: str, elapsed: float
 
 def run_review(file_path: str, config_dir=None, use_llm: bool = False,
                on_step=None, preprocess: bool = False,
-               tenant_id: str = 'default', disabled_rule_ids: list[str] = None) -> ReviewResult:
+               tenant_id: str = 'default', disabled_rule_ids: list[str] = None,
+               custom_rules: list[dict] = None) -> ReviewResult:
     """执行一次完整合同审查。
 
     Args:
@@ -81,6 +82,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         preprocess: 是否启用 T14 公告头尾剥离预处理（默认 False，与 V1.0 完全一致）。
         tenant_id: 租户/部门标识（默认 'default'，写入 stats['tenant_id']）。
         disabled_rule_ids: 禁用的规则 ID 列表，透传给 rule_engine.run_rules。
+        custom_rules: T48 部门自定义规则列表（可选，透传 rule_engine 模式 A 与 llm_review 模式 B；默认 None = 行为与 T48 前一致）。
     """
     total_start_time = time.perf_counter()
     trace = []
@@ -164,6 +166,9 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         try:
             client = llm_gateway.get_llm_client()
             ctx = llm_review.extract_global_context(review_text, client)
+            # T48：部门自定义 NL 规则注入（模式 B 在 llm_review 内拼 Prompt）
+            if custom_rules:
+                ctx['custom_rules'] = list(custom_rules)
             contract_type = ctx.get('合同类型', '')
         except Exception as e:
             step_elapsed = time.perf_counter() - step_start
@@ -182,6 +187,9 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         if config_dir:
             rules_path = os.path.join(config_dir, 'rules.yaml')
         config = rule_engine.load_rules(rules_path)
+        # T48：部门自定义规则注入（模式 A 在 rule_engine 内执行）
+        if custom_rules:
+            config['custom_rules'] = list(custom_rules)
         # 支持 W2 路由与 T18 规则独立启停
         if disabled_rule_ids is not None:
             findings = rule_engine.run_rules(

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T20 · Pydantic v2 强类型契约：SSE 进度帧 + 任务/发现基础模型。
+"""T20 / T48 · Pydantic v2 强类型契约：SSE 进度帧 + 任务/发现基础模型 + 自定义红线规则契约。
 
 定位（HANDOVER_V2.md §4.6 与第二节 ④ 层）：
     前后端之间的全部 JSON 契约在此定义。★ TaskProgressMessage 的八字段
@@ -95,6 +95,26 @@ class TaskDetailResponse(BaseModel):
     findings: list[FindingOut]
 
 
+# ── T48 零代码双模自定义红线规则契约模型 ────────────────────────────
+class CustomRuleItem(BaseModel):
+    """T48 单条部门自定义红线规则（模式 A 确定性关键词/必备项 | 模式 B 自然语言语义红线）。"""
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
+    mode: Literal['keyword', 'nl'] = 'keyword'
+    severity: Literal['high', 'medium', 'low'] = 'medium'
+    category: str = Field(default='部门自定义红线', max_length=64)
+    enabled: bool = True
+    # 模式 A（mode='keyword'）专属字段：contains_any（包含任一敏感词触发）| missing_all（全文缺失全部关键词触发）
+    logic: Literal['contains_any', 'missing_all'] = 'contains_any'
+    keywords: list[str] = Field(default_factory=list)
+    # 模式 B（mode='nl'）专属字段：大白话自然语言审查指令（1~2 句）
+    instruction: str = Field(default='', max_length=600)
+    # 通用风险提示与修改建议模板
+    message: str = Field(default='', max_length=300)
+    suggestion: str = Field(default='建议按本部门自定义红线标准修订该条款', max_length=300)
+    legal_basis: str = Field(default='部门自定义风控红线', max_length=200)
+
+
 # ── T22 契约模型（规则配置 / 法务问答 / 审计基础）────────────────────
 class RuleConfigOut(BaseModel):
     """部门级红线配置（GET/PUT /api/rules 响应体核心）。"""
@@ -106,11 +126,12 @@ class RuleConfigOut(BaseModel):
     our_side: Optional[str] = None
     our_city: Optional[str] = None
     disabled_rule_ids: list[str] = []
+    custom_rules: list[CustomRuleItem] = []
     updated_at: Optional[str] = None
 
 
 class RuleConfigUpdateRequest(BaseModel):
-    """PUT /api/rules 请求体（全量提交，Pydantic 强校验）。"""
+    """PUT /api/rules 请求体（全量提交，Pydantic 强校验；custom_rules 可选以向后兼容旧前端/旧单测）。"""
     tenant_id: int
     penalty_max_pct: float = Field(gt=0)
     deposit_max_pct: float = Field(gt=0)
@@ -119,6 +140,7 @@ class RuleConfigUpdateRequest(BaseModel):
     our_side: Optional[str] = None
     our_city: Optional[str] = None
     disabled_rule_ids: list[str] = []
+    custom_rules: Optional[list[CustomRuleItem]] = None
 
 
 class RuleMetaItem(BaseModel):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T19 / T42 · 企业级关系型数据库 7 张核心 ORM 表（SQLAlchemy 2.0）。
+"""T19 / T42 / T48 · 企业级关系型数据库 7 张核心 ORM 表（SQLAlchemy 2.0）。
 
 表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
 Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改字段）。
@@ -103,7 +103,7 @@ class ReviewFinding(Base):
 
 class RuleConfig(Base):
     """部门级红线配置表：每租户一条（与 config/rules.yaml meta 同构 +
-    15 条规则独立开关；T22 的 PUT /api/rules 写这里）。"""
+    15 条规则独立开关 + T48 部门自定义双模红线规则；T22 的 PUT /api/rules 写这里）。"""
     __tablename__ = 'rule_configs'
     __table_args__ = (
         CheckConstraint("penalty_max_pct > 0", name='ck_penalty_positive'),
@@ -118,6 +118,8 @@ class RuleConfig(Base):
     our_side = Column(String(128), nullable=True)                        # 我方主体（rules.yaml meta）
     our_city = Column(String(64), nullable=True)                         # 我方城市
     disabled_rule_ids = Column(JSON, nullable=False, default=list)       # 15 条规则独立开关（禁用清单）
+    # T48 零代码双模自定义红线规则列表（JSON 数组，每租户 <=20 条，其中 NL 规则 <=10 条）
+    custom_rules = Column(JSON, nullable=False, default=list)
     updated_at = Column(DateTime, nullable=False, default=datetime.now,
                         onupdate=datetime.now)
 
