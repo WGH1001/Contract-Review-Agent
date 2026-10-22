@@ -750,6 +750,10 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 - **API 分层对齐（验收收尾）**：authApi 补 changePassword 方法（走既有
   post 助手），ChangePasswordView 从 http 直调改走 authApi 包装——对齐
   「视图调 api 包装层」的分层惯例；
+- **auth store 顶层标记（Gemini 可选增量落地）**：mustChangePassword
+  顶层响应式属性（状态/login 同步/setMustChangePassword 方法/logout 重置/
+  导出五处）+ ChangePasswordView 防御式兼容层简化为直调（store 已原生
+  支持，40 行类型体操删除）；
 - **验收**：vue-tsc && vite build 零错误；288 项 pytest 零回归（后端
   零改动）；接线点核验全过；交付 475 插入/3 删除（注释零删除 ✓）；
 - **注意**：容器镜像尚未含 v2.0.14 前端——下次 --build 收编。
