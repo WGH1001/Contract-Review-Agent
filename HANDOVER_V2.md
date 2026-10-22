@@ -969,7 +969,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 T42 ✅（v2.0.10）、T40 ✅（v2.0.11）、T41 ✅（v2.0.12）**；**T46 ✅（v2.0.13）**、T43 就绪待切换（等正式 token）。
 剩余顺序：T43 择机切 default_env（等正式 token）；**T40~T46 六卡全部落地**。
 
-**构建性能备忘（下次 requirements.txt 变更时执行）**：当前 Dockerfile 的 pip 层
+**构建性能备忘（基础镜像 digest 已钉死 2026-10-22）**：Dockerfile 两个 FROM
+已按 digest 钉死（python@cb33f7f7… / node@ebc216c2…）——终结上游标签漂移与
+镜像源差异导致的构建缓存全量失效（两天内 python 基础镜像 digest 变了三次，
+每次全量重装 20~47 分钟）。注意：钉死后上游安全更新不再自动流入，升级基础
+镜像需主动换 digest。pip 层改 BuildKit 缓存挂载的优化保留如下（下次
+requirements.txt 变更时顺手执行）：当前 Dockerfile 的 pip 层
 用 `--no-cache-dir`，requirements 一变即全量重下（实测最慢 28 分钟）。届时把
 pip 层改为 BuildKit 缓存挂载（`RUN --mount=type=cache,target=/root/.cache/pip
 pip install ...` 并去掉 --no-cache-dir）——代价是切换后首次构建仍全量下载一次，

@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # ---------------------------- Stage 1: 前端构建阶段 ----------------------------
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:ebc216c22db53dbde85719a874978d5aec04e6e405ad26a3804c6f9abc4ca1a9 AS builder
 
 WORKDIR /build
 
@@ -17,7 +17,8 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---------------------------- Stage 2: 生产运行阶段 ----------------------------
-FROM python:3.12-slim AS runtime
+# 基础镜像按 digest 钉死：终结上游标签漂移/镜像源差异导致的构建缓存全量失效
+FROM python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2 AS runtime
 
 WORKDIR /app
 
