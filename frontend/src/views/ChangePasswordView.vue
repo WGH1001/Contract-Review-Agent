@@ -14,47 +14,11 @@ const newPassword = ref<string>('')
 const confirmPassword = ref<string>('')
 const submitting = ref<boolean>(false)
 
-// 兼容读取 store 顶层 mustChangePassword 或 user.must_change_password
-const isFirstTimeSetup = computed<boolean>(() => {
-  const storeRef = authStore as unknown as {
-    mustChangePassword?: boolean
-    user?: { must_change_password?: boolean } | null
-  }
-  if (typeof storeRef.mustChangePassword === 'boolean') {
-    return storeRef.mustChangePassword
-  }
-  return Boolean(storeRef.user?.must_change_password)
-})
+// T47：直读 store 顶层标记（auth store 已原生支持 mustChangePassword）
+const isFirstTimeSetup = computed<boolean>(() => authStore.mustChangePassword)
 
 function syncStorePasswordChanged(): void {
-  const storeRef = authStore as unknown as {
-    mustChangePassword?: boolean
-    setMustChangePassword?: (val: boolean) => void
-    user?: { must_change_password?: boolean } | null
-  }
-  if (typeof storeRef.setMustChangePassword === 'function') {
-    storeRef.setMustChangePassword(false)
-  } else {
-    if ('mustChangePassword' in storeRef) {
-      storeRef.mustChangePassword = false
-    }
-    if (storeRef.user) {
-      storeRef.user.must_change_password = false
-    }
-    try {
-      const raw = localStorage.getItem('cra_auth')
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>
-        parsed.mustChangePassword = false
-        if (parsed.user && typeof parsed.user === 'object') {
-          ;(parsed.user as Record<string, unknown>).must_change_password = false
-        }
-        localStorage.setItem('cra_auth', JSON.stringify(parsed))
-      }
-    } catch {
-      // localStorage 同步静默兜底
-    }
-  }
+  authStore.setMustChangePassword(false)
 }
 
 function handleResetForm(): void {

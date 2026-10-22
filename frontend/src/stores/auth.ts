@@ -60,6 +60,8 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserInfo | null>(initial.user)
   const tenantId = ref<number>(initial.tenantId)
   const tenantName = ref<string>(initial.tenantName)
+  // T47：首次登录未设置密码标记（顶层响应式，供全局提示条/改密页读取）
+  const mustChangePassword = ref<boolean>(Boolean(initial.user?.must_change_password ?? false))
 
   const isAuthenticated = computed(() => Boolean(token.value))
   const isAdmin = computed(() => user.value?.role === 'admin')
@@ -83,6 +85,11 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = res.token
     user.value = res.user
 
+    // T47：同步首次改密标记（顶层与 user 内双写，响应式一致）
+    const flag = Boolean(res.must_change_password ?? res.user.must_change_password)
+    mustChangePassword.value = flag
+    if (user.value) user.value.must_change_password = flag
+
     const targetTenantId = preferredTenantId || res.user.tenant_id || 3
     const matched = TENANT_OPTIONS.find((t) => t.id === targetTenantId)
     tenantId.value = matched ? matched.id : 3
@@ -90,6 +97,13 @@ export const useAuthStore = defineStore('auth', () => {
 
     persist()
     return res.user
+  }
+
+  // T47：改密成功后由 ChangePasswordView 调用，清除首次改密标记
+  function setMustChangePassword(val: boolean): void {
+    mustChangePassword.value = val
+    if (user.value) user.value.must_change_password = val
+    persist()
   }
 
   function setTenant(newTenantId: number): void {
@@ -104,6 +118,7 @@ export const useAuthStore = defineStore('auth', () => {
   function logout(): void {
     token.value = ''
     user.value = null
+    mustChangePassword.value = false
     tenantId.value = 3
     tenantName.value = '法务部'
     localStorage.removeItem(STORAGE_KEY)
@@ -114,11 +129,13 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     tenantId,
     tenantName,
+    mustChangePassword,
     tenantCode,
     isAuthenticated,
     isAdmin,
     login,
     setTenant,
+    setMustChangePassword,
     logout,
   }
 })
