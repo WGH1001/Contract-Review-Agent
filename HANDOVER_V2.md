@@ -330,7 +330,7 @@ python scripts/gen_sso_url.py
 
 ### 9.2 V2 当前基线
 
-- 后端 315 项 pytest；
+- 后端 321 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 三容器端到端约 1.5s；
@@ -342,7 +342,7 @@ python scripts/gen_sso_url.py
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**315 项 pytest 零回归**；
+1. 后端第一验收线：**321 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
