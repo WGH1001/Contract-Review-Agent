@@ -899,7 +899,7 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：310 项测试全绿。**
 
-## 【任务卡 T50 存档】（T40~T51 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
+## 【任务卡区】（T40~T51 已全部落地 · T52 已立卡待派发 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
@@ -996,6 +996,50 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   updated_at 保留 created_at / 四键 × order 排序正确性与存量缺失兜底 /
   非法 sort_by 422）+ build 零错误 + 手动：页面切排序立即生效；
 - **规模**：小（约半天）；**前置**：无。
+
+### 任务卡 T52 · 标准合同模板自定义上传与动态类型扩展（🟡 已立卡待派发 2026-10-23，方案源自 Gemini 自荐，架构侧评审补约束）
+
+- **目标**：管理员在知识库页一键上传 .docx/.pdf/.md/.txt 公司范本 → 自动解析 +
+  条款切分 → 生成标准模板 .md 入库；解除 _TEMPLATE_FILES 三类型硬编码，
+  diff_template 动态感知任意新增类型（含"采购合同"→"采购"归一化）；
+  自定义模板可在线编辑/预览/删除，内置 3 套可覆盖不可删；
+- **改动文件**：`core/rag.py`（动态模板发现 + 归一化匹配）+
+  `backend/routers/knowledge.py`（POST /templates/upload 与
+  DELETE /templates/{key}；list_templates 改扫目录）+
+  `frontend/src/api/types.ts`（TemplateMetaItem 补 is_builtin）+
+  `frontend/src/views/KnowledgeView.vue`（上传弹窗 + 删除按钮）+
+  新建 `tests/test_knowledge_t52.py`；
+- **后端规格**：
+  1. **POST /api/knowledge/templates/upload**（管理员守卫）：multipart
+     文件 + 表单字段 type（模板类型名）→ 写临时文件 → 复用
+     parser.parse_document 提全文 → splitter.split_clauses 切条款 →
+     每条加 `# 第X条` 标准头拼标准 Markdown → 原子写
+     `templates/标准{type}合同.md`（写前自动备份 + 审计
+     knowledge_update）→ 返回解析统计（条款数/总字数/前 3 条预览）；
+  2. **DELETE /api/knowledge/templates/{key}**（管理员守卫）：删除前
+     备份；内置 3 套（采购/销售/NDA）返回 422 不可删；
+  3. **动态发现**：list_templates 与 diff_with_template 改为扫描
+     `templates/*.md` 构建可用字典；type 归一化：strip + 剥离尾部
+     "合同"二字后精确匹配（"采购合同"→"采购"），不做宽松包含匹配；
+- **架构侧约束（评审补充，必须遵守）**：
+  1. **type 参数清洗防路径穿越**：仅允许中英文/数字/连字符，严禁
+     `/ \ ..` 等路径字符（422 拒绝），长度 ≤32；文件名由后端拼接，
+     前端传值永不直接拼路径；
+  2. **内置保护**：内置 3 套可经上传覆盖（有自动备份兜底）但永远
+     不可删除；is_builtin 标记由后端判定（key ∈ 固定集合），
+     前端只据此显隐删除按钮；
+  3. **解析耗时防线**：上传文件大小 ≤5MB（超限 422）；解析在请求内
+     同步执行，前端必须 loading 态提示"PDF/扫描件解析可能较慢"；
+     上传不进 worker 队列（模板转换是低频管理操作）；
+  4. **diff 优雅降级**：删除/未匹配到模板时 diff_with_template 返回
+     现有"无模板可比对"降级路径，严禁抛异常破坏 ReAct 循环；
+  5. 既有签名与响应键零改动（只增不改）；TEMPLATE_MAPPING 常量保留
+     作为内置集合定义，不再当目录索引使用；
+- **验收线**：310 零回归 + 新增 ≥4 项测试（md/docx 上传转换成功与
+  统计 / type 路径穿越 422 / 内置 422 不可删 + 自定义可删 /
+  归一化匹配 + 删除后 diff 降级）+ build 零错误 + 手动：上传一份
+  真实 docx 范本 → 问答 diff 引用新模板；
+- **规模**：半天（约 3~4 小时）；**前置**：无。
 
 ### 任务卡 T50 · 公司智能体平台接入适配层（✅ 已落地 2026-10-23，v2.0.18 发版）
 
