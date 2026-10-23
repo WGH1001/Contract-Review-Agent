@@ -202,6 +202,57 @@ python scripts/gen_sso_url.py
 
 ## 8. 当前待办
 
+### T54 · 上线交付清理与演示/生产双模开关（🟡 已立卡待派发 2026-10-23，三方评审收敛：Gemini/Codex 方案 + 架构侧裁定）
+
+> 背景：上公司平台前必须清理"演示态泄漏"——登录页明文账号密码卡片
+> （specialist/123456、admin/admin123）与内部排期页 /roadmap。采用
+> 运行期开关（非物理删码）：演示环境一键全开、生产 .env 一行全关、
+> 零镜像重建切换。Codex 补两关键修正：① `docker compose restart app`
+> 不会重读 .env——切换命令必须 `up -d --force-recreate app`；② 前端
+> 硬编码账号即使隐藏 UI 仍留 JS bundle（DevTools 可搜明文密码）——
+> 演示账号改由后端运行期下发。端点设计架构侧裁定：**合并为一个
+> GET /api/config/ui**（不拆两接口、不塞 health/manifest）。
+
+**改动文件**：
+
+- `backend/main.py`：新增公开端点 `GET /api/config/ui`（无需登录），
+  返回 `{"show_demo_login": bool, "show_roadmap": bool,
+  "demo_accounts": [...]}`——前两项读环境变量
+  `SHOW_DEMO_LOGIN`/`SHOW_ROADMAP`（缺省 true，保证既有测试与本地
+  演示零破坏）；`demo_accounts` 仅在 show_demo_login=true 时返回
+  账号卡片数据（specialist/admin），false 时返回 `[]`——生产 JS
+  bundle 不再含明文密码；
+- `frontend/src/stores/app.ts`：appStore 新增 `uiFlags` 状态 +
+  启动时拉取 `/api/config/ui`（请求失败兜底全 true，不阻塞登录）；
+- `frontend/src/views/LoginView.vue`：移除硬编码 `DEMO_ACCOUNTS`，
+  演示卡片改按 `show_demo_login` 渲染接口下发数据；用户名
+  placeholder 动态切换（关闭时改通用文案）；
+- `frontend/src/App.vue`：侧栏「🚀 能力路线与架构」菜单按
+  `show_roadmap` 显隐；
+- `frontend/src/router/index.ts`：守卫拦截 `/roadmap`——
+  show_roadmap=false 时重定向 /dashboard；uiFlags 未加载完成时按
+  默认 true 放行（本地配置接口毫秒级返回，无感知）；
+- `.env.example` + `docker-compose.yml`：注入
+  `SHOW_DEMO_LOGIN`/`SHOW_ROADMAP`（compose 白名单遗漏即 T50 教训）；
+- 新建 `tests/test_ui_config_t54.py`。
+
+**架构侧硬约束**：
+
+1. 既有响应键零改动（manifest/health 不动，语义分离）；
+2. 切换命令文档写死 `docker compose up -d --force-recreate app`
+   （严禁写 restart——restart 不重读 .env）；
+3. 演示账号数据禁止再出现于任何前端源码（bundle 泄漏面清零）；
+4. 配置接口请求失败必须兜底全 true，不得阻塞登录主链路；
+5. 路由守卫不改既有登录态判断顺序（仅新增 /roadmap 分支）。
+
+**验收线**：321 零回归 + ≥5 项测试（默认 true/true；SHOW_DEMO_LOGIN=0
+→ false 且 demo_accounts=[]；SHOW_ROADMAP=0 → false；未登录可访问
+config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零错误
++ 手动四连（关开关后登录页无卡片/侧栏无路线/直访 /roadmap 被重定向/
+生产 bundle 搜不到 123456 与 admin123）。
+
+**规模**：半天；**前置**：无。
+
 ### T52 · 标准合同模板自定义上传与动态类型扩展（✅ 已落地 2026-10-23，v2.0.19 发版）
 
 > 状态：Gemini 实现 + 架构侧验收合入。验收中修正一处（normalize_contract_type
@@ -295,7 +346,7 @@ python scripts/gen_sso_url.py
 > 不查 LLM 网关，异常 503 不泄密；compose healthcheck 已切换）；
 > ③ X-Request-ID（正则校验透传/UUID 生成，覆盖普通+SSE）+ 现代安全头
 > （nosniff/Referrer-Policy/Permissions-Policy/FRAME_ANCESTORS 驱动 CSP）；
-> ④ ENABLE_API_DOCS 显式开关（DEBUG=0 兜底）关 docs/redoc/openapi 并联动
+> ④ ENABLE_API_DOCS 显式开关（DEBUG=0 兜底）关 docs/redoc/openapi 并联动    
 > manifest；⑤ PG 端口绑 127.0.0.1 + 账密 ${VAR:-默认} 变量化（initdb 陷阱
 > 已注记 .env.example）；⑥ 登录防爆破（连续 5 败锁 5 分钟 429，成功清零，
 > 用户不存在不计入，Redis/内存双模 + reset_login_throttle 测试隔离）；
