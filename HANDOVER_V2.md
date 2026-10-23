@@ -222,6 +222,11 @@ python scripts/gen_sso_url.py
   演示零破坏）；`demo_accounts` 仅在 show_demo_login=true 时返回
   账号卡片数据（specialist/admin），false 时返回 `[]`——生产 JS
   bundle 不再含明文密码；
+- `frontend/src/components/ClauseViewer.vue`：审查详情页摘录展示
+  截断观感修复——真实-01 实测发现摘录窗口尾部截在"3、诉"半句处
+  （数据层已复现验证：切分边界准确，该句属于第十二条第 3 款，溯源
+  与批注定位全部正确，纯 UI 瑕疵）。改为尾部截断显式加"…"省略号
+  或按整句边界截断，避免观感上像切错了条款；
 - `frontend/src/stores/app.ts`：appStore 新增 `uiFlags` 状态 +
   启动时拉取 `/api/config/ui`（请求失败兜底全 true，不阻塞登录）；
 - `frontend/src/views/LoginView.vue`：移除硬编码 `DEMO_ACCOUNTS`，
@@ -249,7 +254,8 @@ python scripts/gen_sso_url.py
 → false 且 demo_accounts=[]；SHOW_ROADMAP=0 → false；未登录可访问
 config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零错误
 + 手动四连（关开关后登录页无卡片/侧栏无路线/直访 /roadmap 被重定向/
-生产 bundle 搜不到 123456 与 admin123）。
+生产 bundle 搜不到 123456 与 admin123）+ ClauseViewer 摘录尾部不再
+出现半句截断观感（真实-01 详情页复查）。
 
 **规模**：半天；**前置**：无。
 
