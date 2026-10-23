@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配，T53 生产加固）。
 
-职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管。
+职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管；
+T53 增量：版本单一源、/api/health/ready 深度探针、X-Request-ID 与安全响应头中间件、
+ENABLE_API_DOCS 文档开关、manifest 版本与文档状态联动。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
 便于 TestClient 注入 tmp 隔离库；模块级 app = create_app() 供 uvicorn 生产。
 """
+import os
+import re
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.database import get_session_factory, init_db
 from backend.routers.dashboard import create_dashboard_router
 from backend.routers.tasks import create_tasks_router
+from backend.version import APP_VERSION
 from backend.worker import TaskWorker, get_worker
 
 # 前端构建产物目录（基于 __file__ 推导，禁止依赖 cwd；支持测试 monkeypatch）
@@ -45,6 +51,15 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     session_factory = session_factory or get_session_factory()
     worker = worker or get_worker()
 
+    # T53 文档开关：显式 ENABLE_API_DOCS 优先（=1 强制开 / =0 强制关）；
+    # 未设置时以 DEBUG 兜底（DEBUG=0 生产态 → 关闭 /docs /redoc /openapi.json）。
+    _ead = os.environ.get('ENABLE_API_DOCS', '').strip().lower()
+    _dbg = os.environ.get('DEBUG', '').strip().lower()
+    if _ead:
+        _enable_docs = _ead not in ('0', 'false', 'no')
+    else:
+        _enable_docs = _dbg not in ('0', 'false', 'no')
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if auto_init_db:
@@ -54,8 +69,11 @@ def create_app(session_factory=None, worker: TaskWorker = None,
 
     app = FastAPI(
         title='合同风险审查 Agent · V2.0 企业级后端',
-        version='2.0.0',
+        version=APP_VERSION,
         lifespan=lifespan,
+        **({} if _enable_docs else {
+            'docs_url': None, 'redoc_url': None, 'openapi_url': None,
+        }),
     )
     app.add_middleware(
         CORSMiddleware,
@@ -118,17 +136,91 @@ def create_app(session_factory=None, worker: TaskWorker = None,
             pass
         return response
 
+    # T53 请求追踪与安全响应头 middleware：
+    # - X-Request-ID：外部传入须 ^[A-Za-z0-9_-]{8,64}$，不合法/缺失则生成 UUID——
+    #   防响应头注入；普通接口与 SSE 流式响应统一覆盖（排查问题按 ID 串联全链路）；
+    # - 现代安全头：nosniff / Referrer-Policy / Permissions-Policy；
+    #   Content-Security-Policy: frame-ancestors 由 FRAME_ANCESTORS 环境变量驱动
+    #   （适配公司平台 iframe 内嵌；未配置时不注入 CSP，避免影响同源页面）。
+    _REQID_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+
+    @app.middleware('http')
+    async def request_id_and_security_headers(request: Request, call_next):
+        rid = request.headers.get('x-request-id', '')
+        if not _REQID_RE.fullmatch(rid or ''):
+            rid = uuid.uuid4().hex
+        response = await call_next(request)
+        response.headers['X-Request-ID'] = rid
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        frame_ancestors = os.environ.get('FRAME_ANCESTORS', '').strip()
+        if frame_ancestors:
+            response.headers['Content-Security-Policy'] = \
+                f'frame-ancestors {frame_ancestors}'
+        return response
+
     @app.get('/api/health')
     def health():
-        return {'status': 'ok', 'service': 'contract-review-agent', 'version': '2.0.0'}
+        # T53：既有响应键零改动（只增不改红线）；version 引用单一常量。
+        return {'status': 'ok', 'service': 'contract-review-agent',
+                'version': APP_VERSION}
+
+    @app.get('/api/health/ready')
+    def health_ready():
+        """T53 深度就绪探针（Readiness）：只检查系统自身核心依赖，绝不把外部
+        LLM 网关计入（模型抖动时规则审查/导出/知识库仍可用，不应判死整个容器）。
+
+        检查项：DB（SELECT 1 实测连接）/ Redis（未配置时如实报 in_memory）/
+        知识库 statutes.json 可读性。任一失败 → 503（detail 仅含组件级状态，
+        不泄露异常堆栈与内部路径）。
+        """
+        import os as _os
+        from sqlalchemy import text
+
+        from backend import cache as _cache
+        from core.rag import _STATUTES_PATH
+
+        checks = {}
+        try:
+            _s = session_factory()
+            _s.execute(text('SELECT 1'))
+            _s.close()
+            checks['database'] = 'ok'
+        except Exception as exc:
+            checks['database'] = f'error: {type(exc).__name__}'
+        try:
+            _r = _cache.get_redis()
+            if _r is None:
+                checks['redis'] = 'in_memory'
+            else:
+                checks['redis'] = 'ok' if _r.ping() else 'error'
+        except Exception as exc:
+            checks['redis'] = f'error: {type(exc).__name__}'
+        try:
+            _p = Path(_STATUTES_PATH)
+            checks['knowledge'] = ('ok' if _p.is_file() and _os.access(_p, _os.R_OK)
+                                   else 'missing')
+        except Exception as exc:
+            checks['knowledge'] = f'error: {type(exc).__name__}'
+
+        if not all(v in ('ok', 'in_memory') for v in checks.values()):
+            raise HTTPException(
+                status_code=503,
+                detail={'status': 'not_ready', 'checks': checks},
+            )
+        return {'status': 'ready', 'checks': checks, 'version': APP_VERSION}
 
     @app.get('/api/agent/manifest')
     def agent_manifest():
-        """T50 公司智能体平台接入能力名片与健康探针（硬约束 4：严禁泄露内部路径、账号或密钥）。"""
+        """T50 公司智能体平台接入能力名片与健康探针（硬约束 4：严禁泄露内部路径、账号或密钥）。
+
+        T53：version 引用单一常量；docs 端点与 ENABLE_API_DOCS 开关联动（关闭时置 None）。
+        """
         return {
             'name': '合同风险审查 Agent',
             'service': 'contract-review-agent',
-            'version': '2.0.17',
+            'version': APP_VERSION,
             'status': 'ok',
             'description': '企业级 AI 合同风险审查与受控 ReAct 法务问答智能体',
             'capabilities': [
@@ -141,9 +233,10 @@ def create_app(session_factory=None, worker: TaskWorker = None,
             'integration_modes': ['sso', 'embed', 'standalone'],
             'endpoints': {
                 'health': '/api/health',
+                'ready': '/api/health/ready',
                 'manifest': '/api/agent/manifest',
                 'sso': '/api/auth/sso',
-                'docs': '/docs',
+                'docs': '/docs' if _enable_docs else None,
             },
         }
 

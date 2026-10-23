@@ -59,6 +59,15 @@ def get_auth_secret() -> str:
     """
     env_sec = os.environ.get('AUTH_SECRET', '').strip()
     if env_sec:
+        # T53 强化：显式把 AUTH_SECRET 设为开发默认值同样视为未配置——
+        # 生产态（DEBUG=0）下阻断，防止"照抄文档默认值"的伪安全配置。
+        if env_sec == _DEV_DEFAULT_SECRET:
+            debug_flag0 = os.environ.get('DEBUG', '1').strip().lower()
+            if debug_flag0 in ('0', 'false', 'no', 'off'):
+                raise RuntimeError(
+                    "AUTH_SECRET 被显式设置为开发默认值，且 DEBUG 已关闭——"
+                    "生产环境严禁使用开发默认密钥！"
+                )
         return env_sec
     if _SECRET and _SECRET != _DEV_DEFAULT_SECRET:
         return _SECRET

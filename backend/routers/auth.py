@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend import auth as auth_mod
+from backend import throttle as throttle_mod
 from backend.database import get_session_factory
 from backend.models import Tenant, User
 from backend.schemas import AuditLogOut  # noqa: F401  (审计契约同包导出)
@@ -87,15 +88,22 @@ def create_auth_router(session_factory) -> APIRouter:
         finally:
             session.close()
 
+        # T53 登录防爆破：连续 5 次密码错误的账号锁定 5 分钟（校验前先检查）；
+        # 用户不存在（上方 404）与格式错误（上方 422）均不计数。
+        throttle_mod.check_locked(username)
+
         # T42 密码校验链
         if u_pwd_hash:
             if not isinstance(raw_password, str) or not auth_mod.verify_password(raw_password, u_pwd_hash):
+                throttle_mod.record_failure(username)
                 raise HTTPException(status_code=401, detail='用户名或密码错误')
             must_change_password = False
         else:
             if raw_password is not None and DEMO_PASSWORDS.get(username) != raw_password:
+                throttle_mod.record_failure(username)
                 raise HTTPException(status_code=401, detail='用户名或密码错误')
             must_change_password = True
+        throttle_mod.record_success(username)
 
         token = auth_mod.create_token(
             username=u_name,

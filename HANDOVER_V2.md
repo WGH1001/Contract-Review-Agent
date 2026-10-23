@@ -6,8 +6,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.19**
-- 后端：**315 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.20**
+- 后端：**321 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
@@ -287,7 +287,25 @@ python scripts/gen_sso_url.py
 - 前端 build 零错误；
 - 手动上传真实 docx 范本，问答中能引用新模板。
 
-> **当前在途**：无（T52 已落地）。仅剩 T43 等平台支持（见下）。
+### T53 · 生产级安全加固、平台探针与运维基础（✅ 已落地 2026-10-23，v2.0.20 发版，架构侧直做）
+
+> 三方评审（Codex 评估 + Gemini 裁剪 + 架构侧 4 条修正）收敛为单卡，12 项规格
+> 全部落地：① backend/version.py 单一版本源（终结 2.0.0/2.0.17 漂移）；
+> ② /api/health/ready 就绪探针（DB SELECT 1 + Redis/in_memory + 知识库可读，
+> 不查 LLM 网关，异常 503 不泄密；compose healthcheck 已切换）；
+> ③ X-Request-ID（正则校验透传/UUID 生成，覆盖普通+SSE）+ 现代安全头
+> （nosniff/Referrer-Policy/Permissions-Policy/FRAME_ANCESTORS 驱动 CSP）；
+> ④ ENABLE_API_DOCS 显式开关（DEBUG=0 兜底）关 docs/redoc/openapi 并联动
+> manifest；⑤ PG 端口绑 127.0.0.1 + 账密 ${VAR:-默认} 变量化（initdb 陷阱
+> 已注记 .env.example）；⑥ 登录防爆破（连续 5 败锁 5 分钟 429，成功清零，
+> 用户不存在不计入，Redis/内存双模 + reset_login_throttle 测试隔离）；
+> ⑦ AUTH_SECRET 显式默认值生产阻断强化；⑧ scripts/maintenance.py
+> （纯 ASCII、--days 显式才删、孤儿文件判定、pg_dump 禁拷 pgdata）。
+> 验收：**321 项 pytest 全绿**（315+6 T53）+ compose config 通过。
+> 范本资产：标准服务合同.md 已单独 commit 入库（实测删除后被 backup 自动
+> 兜住，从备份恢复——T52 删除保护链路顺带实测通过）。
+
+> **当前在途**：无（T53 已落地）。仅剩 T43 等平台支持（见下）。
 
 ### T43 · 公司 MaaS 切换
 
@@ -357,6 +375,7 @@ python scripts/gen_sso_url.py
 | v2.0.17 | 2026-10-23 | 法条排序与时间戳 |
 | v2.0.18 | 2026-10-23 | SSO、manifest、embed |
 | v2.0.19 | 2026-10-23 | 模板自定义上传与动态类型（T52） |
+| v2.0.20 | 2026-10-23 | 生产级安全加固与运维基础（T53） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 
