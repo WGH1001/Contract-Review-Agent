@@ -83,13 +83,15 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 - 15 份合同语料并发压测：端到端 1.526s（PostgreSQL + Redis 队列三容器实测）/ 吞吐 ~10 任务/秒
 - V1.0 的 88 项基线测试全程零回归
-- 已知边界与踩坑记录：见 `HANDOVER_V2.md`「已知问题」与各发版记录
+- 已知边界与踩坑记录：见 `HANDOVER_V2_ARCHIVE.md` 发版记录档案
 
 ## 📂 文档索引
 
 | 文档 | 内容 |
 |---|---|
-| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.1~18 发版档案、历史任务卡 T40~T51（全部落地） |
+| `HANDOVER_V2.md` | **当前交接主文档**：版本、基线、当前待办、工程红线 |
+| `HANDOVER_V1_ARCHIVE.md` | V1 历史交接、实测数据与架构决策 |
+| `HANDOVER_V2_ARCHIVE.md` | V2 历史规划、v2.0.1~18 发版档案、旧任务卡与踩坑档案 |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
 | `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |
@@ -113,7 +115,8 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 本项目采用 **AI 辅助开发**工程方法：架构/验收 AI（定桩、任务卡、回归把关）
 + 实现 AI（按任务卡编码）+ 人类工程师（需求定义、真实场景实测驱动迭代）。
-一卡一存档（一卡一 commit），全部决策与踩坑沉淀在 `HANDOVER_V2.md` 与
+一卡一存档（一卡一 commit），当前决策沉淀在 `HANDOVER_V2.md`，历史过程沉淀在
+`HANDOVER_V1_ARCHIVE.md` / `HANDOVER_V2_ARCHIVE.md` 与
 `.workbuddy/` 记忆层。
 
 ---

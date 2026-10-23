@@ -17,8 +17,8 @@
 
 ## 文档阅读清单（按需深入）
 
-1. `HANDOVER_V2.md` —— 只读「V2.0 全线收官记录」与「v2.0.x 追加发版
-   记录」（v2.0.1~v2.0.14 全部踩坑与特性，信息密度最高）+ 文末任务卡区；
+1. `HANDOVER_V2.md` —— 当前交接主文档（版本、基线、当前待办、工程红线）；
+   V1 历史见 `HANDOVER_V1_ARCHIVE.md`，V2 发版档案见 `HANDOVER_V2_ARCHIVE.md`；
 2. `INTERFACE.md` —— 函数签名与数据类契约（**严禁修改既有签名**）；
 3. `FRONTEND.md` —— 前端工程约定（Element Plus 深路径按需引入规范）；
 4. `docs/客户演示脚本.md` / `docs/冷启动口令.md` —— 演示动线与双 AI 协作细节。

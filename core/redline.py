@@ -6,7 +6,7 @@
     用户上传的原版合同上插入 AI 审查批注：Word 输出原生右侧修订批注气泡
     （Comments），PDF 输出带彩色高亮与悬浮弹窗批注的副本。
 
-技术风险声明（HANDOVER.md 十一·附 2，接手必读）：
+技术风险声明（HANDOVER_V1_ARCHIVE.md 十一·附 2，接手必读）：
     ★ python-docx 无原生批注 API——必须手搓 OOXML：
       ① 新增 word/comments.xml（w:comment 元素集）；
       ② [Content_Types].xml 注册 comments 部件内容类型；
