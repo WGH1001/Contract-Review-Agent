@@ -625,3 +625,149 @@ def test_24_t42_auth_secret_guard_rejects_dev_default_when_debug_off(monkeypatch
     monkeypatch.setenv("AUTH_SECRET", "prod-custom-hmac-secret-2026")
     tok_prod = auth_mod.create_token("admin", "admin", tenant_id=1)
     assert auth_mod.verify_token(tok_prod)["sub"] == "admin"
+# ── T50 公司智能体平台接入适配层（SSO 签名登录 / 503 防裸奔 / 403 篡改拦截 / 401 过期拦截 / 幂等建号 / manifest 探针）──
+
+
+def test_25_t50_sso_unconfigured_secret_returns_503(e2e_env, monkeypatch):
+    """㉕ T50 硬约束 1：未配置环境变量 SSO_SECRET 时，POST /api/auth/sso 直接返回 503（防裸奔）。"""
+    client = e2e_env["client"]
+    monkeypatch.delenv("SSO_SECRET", raising=False)
+
+    resp = client.post(
+        "/api/auth/sso",
+        json={
+            "username": "platform_user",
+            "role": "specialist",
+            "tenant_id": e2e_env["legal_tenant_id"],
+            "exp": 9999999999,
+            "sig": "0" * 64,
+        },
+    )
+    assert resp.status_code == 503
+    assert "SSO_SECRET" in resp.json()["detail"]
+
+
+def test_26_t50_sso_valid_signature_and_idempotent_user_creation(e2e_env, monkeypatch):
+    """㉖ T50 硬约束 2：合法 HMAC-SHA256 签名通过 SSO 免密登录并自动建号；重复调用幂等不重复建号，且记录 sso_login 审计日志。"""
+    import time
+    from backend.models import User
+    from backend.routers.auth import compute_sso_signature
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+    tenant_id = e2e_env["legal_tenant_id"]
+
+    sso_secret = "company-agent-hub-sso-secret-2026"
+    monkeypatch.setenv("SSO_SECRET", sso_secret)
+
+    exp = int(time.time()) + 3600
+    username = "hub_lawyer_01"
+    role = "specialist"
+    sig = compute_sso_signature(sso_secret, username, role, tenant_id, exp)
+
+    # 1. 首次 SSO 登录 -> 自动创建新用户并返回有效 token
+    r1 = client.post(
+        "/api/auth/sso",
+        json={
+            "username": username,
+            "role": role,
+            "tenant_id": tenant_id,
+            "exp": exp,
+            "sig": sig,
+        },
+    )
+    assert r1.status_code == 200
+    data1 = r1.json()
+    assert isinstance(data1.get("token"), str) and "." in data1["token"]
+    assert data1["user"]["username"] == username
+    assert data1["user"]["role"] == role
+    assert data1["user"]["tenant_id"] == tenant_id
+
+    # 用签发的 token 访问 /api/auth/me 正常通过
+    me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {data1['token']}"})
+    assert me_resp.status_code == 200
+    assert me_resp.json()["username"] == username
+
+    # 2. 第二次重复调用（幂等校验：不报错、不产生重复用户行）
+    r2 = client.post(
+        "/api/auth/sso",
+        json={
+            "username": username,
+            "role": role,
+            "tenant_id": tenant_id,
+            "exp": exp,
+            "sig": sig,
+        },
+    )
+    assert r2.status_code == 200
+    assert r2.json()["user"]["username"] == username
+
+    with SessionLocal() as session:
+        users = session.query(User).filter_by(username=username).all()
+        assert len(users) == 1
+        sso_logs = (
+            session.query(AuditLog)
+            .filter_by(user_name=username, action="sso_login")
+            .all()
+        )
+        assert len(sso_logs) == 2
+
+
+def test_27_t50_sso_tampered_signature_403_and_expired_401(e2e_env, monkeypatch):
+    """㉗ T50：签名篡改或参数篡改返回 403；exp 时间戳过期返回 401。"""
+    import time
+    from backend.routers.auth import compute_sso_signature
+
+    client = e2e_env["client"]
+    tenant_id = e2e_env["legal_tenant_id"]
+    sso_secret = "company-agent-hub-sso-secret-2026"
+    monkeypatch.setenv("SSO_SECRET", sso_secret)
+
+    valid_exp = int(time.time()) + 3600
+    sig = compute_sso_signature(sso_secret, "sso_user_x", "specialist", tenant_id, valid_exp)
+
+    # 1. 篡改 role 参数（specialist -> admin）但沿用原签名 -> 403
+    r_tampered = client.post(
+        "/api/auth/sso",
+        json={
+            "username": "sso_user_x",
+            "role": "admin",
+            "tenant_id": tenant_id,
+            "exp": valid_exp,
+            "sig": sig,
+        },
+    )
+    assert r_tampered.status_code == 403
+
+    # 2. 过期时间戳（exp 在过去）-> 401
+    expired_exp = int(time.time()) - 60
+    expired_sig = compute_sso_signature(sso_secret, "sso_user_x", "specialist", tenant_id, expired_exp)
+    r_expired = client.post(
+        "/api/auth/sso",
+        json={
+            "username": "sso_user_x",
+            "role": "specialist",
+            "tenant_id": tenant_id,
+            "exp": expired_exp,
+            "sig": expired_sig,
+        },
+    )
+    assert r_expired.status_code == 401
+
+
+def test_28_t50_agent_manifest_probe_and_no_sensitive_leak(e2e_env):
+    """㉘ T50 硬约束 4：GET /api/agent/manifest 返回能力名片与健康状态，且绝不泄露内部路径、账号或密钥。"""
+    client = e2e_env["client"]
+    resp = client.get("/api/agent/manifest")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["status"] == "ok"
+    assert data["service"] == "contract-review-agent"
+    assert isinstance(data.get("capabilities"), list)
+    for cap in ("contract_review", "legal_qa", "redline_export"):
+        assert cap in data["capabilities"]
+
+    raw_json = json.dumps(data, ensure_ascii=False)
+    for forbidden in ("enterprise.db", "dev-secret", "admin123", "123456", "C:\\", "/app/data"):
+        assert forbidden not in raw_json

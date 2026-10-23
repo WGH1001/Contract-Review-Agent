@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -10,6 +10,23 @@ const authStore = useAuthStore()
 const appStore = useAppStore()
 
 const isLoginPage = computed(() => route.path === '/login')
+
+// T50：检测 URL 带 ?embed=1 → 收起侧栏与顶栏用户菜单（纯 UI 收敛，不改任何既有路由行为）
+const embedLatched = ref<boolean>(
+  typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('embed') === '1',
+)
+const isEmbedMode = computed<boolean>(() => {
+  if (route.query.embed === '1' || route.query.embed === 'true') {
+    embedLatched.value = true
+    return true
+  }
+  if (route.query.embed === '0' || route.query.embed === 'false') {
+    embedLatched.value = false
+    return false
+  }
+  return embedLatched.value
+})
 
 const activeMenuPath = computed(() => {
   if (route.path.startsWith('/tasks/')) {
@@ -63,7 +80,7 @@ function handleUserCommand(cmd: string): void {
   <router-view v-if="isLoginPage" />
 
   <!-- 主应用框架：白底顶栏 + Navy 深色左侧 9 模块导航栏 + 主内容区 -->
-  <div v-else class="app-shell">
+  <div v-else class="app-shell" :class="{ 'is-embed': isEmbedMode }">
     <header class="app-header">
       <div class="brand-area" @click="router.push('/dashboard')">
         <span class="brand-logo">⚖️</span>
@@ -94,8 +111,8 @@ function handleUserCommand(cmd: string): void {
         </template>
       </el-dropdown>
 
-      <!-- 当前登录用户下拉 -->
-      <el-dropdown trigger="click" @command="handleUserCommand">
+      <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单） -->
+      <el-dropdown v-if="!isEmbedMode" trigger="click" @command="handleUserCommand">
         <div class="user-dropdown-trigger">
           <span class="role-icon">{{ authStore.isAdmin ? '🛡️' : '🧑‍💼' }}</span>
           <span class="user-name">{{ authStore.user?.display_name || authStore.user?.username }}</span>
@@ -117,8 +134,8 @@ function handleUserCommand(cmd: string): void {
     </header>
 
     <div class="app-body">
-      <!-- 深色侧栏（9 模块导航 + T49 知识库热管理 + T47 修改密码入口） -->
-      <aside class="app-sidebar">
+      <!-- 深色侧栏（9 模块导航 + T49 知识库热管理 + T47 修改密码入口；T50 embed 模式下收起） -->
+      <aside v-if="!isEmbedMode" class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
           router
@@ -165,7 +182,7 @@ function handleUserCommand(cmd: string): void {
         </el-menu>
 
         <div class="sidebar-footer">
-          <div><b>内核基线：</b>295+ passed 全绿</div>
+          <div><b>内核基线：</b>306+ passed 全绿</div>
           <div><b>双路 RAG：</b>民法典 65 条 + 3 模板</div>
           <div><b>Redline：</b>Word OOXML / PDF 高亮 / 扫描件夹心层</div>
           <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>
@@ -382,6 +399,13 @@ function handleUserCommand(cmd: string): void {
   padding: 24px 32px;
   max-width: 1380px;
   overflow-x: hidden;
+}
+
+/* T50：iframe ?embed=1 内嵌模式下自适应撑满父窗口 */
+.app-shell.is-embed .app-main {
+  max-width: none;
+  width: 100%;
+  padding: 16px 24px;
 }
 
 .must-change-pwd-alert {

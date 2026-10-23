@@ -259,6 +259,10 @@ create_rules_router(session_factory) -> APIRouter
 #   verify_token / get_optional_user（宽松模式，REQUIRE_AUTH=1 强制）/
 #   require_admin / record_audit（失败静默不阻断主流程）
 create_auth_router(session_factory) -> APIRouter
+    # POST /api/auth/sso   T50：body={username,role,tenant_id,exp,sig} →
+    #   SSO_SECRET 未配置 503 / 校验 422 / exp 过期 401 / HMAC-SHA256
+    #   恒时比较（compute_sso_signature）不符 403 → 幂等建号 → 签发本系统
+    #   token，响应结构对齐 /api/auth/login，审计 action='sso_login'
     # POST /api/auth/login  body={'username'}：用户名即身份（users 无密码
     #   字段，演示模式）→ 404/422 → create_token + AuditLog('login') →
     #   {'token', 'user': {username, display_name, role, tenant_id}}
@@ -283,6 +287,8 @@ create_knowledge_router(session_factory) -> APIRouter
     # PUT    /api/knowledge/templates/{key}   require_admin 在线更新
     # 全部写操作：tmp+replace 原子写 + 写前备份 data/knowledge/backup/ +
     #   reload_statutes_cache() 同步热刷新 + AuditLog(action='knowledge_update')
+# GET /api/agent/manifest  T50：能力名片与健康探针（静态 JSON，零敏感
+    #   信息——应用名/版本/status/capabilities/integration_modes/公开端点）
 # main.py 审计 middleware（已写死）：POST/PUT/DELETE /api/* 自动留痕
 #   （token 解析身份，无则 anonymous；login 路径除外），失败静默。
 

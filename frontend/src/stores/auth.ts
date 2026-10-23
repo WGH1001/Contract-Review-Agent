@@ -53,6 +53,49 @@ function loadFromStorage(): PersistedAuthState {
   }
 }
 
+/** T50：解析并校验 URL 传入的本系统 HMAC token 载荷（格式与过期时间检查） */
+function parseSsoTokenPayload(rawToken: string): {
+  sub: string
+  role: 'specialist' | 'admin'
+  tenant_id: number | null
+  exp: number
+} | null {
+  if (!rawToken || typeof rawToken !== 'string') return null
+  const trimmed = rawToken.trim()
+  const parts = trimmed.split('.')
+  if (parts.length !== 2 || !parts[0] || !/^[0-9a-f]{64}$/i.test(parts[1])) {
+    return null
+  }
+  try {
+    const base64 = parts[0].replace(/-/g, '+').replace(/_/g, '/')
+    const padLen = (4 - (base64.length % 4)) % 4
+    const padded = base64 + '='.repeat(padLen)
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
+    const jsonStr = new TextDecoder('utf-8').decode(bytes)
+    const parsed = JSON.parse(jsonStr) as Record<string, unknown>
+    if (!parsed || typeof parsed.sub !== 'string' || !parsed.sub.trim()) {
+      return null
+    }
+    const role =
+      parsed.role === 'admin' ? 'admin' : parsed.role === 'specialist' ? 'specialist' : null
+    if (!role) return null
+    const exp = Number(parsed.exp || 0)
+    if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) {
+      return null
+    }
+    const tid = parsed.tenant_id != null ? Number(parsed.tenant_id) : null
+    return {
+      sub: parsed.sub.trim(),
+      role,
+      tenant_id: tid && Number.isFinite(tid) ? tid : null,
+      exp,
+    }
+  } catch {
+    return null
+  }
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const initial = loadFromStorage()
 
@@ -99,6 +142,34 @@ export const useAuthStore = defineStore('auth', () => {
     return res.user
   }
 
+  // T50：从 URL sso_token 参数静默写入登录态（格式非法或过期返回 false）
+  function applySsoToken(rawToken: string): boolean {
+    const payload = parseSsoTokenPayload(rawToken)
+    if (!payload) {
+      logout()
+      return false
+    }
+    const cleanToken = rawToken.trim()
+    const targetTenantId = payload.tenant_id || 3
+    const matched = TENANT_OPTIONS.find((t) => t.id === targetTenantId)
+    const resolvedTid = matched ? matched.id : 3
+    const resolvedTname = matched ? matched.name : '法务部'
+
+    token.value = cleanToken
+    user.value = {
+      username: payload.sub,
+      display_name: payload.sub,
+      role: payload.role,
+      tenant_id: resolvedTid,
+      must_change_password: false,
+    }
+    mustChangePassword.value = false
+    tenantId.value = resolvedTid
+    tenantName.value = resolvedTname
+    persist()
+    return true
+  }
+
   // T47：改密成功后由 ChangePasswordView 调用，清除首次改密标记
   function setMustChangePassword(val: boolean): void {
     mustChangePassword.value = val
@@ -134,6 +205,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isAdmin,
     login,
+    applySsoToken,
     setTenant,
     setMustChangePassword,
     logout,

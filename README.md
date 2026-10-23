@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.17 · 306 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
+**V2.0.18 · 310 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
 
 ---
 
@@ -77,7 +77,7 @@ python -m uvicorn backend.main:app --port 8000
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 306 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 310 项测试全绿
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 
@@ -89,7 +89,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 | 文档 | 内容 |
 |---|---|
-| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.1~17 发版档案、当前任务卡 T50 与历史任务卡 T40~T51 |
+| `HANDOVER_V2.md` | **主交接文档**：架构终态、收官记录、v2.0.1~18 发版档案、历史任务卡 T40~T51（全部落地） |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
 | `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |
@@ -107,7 +107,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 - ✅ **T48** 零代码双模自定义红线规则引擎（关键词 0 Token / 自然语言 + 溯源防注入）— v2.0.15
 - ✅ **T49** 法条与模板知识库网页端热管理（BM25 零停机热刷新）— v2.0.16
 - ✅ **T51** 知识库法条排序与时间戳元数据（四键×升降序）— v2.0.17
-- ⏳ **T50** 公司智能体平台接入适配层（等平台接口文档）
+- ✅ **T50** 公司智能体平台接入适配层（SSO 骨架 / manifest / embed）— v2.0.18
 
 ## 🤝 协作模式
 

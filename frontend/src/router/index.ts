@@ -94,6 +94,20 @@ const router = createRouter({
 router.beforeEach((to) => {
   const authStore = useAuthStore()
 
+  // 0. T50：检测 URL 携带 sso_token 参数 → 校验并写入 authStore → 立即清除 URL 中的 sso_token 参数并跳 /dashboard；
+  //    若 token 格式非法或已过期，则清除状态并走现有登录重定向链路。
+  if ('sso_token' in to.query) {
+    const rawSsoToken = typeof to.query.sso_token === 'string' ? to.query.sso_token : ''
+    const cleanedQuery = { ...to.query }
+    delete cleanedQuery.sso_token
+
+    if (rawSsoToken && authStore.applySsoToken(rawSsoToken)) {
+      return { path: '/dashboard', query: cleanedQuery, replace: true }
+    }
+    ElMessage.warning('SSO 登录凭据无效或已过期，请重新登录')
+    return { path: '/login', query: cleanedQuery, replace: true }
+  }
+
   // 1. 已登录状态下访问 /login → 重定向至 /dashboard
   if (to.path === '/login') {
     if (authStore.isAuthenticated) {

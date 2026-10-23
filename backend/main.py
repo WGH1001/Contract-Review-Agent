@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配）。
 
 职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
@@ -89,7 +89,7 @@ def create_app(session_factory=None, worker: TaskWorker = None,
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），
-    # 失败静默（审计绝不阻断主流程）。login 端点自身也会写 'login' 日志，
+    # 失败静默（审计绝不阻断主流程）。login/sso 端点自身已写 'login'/'sso_login' 日志，
     # 此处记录的是请求级操作轨迹（如 POST /api/tasks）。
     from fastapi import Request
 
@@ -99,7 +99,7 @@ def create_app(session_factory=None, worker: TaskWorker = None,
         try:
             if request.method in ('POST', 'PUT', 'DELETE') and \
                     request.url.path.startswith('/api/') and \
-                    not request.url.path.startswith('/api/auth/login'):
+                    not request.url.path.startswith(('/api/auth/login', '/api/auth/sso')):
                 payload = auth_mod.verify_token(
                     (request.headers.get('authorization') or '')[7:].strip()
                     if (request.headers.get('authorization') or '').lower().startswith('bearer ')
@@ -121,6 +121,31 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     @app.get('/api/health')
     def health():
         return {'status': 'ok', 'service': 'contract-review-agent', 'version': '2.0.0'}
+
+    @app.get('/api/agent/manifest')
+    def agent_manifest():
+        """T50 公司智能体平台接入能力名片与健康探针（硬约束 4：严禁泄露内部路径、账号或密钥）。"""
+        return {
+            'name': '合同风险审查 Agent',
+            'service': 'contract-review-agent',
+            'version': '2.0.17',
+            'status': 'ok',
+            'description': '企业级 AI 合同风险审查与受控 ReAct 法务问答智能体',
+            'capabilities': [
+                'contract_review',
+                'legal_qa',
+                'redline_export',
+                'custom_rules',
+                'knowledge_hot_reload',
+            ],
+            'integration_modes': ['sso', 'embed', 'standalone'],
+            'endpoints': {
+                'health': '/api/health',
+                'manifest': '/api/agent/manifest',
+                'sso': '/api/auth/sso',
+                'docs': '/docs',
+            },
+        }
 
     # T33 单端口静态托管：仅当 DIST_DIR/index.html 存在时启用（必须在所有 /api 路由之后注册）
     dist_dir = Path(DIST_DIR)

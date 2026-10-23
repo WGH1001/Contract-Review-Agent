@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
-"""T23 / T29 / T42 · 登录、身份探测与密码设置/修改路由：
+"""T23 / T29 / T42 / T50 · 登录、身份探测、密码设置/修改与公司智能体平台 SSO 路由：
 - POST /api/auth/login    （支持 bcrypt 生产哈希校验 + 存量空哈希 DEMO_PASSWORDS/免密兼容 + must_change_password 提示）
 - GET  /api/auth/me       （Bearer 身份探测）
 - POST /api/auth/password （需登录态，设置或修改当前用户密码，已有哈希时强制校验 old_password）
+- POST /api/auth/sso      （T50 公司智能体平台卡片跳转免密登录：SSO_SECRET 守卫 + HMAC-SHA256 验签 + 幂等建号）
 """
+import hashlib
+import hmac
+import os
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend import auth as auth_mod
 from backend.database import get_session_factory
-from backend.models import User
+from backend.models import Tenant, User
 from backend.schemas import AuditLogOut  # noqa: F401  (审计契约同包导出)
 
 
@@ -20,6 +25,18 @@ DEMO_PASSWORDS = {
     'specialist': '123456',
     'admin': 'admin123',
 }
+
+_VALID_ROLES = ('specialist', 'admin')
+
+
+def compute_sso_signature(sso_secret: str, username: str, role: str, tenant_id: int, exp: int) -> str:
+    """计算 T50 通用 SSO 签名：HMAC-SHA256(key=SSO_SECRET, msg=f'{username}|{role}|{tenant_id}|{exp}') hex。"""
+    msg = f"{username}|{role}|{tenant_id}|{exp}"
+    return hmac.new(
+        sso_secret.encode('utf-8'),
+        msg.encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def create_auth_router(session_factory) -> APIRouter:
@@ -102,6 +119,135 @@ def create_auth_router(session_factory) -> APIRouter:
                 'role': u_role,
                 'tenant_id': u_tenant_id,
                 'must_change_password': must_change_password,
+            },
+        }
+
+    @router.post('/sso')
+    def sso_login(body: dict):
+        """T50 公司智能体平台 SSO 卡片跳转免密登录（通用 HMAC-SHA256 签名骨架）：
+
+        规格:
+            1. 架构侧硬约束 1：环境变量 SSO_SECRET 未配置（缺失或空白）时直接返回 503（防裸奔）；
+            2. body = {'username': str, 'role': str, 'tenant_id': int, 'exp': int, 'sig': str}；
+            3. exp 过期（< 当前 unix 时间戳）→ 401；
+            4. sig != HMAC-SHA256(SSO_SECRET, f"{username}|{role}|{tenant_id}|{exp}").hexdigest() → 403；
+            5. 架构侧硬约束 2（幂等建号）：username 已存在 → 直接匹配返回该用户；
+               不存在 → 按平台参数自动创建 User（role/tenant_id 落库）；
+            6. 调用 auth_mod.create_token 签发本系统 token，记录审计日志 action='sso_login'，
+               返回 {'token', 'must_change_password', 'user'}（对齐 /api/auth/login 响应结构）。
+        """
+        sso_secret = os.environ.get('SSO_SECRET', '').strip()
+        if not sso_secret:
+            raise HTTPException(
+                status_code=503,
+                detail='SSO 单点登录未启用：服务端未配置环境变量 SSO_SECRET',
+            )
+
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail='请求体必须为 JSON 对象')
+
+        raw_username = body.get('username')
+        raw_role = body.get('role')
+        raw_tenant_id = body.get('tenant_id')
+        raw_exp = body.get('exp')
+        raw_sig = body.get('sig')
+
+        if not isinstance(raw_username, str) or not raw_username.strip():
+            raise HTTPException(status_code=422, detail='username 不能为空')
+        if not isinstance(raw_role, str) or raw_role.strip() not in _VALID_ROLES:
+            raise HTTPException(status_code=422, detail="role 必须为 'specialist' 或 'admin'")
+        if raw_tenant_id is None or isinstance(raw_tenant_id, bool):
+            raise HTTPException(status_code=422, detail='tenant_id 必须为整数')
+        if raw_exp is None or isinstance(raw_exp, bool):
+            raise HTTPException(status_code=422, detail='exp 必须为整数时间戳')
+        if not isinstance(raw_sig, str) or not raw_sig.strip():
+            raise HTTPException(status_code=422, detail='sig 签名不能为空')
+
+        try:
+            tenant_id = int(raw_tenant_id)
+            exp = int(raw_exp)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail='tenant_id 与 exp 必须为有效整数') from exc
+
+        username = raw_username.strip()
+        role = raw_role.strip()
+        sig = raw_sig.strip().lower()
+
+        if exp < int(time.time()):
+            raise HTTPException(status_code=401, detail='SSO 凭据已过期，请从公司智能体平台重新发起跳转')
+
+        expected_sig = compute_sso_signature(sso_secret, username, role, tenant_id, exp).lower()
+        if not hmac.compare_digest(expected_sig, sig):
+            raise HTTPException(status_code=403, detail='SSO 签名校验失败，拒绝访问')
+
+        raw_display = body.get('display_name')
+        display_name = (
+            raw_display.strip()
+            if isinstance(raw_display, str) and raw_display.strip()
+            else username
+        )
+
+        session = session_factory()
+        try:
+            user = session.query(User).filter_by(username=username).first()
+            if user is None:
+                tenant_obj = session.query(Tenant).filter_by(id=tenant_id).first()
+                if tenant_obj is None:
+                    tenant_obj = session.query(Tenant).order_by(Tenant.id.asc()).first()
+                if tenant_obj is None:
+                    tenant_obj = Tenant(
+                        id=tenant_id,
+                        code=f'dept_sso_{tenant_id}',
+                        name=f'部门#{tenant_id}',
+                    )
+                    session.add(tenant_obj)
+                    session.flush()
+
+                user = User(
+                    username=username,
+                    display_name=display_name,
+                    role=role,
+                    tenant_id=tenant_obj.id,
+                )
+                session.add(user)
+                session.commit()
+                session.refresh(user)
+
+            u_name = user.username
+            u_display = user.display_name
+            u_role = user.role
+            u_tenant_id = user.tenant_id
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as exc:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f'SSO 登录建号失败：{exc}') from exc
+        finally:
+            session.close()
+
+        token = auth_mod.create_token(
+            username=u_name,
+            role=u_role,
+            tenant_id=u_tenant_id,
+        )
+        auth_mod.record_audit(
+            session_factory,
+            user_name=u_name,
+            role=u_role,
+            tenant_id=u_tenant_id,
+            action='sso_login',
+            target=f'user:{u_name}',
+        )
+        return {
+            'token': token,
+            'must_change_password': False,
+            'user': {
+                'username': u_name,
+                'display_name': u_display,
+                'role': u_role,
+                'tenant_id': u_tenant_id,
+                'must_change_password': False,
             },
         }
 

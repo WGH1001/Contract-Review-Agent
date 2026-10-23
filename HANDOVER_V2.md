@@ -859,7 +859,47 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：306 项测试全绿。**
 
-## 【当前任务卡 T50】（T51 已落地 · T50 已立卡待派发 · 规格全内嵌）
+## 【v2.0.18 追加发版记录】（2026-10-23，T50 公司智能体平台接入适配层，Gemini 实现 · 架构侧验收）
+
+- **后端 SSO**（backend/routers/auth.py）：新增 POST /api/auth/sso——
+  `compute_sso_signature()` 通用 HMAC-SHA256 骨架（msg=`username|role|
+  tenant_id|exp`）；分层校验：SSO_SECRET 未配置 → **503 防裸奔**（硬约束 1）/
+  请求体逐字段类型校验 → 422 / exp 过期 → 401 / `hmac.compare_digest`
+  恒时比较签名不符 → 403；**幂等建号**（硬约束 2）：username 已存在直接
+  复用（不覆盖本地 role/tenant 防意外篡改），不存在按平台参数建号且
+  tenant_id 外键三级兜底（精确查 → 首租户 → 建占位租户）；签发本系统
+  token + 审计 action='sso_login'，响应结构对齐 /api/auth/login；
+- **后端 manifest**（backend/main.py）：GET /api/agent/manifest 静态能力
+  名片（应用名/版本/状态/capabilities 枚举/integration_modes/公开端点
+  相对路径）——零内部路径/账号/密钥泄露（硬约束 4）；audit middleware
+  排除列表补 /api/auth/sso（端点内写实名 sso_login，避免 anonymous
+  重复日志）；
+- **前端**：stores/auth.ts 新增 parseSsoTokenPayload（Base64URL 载荷 +
+  64 hex 签名两段式解析，**与 create_token 既有格式逐一吻合**——验收
+  重点核查项）+ applySsoToken（格式/exp 校验失败 → logout 走登录链；
+  成功写入 token/user/tenant 并持久化）；router 守卫顶部拦截
+  sso_token → 剥离参数（保留 embed=1 等）→ 有效跳 /dashboard / 无效
+  告警跳 /login；App.vue embed 锁存模式（?embed=1 一次性锁定会话，
+  embed=0 显式解除）→ v-if 收起侧栏与顶栏用户菜单 + `.is-embed
+  .app-main` 解除 max-width 撑满父窗口——纯 UI 收敛零路由改动
+  （硬约束 3），T49 知识库菜单与 T47 改密条完整保留；.env.example
+  补 SSO_SECRET 说明；
+- **测试**：test_backend_api.py 追加 test_25~28（未配置 503 / 合法签名
+  + 幂等建号 + /me 验证 + 审计计数 / 篡改 403 + 过期 401 / manifest
+  探针 + 敏感信息黑名单断言）；
+- **验收对账**：汇报"6 个文件"实为 **7 个**（清单内容与 git diff 完全
+  吻合，仅计数笔误；沿用"以 diff 为准"纪律）；**310 项 pytest 全绿**
+  （306 零回归 + 4 项 T50）+ 前端 build 零错误（10.6s）；
+- **备注（非阻塞）**：① manifest version 硬编码 '2.0.17'（health 端点
+  有 '2.0.0' 写死先例，后续可统一为常量）；② SSO token 经 URL query
+  传递会进浏览器历史与访问日志——预埋骨架可接受，公司平台协议文档
+  落地适配时建议改 POST + 一次性 code 换 token 模式；③ 老用户 SSO
+  登录不覆盖本地 role/tenant（Gemini 汇报的风险点 1，设计确认正确）；
+- **注意**：容器镜像尚未含 v2.0.18——下次 --build 收编。
+
+**基线：310 项测试全绿。**
+
+## 【任务卡 T50 存档】（T40~T51 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
@@ -957,7 +997,10 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   非法 sort_by 422）+ build 零错误 + 手动：页面切排序立即生效；
 - **规模**：小（约半天）；**前置**：无。
 
-### 任务卡 T50 · 公司智能体平台接入适配层（🔴 派发中 2026-10-23，实现 AI：Gemini）
+### 任务卡 T50 · 公司智能体平台接入适配层（✅ 已落地 2026-10-23，v2.0.18 发版）
+
+> 状态更新：Gemini 实现（7 文件，既有注释 0 删除，diff 对账吻合）+ 架构侧
+> 验收通过（310 全绿 + build 零错误）。以下规格原文存档：
 
 - **目标**：三模式预埋——SSO 卡片跳转免密登录 / iframe ?embed=1 内嵌 /
   GET /api/agent/manifest 能力名片与健康探针；
