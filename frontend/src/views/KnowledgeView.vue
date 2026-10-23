@@ -3,7 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { knowledgeApi } from '@/api'
-import type { StatuteItem, TemplateMetaItem } from '@/api/types'
+import type {
+  StatuteItem,
+  StatuteSortBy,
+  StatuteSortOrder,
+  TemplateMetaItem,
+} from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
@@ -21,6 +26,15 @@ const availableLaws = ref<string[]>([])
 const statutesMeta = ref<{ count?: number; updated_at?: string; source?: string }>({})
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(15)
+const statuteSortBy = ref<StatuteSortBy>('created_at')
+const statuteSortOrder = ref<StatuteSortOrder>('desc')
+
+const statuteSortOptions = [
+  { label: '添加时间', value: 'created_at' },
+  { label: '修改时间', value: 'updated_at' },
+  { label: '法规名称', value: 'law' },
+  { label: '主旨简称', value: 'title' },
+]
 
 const pagedStatutes = computed<StatuteItem[]>(() => {
   const start = (currentPage.value - 1) * pageSize.value
@@ -97,6 +111,8 @@ async function fetchStatutes(): Promise<void> {
     const res = await knowledgeApi.listStatutes({
       keyword: keywordFilter.value.trim() || undefined,
       law: lawFilter.value.trim() || undefined,
+      sort_by: statuteSortBy.value,
+      order: statuteSortOrder.value,
     })
     statutesList.value = res.items || []
     availableLaws.value = res.available_laws || []
@@ -113,6 +129,17 @@ async function fetchStatutes(): Promise<void> {
 function handleSearchStatutes(): void {
   currentPage.value = 1
   fetchStatutes()
+}
+
+function handleStatuteSortChange(): void {
+  currentPage.value = 1
+  fetchStatutes()
+}
+
+function toggleStatuteSortOrder(): void {
+  statuteSortOrder.value =
+    statuteSortOrder.value === 'desc' ? 'asc' : 'desc'
+  handleStatuteSortChange()
 }
 
 function openAddStatuteDialog(): void {
@@ -458,6 +485,23 @@ onMounted(() => {
             />
           </el-select>
 
+          <el-select
+            v-model="statuteSortBy"
+            style="width: 150px"
+            @change="handleStatuteSortChange"
+          >
+            <el-option
+              v-for="opt in statuteSortOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+
+          <el-button @click="toggleStatuteSortOrder">
+            {{ statuteSortOrder === 'desc' ? '↓ 降序' : '↑ 升序' }}
+          </el-button>
+
           <el-button type="primary" @click="handleSearchStatutes">检索条文</el-button>
           <el-button :loading="loadingStatutes" @click="fetchStatutes">🔄 刷新</el-button>
 
@@ -501,6 +545,15 @@ onMounted(() => {
             <el-table-column prop="title" label="条文主旨" width="170">
               <template #default="{ row }">
                 <b>{{ row.title }}</b>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="添加 / 修改时间" width="185">
+              <template #default="{ row }">
+                <div class="statute-time-cell">
+                  <span>加：{{ row.created_at || '—' }}</span>
+                  <span>改：{{ row.updated_at || '—' }}</span>
+                </div>
               </template>
             </el-table-column>
 
@@ -810,6 +863,16 @@ onMounted(() => {
   padding: 1px 7px;
   border-radius: 99px;
   font-weight: 600;
+}
+
+.statute-time-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--txt-sec);
+  font-family: Consolas, monospace;
+  white-space: nowrap;
 }
 
 .statute-content-cell {

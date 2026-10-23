@@ -278,13 +278,18 @@ export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
 }
 
-/** T49 法规条文与标准模板知识库热管理类型定义 */
+/** T49/T51 法规条文与标准模板知识库热管理类型定义 */
+export type StatuteSortBy = 'created_at' | 'updated_at' | 'law' | 'title'
+export type StatuteSortOrder = 'asc' | 'desc'
+
 export interface StatuteItem {
   law: string
   article: string
   title: string
   keywords: string[]
   content: string
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 export interface StatuteUpdateRequest extends StatuteItem {

@@ -54,6 +54,23 @@ class StatuteUpdateRequest(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     content: str = Field(min_length=1)
 
+def _now_timestamp() -> str:
+    """统一生成法条元数据时间戳（字符串字典序可直接排序）。"""
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _build_statute_entry(item, existing: dict | None = None) -> dict:
+    """构建法条落盘对象：新增写双时间戳；编辑保留 created_at 并刷新 updated_at。"""
+    now = _now_timestamp()
+    return {
+        'law': item.law.strip(),
+        'article': item.article.strip(),
+        'title': item.title.strip(),
+        'keywords': [k.strip() for k in item.keywords if k and k.strip()],
+        'content': item.content.strip(),
+        'created_at': (existing or {}).get('created_at') or now,
+        'updated_at': now,
+    }
 
 class StatuteBatchImportRequest(BaseModel):
     mode: Literal['append', 'replace'] = 'append'
@@ -137,11 +154,15 @@ def create_knowledge_router(session_factory) -> APIRouter:
 
     @router.get('/statutes')
     def list_statutes(
-        keyword: Optional[str] = Query(None, description='关键词搜索（匹配法典/条文号/标题/内容/标签）'),
-        law: Optional[str] = Query(None, description='按法规名称精确筛选'),
-        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+            keyword: Optional[str] = Query(None, description='关键词搜索（匹配法典/条文号/标题/内容/标签）'),
+            law: Optional[str] = Query(None, description='按法规名称精确筛选'),
+            sort_by: Literal['created_at', 'updated_at', 'law', 'title'] = Query(
+                'created_at', description='排序字段：添加时间/修改时间/法规名称/主旨简称'
+            ),
+            order: Literal['asc', 'desc'] = Query('desc', description='排序方向'),
+            user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
     ):
-        """查询法条列表（登录用户即可访问，支持模糊检索）。"""
+        """查询法条列表（登录用户即可访问，支持模糊检索与多键排序）。"""
         if user_payload is None and os.environ.get('REQUIRE_AUTH') == '1':
             raise HTTPException(status_code=401, detail='请先登录后再访问知识库')
 
@@ -164,11 +185,31 @@ def create_knowledge_router(session_factory) -> APIRouter:
                     continue
             filtered.append(item)
 
+        sorted_items = sorted(
+            filtered,
+            key=lambda item: str(item.get(sort_by, '') or ''),
+            reverse=(order == 'desc'),
+        )
+
+        meta_updated_at = str(data.get('meta', {}).get('updated_at') or '')
+        display_items = []
+        for item in sorted_items:
+            display = dict(item)
+            if not display.get('created_at'):
+                display['created_at'] = (
+                        display.get('updated_at') or meta_updated_at or ''
+                )
+            if not display.get('updated_at'):
+                display['updated_at'] = (
+                        display.get('created_at') or meta_updated_at or ''
+                )
+            display_items.append(display)
+
         laws_set = sorted({a.get('law') for a in articles if a.get('law')})
         return {
             'meta': data.get('meta', {}),
-            'total': len(filtered),
-            'items': filtered,
+            'total': len(display_items),
+            'items': display_items,
             'available_laws': laws_set,
         }
 
@@ -188,14 +229,8 @@ def create_knowledge_router(session_factory) -> APIRouter:
             if ex.get('law') == law and ex.get('article') == article:
                 raise HTTPException(status_code=422, detail=f"法条已存在：{law} {article}（如需修改请使用编辑功能）")
 
-        clean_keywords = [k.strip() for k in item.keywords if k and k.strip()]
-        new_entry = {
-            'law': law,
-            'article': article,
-            'title': item.title.strip(),
-            'keywords': clean_keywords,
-            'content': item.content.strip(),
-        }
+
+        new_entry = _build_statute_entry(item)
         articles.append(new_entry)
         data['articles'] = articles
         if 'meta' in data and isinstance(data['meta'], dict):
@@ -239,14 +274,7 @@ def create_knowledge_router(session_factory) -> APIRouter:
         if matched_idx == -1:
             raise HTTPException(status_code=404, detail=f"未找到目标法条：{search_law} {search_art}")
 
-        clean_keywords = [k.strip() for k in req.keywords if k and k.strip()]
-        updated_entry = {
-            'law': req.law.strip(),
-            'article': req.article.strip(),
-            'title': req.title.strip(),
-            'keywords': clean_keywords,
-            'content': req.content.strip(),
-        }
+        updated_entry = _build_statute_entry(req, existing=articles[matched_idx])
         articles[matched_idx] = updated_entry
         data['articles'] = articles
         if 'meta' in data and isinstance(data['meta'], dict):
@@ -323,35 +351,27 @@ def create_knowledge_router(session_factory) -> APIRouter:
 
         imported_count = 0
         if req.mode == 'replace':
-            new_articles = []
-            for item in req.articles:
-                new_articles.append({
-                    'law': item.law.strip(),
-                    'article': item.article.strip(),
-                    'title': item.title.strip(),
-                    'keywords': [k.strip() for k in item.keywords if k and k.strip()],
-                    'content': item.content.strip(),
-                })
+            new_articles = [
+                _build_statute_entry(item) for item in req.articles
+            ]
             data['articles'] = new_articles
             imported_count = len(new_articles)
         else:
-            article_keys = {(a.get('law'), a.get('article')) for a in existing_articles}
+            article_keys = {
+                (a.get('law'), a.get('article')) for a in existing_articles
+            }
             for item in req.articles:
                 key = (item.law.strip(), item.article.strip())
-                entry = {
-                    'law': item.law.strip(),
-                    'article': item.article.strip(),
-                    'title': item.title.strip(),
-                    'keywords': [k.strip() for k in item.keywords if k and k.strip()],
-                    'content': item.content.strip(),
-                }
                 if key in article_keys:
                     for idx, a in enumerate(existing_articles):
                         if (a.get('law'), a.get('article')) == key:
-                            existing_articles[idx] = entry
+                            existing_articles[idx] = _build_statute_entry(
+                                item,
+                                existing=a,
+                            )
                             break
                 else:
-                    existing_articles.append(entry)
+                    existing_articles.append(_build_statute_entry(item))
                     article_keys.add(key)
                 imported_count += 1
             data['articles'] = existing_articles

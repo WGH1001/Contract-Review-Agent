@@ -24,6 +24,8 @@ import type {
   TaskOut,
   TemplateDetailResponse,
   TemplatesListResponse,
+  StatuteSortBy,
+  StatuteSortOrder,
 } from './types'
 
 export const authApi = {
@@ -171,7 +173,12 @@ export const auditApi = {
 
 /** T49 法规与标准模板知识库热管理 API */
 export const knowledgeApi = {
-  listStatutes(params?: { keyword?: string; law?: string }): Promise<StatutesListResponse> {
+  listStatutes(params?: {
+    keyword?: string
+    law?: string
+    sort_by?: StatuteSortBy
+    order?: StatuteSortOrder
+  }): Promise<StatutesListResponse> {
     return get<StatutesListResponse>('/knowledge/statutes', { params })
   },
   addStatute(payload: StatuteItem): Promise<StatuteMutationResponse> {

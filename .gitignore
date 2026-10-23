@@ -21,3 +21,6 @@ frontend/dist/
 # 容器/本地环境配置
 .env.example.bak
 .workbuddy/
+
+# 知识库写操作运行时备份（T49 起自动生成，不入库）
+data/knowledge/backup/

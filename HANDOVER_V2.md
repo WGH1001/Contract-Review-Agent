@@ -828,7 +828,38 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
 
 **基线：301 项测试全绿。**
 
-## 【当前任务卡 T50 ~ T51】（T49 已落地实测通过 · T50/T51 已立卡待派发 · 规格全内嵌）
+## 【v2.0.17 追加发版记录】（2026-10-23，T51 知识库法条排序与时间戳元数据，用户+Codex 实现 · 架构侧验收）
+
+- **后端**（backend/routers/knowledge.py）：统一 `_now_timestamp()`
+  （`%Y-%m-%d %H:%M:%S` 字符串，字典序可排序）+ `_build_statute_entry()`
+  助手——POST 新增写 created_at/updated_at 双时间戳，PUT 编辑保留原
+  created_at 刷新 updated_at，batch append 覆盖同键保留原 created_at、
+  新增条目写双时间戳，replace 全量按新增处理；GET /api/knowledge/statutes
+  新增 `sort_by`（created_at/updated_at/law/title，Literal 校验非法值
+  自动 422）与 `order`（asc/desc，默认 desc）两参数——sorted 稳定排序
+  （law 同值保持库内原序，规避中文数字条文号解析），存量条目缺失时间戳
+  按空串参与排序（desc 沉底）+ 响应侧用 updated_at→meta.updated_at
+  链兜底显示（不落盘、不启动全量重写）；既有响应键零改动（只增不改）；
+- **前端**：types.ts 加 StatuteSortBy/StatuteSortOrder 与 StatuteItem
+  可选时间戳字段 + api/index.ts listStatutes 传参 + KnowledgeView.vue
+  检索工具栏排序下拉（添加时间/修改时间/法规名称/主旨简称）与升降序
+  切换按钮（切换重置到第一页）+ 表格新增「添加 / 修改时间」列
+  （缺失显示 —，等宽字体双行展示）；
+- **测试**：新建 tests/test_knowledge_t51.py（5 项，复用 t49_env
+  fixture：新增写时间戳 / 编辑保留 created_at / 排序与升降序 / 非法
+  参数 422 / batch 保留 created_at）；
+- **架构侧验收修正**：test_03 原漏测 updated_at 键排序（自述四键实为
+  三键）——补 updated_at asc 断言补齐四键覆盖；
+- **工程卫生**：.gitignore 补 data/knowledge/backup/（写操作运行时
+  备份不入库）；data/knowledge/statutes.json 仅 meta.updated_at 变化
+  （T49 实测加删复原）随本卡入库；
+- **验收**：**306 项 pytest 全绿**（301 零回归 + 5 项 T51）+ 前端
+  vue-tsc/build 零错误（15.1s）；
+- **注意**：容器镜像尚未含 v2.0.17——下次 --build 收编。
+
+**基线：306 项测试全绿。**
+
+## 【当前任务卡 T50】（T51 已落地 · T50 已立卡待派发 · 规格全内嵌）
 
 > 派发方式：将对应任务卡全文 + 相关文件最新原文（本文件 + INTERFACE.md +
 > 卡内列出的文件）上传 Gemini，按 AGENTS.md 十条铁律执行；验收由审查侧
@@ -886,7 +917,12 @@ low 12~18s / high 33~38s / max 117~205s 全过，全部有引用、零协议泄�
   命中新法条/审计留痕）+ 手动：网页加一条新法条 → 问答立即引用；
 - **前置**：无。
 
-### 任务卡 T51 · 知识库法条排序与时间戳元数据（🟡 已立卡待派发 2026-10-22，实现 AI：Codex）
+### 任务卡 T51 · 知识库法条排序与时间戳元数据（✅ 已落地 2026-10-23，v2.0.17 发版）
+
+> 状态更新：用户预改后端三文件（knowledge.py 时间戳与排序 / api 层类型与传参）
+> + Codex 实现前端排序控件与时间列 + T51 独立测试文件（复用 t49_env）。
+> 架构侧验收：全量 306 绿 + build 零错误 + 补 updated_at 键排序断言（原漏测）。
+> 以下规格原文存档：
 
 - **目标**：知识库页法条列表支持多键排序——按添加时间 / 修改时间 /
   法规名称 / 主旨简称 × 升降序；法条条目补 `created_at` / `updated_at`

@@ -268,7 +268,11 @@ create_audit_router(session_factory) -> APIRouter
     #   tenant_id 过滤 + 分页 → {'total', 'items': [AuditLogOut]}
 create_knowledge_router(session_factory) -> APIRouter
     # T49 法条与标准模板知识库热管理（data/knowledge/ 直读写 + BM25 热刷新）：
-    # GET    /api/knowledge/statutes          登录检索（keyword/law 筛选）
+    # GET    /api/knowledge/statutes          登录检索（keyword/law 筛选 +
+    #                                         T51 排序：sort_by=created_at|
+    #                                         updated_at|law|title 与 order=
+    #                                         asc|desc，非法值 422；条目带
+    #                                         created_at/updated_at 元数据）
     # POST   /api/knowledge/statutes          require_admin 新增（422 重键）
     # PUT    /api/knowledge/statutes          require_admin 更新（target_law/
     #                                         target_article 定位原键）
