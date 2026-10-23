@@ -17,6 +17,8 @@ import type {
   StatuteBatchImportResponse,
   StatuteItem,
   StatuteMutationResponse,
+  StatuteSortBy,
+  StatuteSortOrder,
   StatutesListResponse,
   StatuteUpdateRequest,
   TaskDetailResponse,
@@ -24,8 +26,7 @@ import type {
   TaskOut,
   TemplateDetailResponse,
   TemplatesListResponse,
-  StatuteSortBy,
-  StatuteSortOrder,
+  TemplateUploadResponse,
 } from './types'
 
 export const authApi = {
@@ -171,7 +172,7 @@ export const auditApi = {
   },
 }
 
-/** T49 法规与标准模板知识库热管理 API */
+/** T49/T51/T52 法规与标准模板知识库热管理 API */
 export const knowledgeApi = {
   listStatutes(params?: {
     keyword?: string
@@ -208,6 +209,20 @@ export const knowledgeApi = {
     return put<{ status: string; message: string }>(
       `/knowledge/templates/${encodeURIComponent(templateKey)}`,
       { content },
+    )
+  },
+  /** T52 上传 .docx/.pdf/.md/.txt 合同范本自动解析并切分条款生成标准模板 */
+  uploadTemplate(formData: FormData): Promise<TemplateUploadResponse> {
+    return post<TemplateUploadResponse>('/knowledge/templates/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  /** T52 删除自定义标准合同模板（内置 3 套不可删） */
+  deleteTemplate(
+    templateKey: string,
+  ): Promise<{ status: string; message: string; deleted_type?: string }> {
+    return del<{ status: string; message: string; deleted_type?: string }>(
+      `/knowledge/templates/${encodeURIComponent(templateKey)}`,
     )
   },
 }

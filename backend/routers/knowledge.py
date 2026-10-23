@@ -1,28 +1,34 @@
 # -*- coding: utf-8 -*-
-"""T49 · 法条与标准模板知识库管理路由：/api/knowledge。
+"""T49 / T51 / T52 · 法条与标准模板知识库管理路由：/api/knowledge。
 
 支持：
-1. GET  /api/knowledge/statutes       查询法条列表（登录用户可用，支持关键词与法典筛选）
-2. POST /api/knowledge/statutes       新增法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
-3. PUT  /api/knowledge/statutes       更新法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
-4. DELETE /api/knowledge/statutes     删除法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
-5. POST /api/knowledge/statutes/batch 批量导入法条包（管理员守卫，支持 append 或 replace 模式）
-6. GET  /api/knowledge/templates      获取标准模板列表与元信息
-7. GET  /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码
-8. PUT  /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
+1. GET    /api/knowledge/statutes              查询法条列表（登录用户可用，支持关键词、法典筛选与四键排序）
+2. POST   /api/knowledge/statutes              新增法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
+3. PUT    /api/knowledge/statutes              更新法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
+4. DELETE /api/knowledge/statutes              删除法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
+5. POST   /api/knowledge/statutes/batch        批量导入法条包（管理员守卫，支持 append 或 replace 模式）
+6. GET    /api/knowledge/templates             动态扫描获取标准模板列表与元信息（含 is_builtin 标记）
+7. POST   /api/knowledge/templates/upload      上传 .docx/.pdf/.md/.txt 范本自动解析切分生成标准模板（管理员守卫）
+8. GET    /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码（支持内置与自定义模板）
+9. PUT    /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
+10. DELETE /api/knowledge/templates/{template_key} 删除自定义模板（管理员守卫，内置 3 套返 422 不可删，删前自动备份）
 """
 from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import tempfile
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from backend import auth as auth_mod
-from core.rag import reload_statutes_cache
+from core.parser import parse_document
+from core.rag import normalize_contract_type, reload_statutes_cache
+from core.splitter import split_clauses
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _KNOWLEDGE_DIR = _ROOT / 'data' / 'knowledge'
@@ -30,11 +36,18 @@ _STATUTES_PATH = _KNOWLEDGE_DIR / 'statutes.json'
 _TEMPLATES_DIR = _KNOWLEDGE_DIR / 'templates'
 _BACKUP_DIR = _KNOWLEDGE_DIR / 'backup'
 
+# T49/T52 内置标准模板映射（T52 架构约束 3：保留作为内置集合定义，不再当目录索引使用）
 TEMPLATE_MAPPING = {
     '采购': '标准采购合同.md',
     '销售': '标准销售合同.md',
     'NDA': '标准NDA.md',
 }
+
+# T52 上传模板文件大小上限（5MB）与允许的扩展名集合
+MAX_TEMPLATE_UPLOAD_BYTES = 5 * 1024 * 1024
+ALLOWED_TEMPLATE_EXTS = {'.docx', '.pdf', '.md', '.txt'}
+_SAFE_TYPE_RE = re.compile(r'^[\u4e00-\u9fa5A-Za-z0-9\-]+$')
+_CLAUSE_HEAD_LINE_RE = re.compile(r'^(?:#+\s*)?(第[零一二三四五六七八九十百千万0-9]{1,7}[条章节])\s*(.*)$')
 
 
 class StatuteItem(BaseModel):
@@ -54,6 +67,7 @@ class StatuteUpdateRequest(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     content: str = Field(min_length=1)
 
+
 def _now_timestamp() -> str:
     """统一生成法条元数据时间戳（字符串字典序可直接排序）。"""
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -71,6 +85,7 @@ def _build_statute_entry(item, existing: dict | None = None) -> dict:
         'created_at': (existing or {}).get('created_at') or now,
         'updated_at': now,
     }
+
 
 class StatuteBatchImportRequest(BaseModel):
     mode: Literal['append', 'replace'] = 'append'
@@ -147,6 +162,178 @@ def _atomic_write_text(file_path: Path, content: str, backup_prefix: str = 'temp
         if tmp_path.exists():
             tmp_path.unlink()
         raise HTTPException(status_code=500, detail=f'写入模板文件失败: {e}') from e
+
+
+def _validate_and_resolve_template_target(raw_type: str) -> tuple[str, str, Path]:
+    """T52 架构约束 1：清洗校验模板类型参数防路径穿越，由后端安全拼接目标文件名与路径。
+
+    规则：
+        - 严禁包含 '/'、'\\'、'..' 等路径字符；
+        - 仅允许中英文、数字与连字符（_SAFE_TYPE_RE），且 1 <= 长度 <= 32；
+        - 自动归一化剥离尾部“合同”二字（如“租赁合同”->“租赁”）；
+        - 内置类型映射为 TEMPLATE_MAPPING[key]，自定义类型固定拼接为 '标准{key}合同.md'。
+    """
+    if not isinstance(raw_type, str) or not raw_type.strip():
+        raise HTTPException(status_code=422, detail='模板类型（type）不能为空')
+    if '/' in raw_type or '\\' in raw_type or '..' in raw_type:
+        raise HTTPException(
+            status_code=422,
+            detail='模板类型包含非法路径字符（严禁包含 /、\\ 或 ..）',
+        )
+
+    cleaned = raw_type.strip()
+    if len(cleaned) > 32 or not _SAFE_TYPE_RE.fullmatch(cleaned):
+        raise HTTPException(
+            status_code=422,
+            detail='模板类型名称非法：仅允许中英文、数字与连字符，且长度不超过 32 个字符',
+        )
+
+    norm_key = normalize_contract_type(cleaned)
+    if not norm_key or not _SAFE_TYPE_RE.fullmatch(norm_key):
+        raise HTTPException(
+            status_code=422,
+            detail='模板类型不能仅为“合同”二字，请填写具体业务类型（如：租赁、技术开发）',
+        )
+
+    fname = TEMPLATE_MAPPING.get(norm_key, f"标准{norm_key}合同.md")
+    _ensure_knowledge_dirs()
+    target_path = (_TEMPLATES_DIR / fname).resolve()
+    if target_path.parent != _TEMPLATES_DIR.resolve():
+        raise HTTPException(status_code=422, detail='非法的模板目标路径')
+    return norm_key, fname, target_path
+
+
+def _extract_type_key_from_md_filename(filename: str) -> str:
+    """从 templates/*.md 文件名反推模板类型键。"""
+    for k, v in TEMPLATE_MAPPING.items():
+        if v == filename:
+            return k
+    stem = Path(filename).stem.strip()
+    m = re.match(r'^标准(.+)合同$', stem)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    if stem.startswith('标准') and len(stem) > 2:
+        stem = stem[2:].strip()
+    return normalize_contract_type(stem) or stem
+
+
+def _scan_all_templates_meta() -> list[dict]:
+    """T52 动态扫描 _TEMPLATES_DIR 构建模板元信息列表（内置 3 套排前 + 自定义模板按文件名排序，附 is_builtin）。"""
+    _ensure_knowledge_dirs()
+    items: list[dict] = []
+    seen_filenames: set[str] = set()
+
+    # 1. 内置 3 套标准模板（is_builtin=True）
+    for key, fname in TEMPLATE_MAPPING.items():
+        seen_filenames.add(fname)
+        fpath = _TEMPLATES_DIR / fname
+        updated_at = None
+        size_bytes = 0
+        exists = fpath.is_file()
+        if exists:
+            try:
+                updated_at = datetime.fromtimestamp(fpath.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+                size_bytes = fpath.stat().st_size
+            except Exception:
+                pass
+        items.append({
+            'type': key,
+            'name': fname.replace('.md', ''),
+            'filename': fname,
+            'exists': exists,
+            'size_bytes': size_bytes,
+            'updated_at': updated_at,
+            'is_builtin': True,
+        })
+
+    # 2. 动态扫描目录下其余 *.md 自定义模板（is_builtin=False）
+    for fpath in sorted(_TEMPLATES_DIR.glob('*.md'), key=lambda p: p.name):
+        if not fpath.is_file() or fpath.name in seen_filenames:
+            continue
+        t_key = _extract_type_key_from_md_filename(fpath.name)
+        if not t_key:
+            continue
+        updated_at = None
+        size_bytes = 0
+        try:
+            updated_at = datetime.fromtimestamp(fpath.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+            size_bytes = fpath.stat().st_size
+        except Exception:
+            pass
+        items.append({
+            'type': t_key,
+            'name': fpath.stem,
+            'filename': fpath.name,
+            'exists': True,
+            'size_bytes': size_bytes,
+            'updated_at': updated_at,
+            'is_builtin': t_key in TEMPLATE_MAPPING,
+        })
+
+    return items
+
+
+def _build_standard_template_markdown(raw_text: str, clauses: list, tpl_type: str) -> tuple[str, list[str]]:
+    """T52 将 parse_document 提取文本与 split_clauses 切分结果转为带 '# 第X条' 标准头的 Markdown，并返回前 3 条预览。"""
+    doc_header = f"# 标准{tpl_type}合同"
+    markdown_blocks: list[str] = []
+    previews: list[str] = []
+    seq_no = 0
+
+    for c in clauses:
+        seg = (raw_text[c.start:c.end] or '').strip()
+        if not seg:
+            continue
+        if c.no == '首部':
+            first_line = seg.splitlines()[0].lstrip('#').strip()
+            if first_line:
+                doc_header = f"# {first_line}"
+            continue
+
+        seq_no += 1
+        lines = [ln.rstrip() for ln in seg.splitlines() if ln.strip()]
+        first_line = lines[0].strip() if lines else ''
+        rest_lines = lines[1:] if len(lines) > 1 else []
+
+        m = _CLAUSE_HEAD_LINE_RE.match(first_line)
+        if m:
+            c_no_str = m.group(1).strip()
+            tail_on_first = m.group(2).strip()
+            if rest_lines:
+                title_str = tail_on_first or (c.title or '').strip()
+                header_line = f"# {c_no_str} {title_str}".strip()
+                body_text = "\n".join(rest_lines).strip()
+            else:
+                if '：' in tail_on_first or ':' in tail_on_first:
+                    sep = '：' if '：' in tail_on_first else ':'
+                    t_part, b_part = tail_on_first.split(sep, 1)
+                    title_str = t_part.strip() or (c.title or '').strip()
+                    body_text = b_part.strip() or tail_on_first
+                else:
+                    title_str = (c.title or '').strip()
+                    body_text = tail_on_first or first_line
+                header_line = f"# {c_no_str} {title_str}".strip()
+        else:
+            c_no_str = str(c.no) if str(c.no).startswith('第') else f"第{seq_no}条"
+            title_str = (c.title or '').strip()
+            header_line = f"# {c_no_str} {title_str}".strip()
+            body_text = seg
+
+        block_md = f"{header_line}\n{body_text}".strip() if body_text else header_line
+        markdown_blocks.append(block_md)
+        if len(previews) < 3:
+            flat_body = re.sub(r'\s+', ' ', body_text).strip()
+            preview_item = f"{header_line.lstrip('#').strip()}：{flat_body}" if flat_body else header_line.lstrip('#').strip()
+            previews.append(preview_item[:120])
+
+    if not markdown_blocks and raw_text.strip():
+        clean_raw = re.sub(r'^#+\s*', '', raw_text.strip())
+        header_line = "# 第一条 合同通用条款"
+        markdown_blocks.append(f"{header_line}\n{clean_raw}")
+        previews.append(f"第一条 合同通用条款：{re.sub(r'\\s+', ' ', clean_raw)[:100]}")
+
+    full_md = doc_header + "\n\n" + "\n\n".join(markdown_blocks) + "\n"
+    return full_md, previews
 
 
 def create_knowledge_router(session_factory) -> APIRouter:
@@ -399,51 +586,120 @@ def create_knowledge_router(session_factory) -> APIRouter:
     def list_templates(
         user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
     ):
-        """获取系统标准合同模板清单。"""
-        _ensure_knowledge_dirs()
-        items = []
-        for key, fname in TEMPLATE_MAPPING.items():
-            fpath = _TEMPLATES_DIR / fname
-            updated_at = None
-            size_bytes = 0
-            exists = fpath.exists()
-            if exists:
-                try:
-                    updated_at = datetime.fromtimestamp(fpath.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
-                    size_bytes = fpath.stat().st_size
-                except Exception:
-                    pass
-            items.append({
-                'type': key,
-                'name': fname.replace('.md', ''),
-                'filename': fname,
-                'exists': exists,
-                'size_bytes': size_bytes,
-                'updated_at': updated_at,
-            })
-        return {'items': items}
+        """获取系统标准合同模板清单（T52 动态扫描目录，保留既有响应键并新增 is_builtin 字段）。"""
+        return {'items': _scan_all_templates_meta()}
+
+    @router.post('/templates/upload')
+    def upload_template(
+        file: UploadFile = File(...),
+        type: str = Form(...),
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T52 上传 .docx/.pdf/.md/.txt 公司范本自动解析切分生成标准模板 Markdown。
+
+        规格:
+            1. require_admin 管理员守卫（非 admin 返 403）；
+            2. type 清洗防路径穿越（仅允许中英文/数字/连字符，长度<=32，剥离尾部'合同'）；
+            3. 文件大小 <= 5MB（超限 422），扩展名限 .docx/.pdf/.md/.txt；
+            4. 写临时文件 -> parse_document 提取全文 -> split_clauses 切条款 ->
+               每条冠 '# 第X条' 标准头拼 Markdown -> 原子写 templates/标准{type}合同.md
+               （写前自动备份 + 审计 action='knowledge_update'）；
+            5. 返回解析统计（条款数 clause_count / 总字数 char_count / 前 3 条预览 preview_clauses）。
+        """
+        auth_mod.require_admin(user_payload)
+        tpl_type, fname, target_path = _validate_and_resolve_template_target(type)
+
+        orig_filename = file.filename or ''
+        ext = Path(orig_filename).suffix.lower()
+        if ext not in ALLOWED_TEMPLATE_EXTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"不支持的模板文件格式：{ext or '无扩展名'}（仅支持 .docx / .pdf / .md / .txt）",
+            )
+
+        raw_bytes = file.file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=422, detail='上传的模板文件内容为空')
+        if len(raw_bytes) > MAX_TEMPLATE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=422,
+                detail=f'上传文件大小超过 5MB 上限（当前 {len(raw_bytes) / (1024 * 1024):.2f}MB），请精简后重试',
+            )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_file = Path(tmp_dir) / f"upload_tpl{ext}"
+            tmp_file.write_bytes(raw_bytes)
+            try:
+                parsed_doc = parse_document(str(tmp_file))
+            except ValueError as ve:
+                raise HTTPException(status_code=422, detail=f"模板文件解析失败：{ve}") from ve
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail=f"无法解析上传的模板文件：{exc}") from exc
+
+        raw_text = (parsed_doc.text or '').strip()
+        if not raw_text:
+            raise HTTPException(status_code=422, detail='模板文件解析后未提取到有效文本内容')
+
+        clauses = split_clauses(raw_text)
+        full_md, previews = _build_standard_template_markdown(raw_text, clauses, tpl_type)
+        clause_count = sum(1 for c in clauses if c.no != '首部') or (1 if full_md.strip() else 0)
+        char_count = len(raw_text)
+
+        _atomic_write_text(target_path, full_md, backup_prefix='template_upload')
+
+        is_builtin = tpl_type in TEMPLATE_MAPPING
+        auth_mod.record_audit(
+            session_factory,
+            user_name=user_payload.get('sub', 'admin'),
+            role=user_payload.get('role', 'admin'),
+            tenant_id=user_payload.get('tenant_id'),
+            action='knowledge_update',
+            target=f"template:{tpl_type}",
+            detail=json.dumps(
+                {
+                    'operation': 'upload',
+                    'filename': fname,
+                    'source_file': orig_filename,
+                    'clause_count': clause_count,
+                    'char_count': char_count,
+                    'is_builtin': is_builtin,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+        return {
+            'status': 'ok',
+            'message': f'标准模板《{fname[:-3]}》上传并转换成功（共 {clause_count} 条款，{char_count} 字）',
+            'type': tpl_type,
+            'name': fname[:-3],
+            'filename': fname,
+            'is_builtin': is_builtin,
+            'clause_count': clause_count,
+            'char_count': char_count,
+            'total_chars': char_count,
+            'preview_clauses': previews,
+        }
 
     @router.get('/templates/{template_key}')
     def get_template_detail(
         template_key: str,
         user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
     ):
-        """获取指定标准模板的 Markdown 源码。"""
+        """获取指定标准模板的 Markdown 源码（T52 支持内置与自定义动态模板）。"""
         _ensure_knowledge_dirs()
-        if template_key not in TEMPLATE_MAPPING:
-            raise HTTPException(status_code=404, detail=f"未找到模板类型：{template_key}，可选为：{list(TEMPLATE_MAPPING.keys())}")
-        fname = TEMPLATE_MAPPING[template_key]
-        fpath = _TEMPLATES_DIR / fname
+        norm_key, fname, fpath = _validate_and_resolve_template_target(template_key)
         if not fpath.exists():
-            raise HTTPException(status_code=404, detail=f"模板文件不存在：{fname}")
+            raise HTTPException(status_code=404, detail=f"未找到模板：{norm_key}（文件 {fname} 不存在）")
         try:
             content = fpath.read_text(encoding='utf-8')
             updated_at = datetime.fromtimestamp(fpath.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
             return {
-                'type': template_key,
+                'type': norm_key,
                 'filename': fname,
                 'content': content,
                 'updated_at': updated_at,
+                'is_builtin': norm_key in TEMPLATE_MAPPING,
             }
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"读取模板文件失败: {e}") from e
@@ -457,11 +713,9 @@ def create_knowledge_router(session_factory) -> APIRouter:
         """在线更新指定标准模板内容（管理员守卫，原子写 + 自动备份 + 审计留痕）。"""
         auth_mod.require_admin(user_payload)
         _ensure_knowledge_dirs()
-        if template_key not in TEMPLATE_MAPPING:
-            raise HTTPException(status_code=404, detail=f"未知模板类型：{template_key}")
-
-        fname = TEMPLATE_MAPPING[template_key]
-        fpath = _TEMPLATES_DIR / fname
+        norm_key, fname, fpath = _validate_and_resolve_template_target(template_key)
+        if norm_key not in TEMPLATE_MAPPING and not fpath.exists():
+            raise HTTPException(status_code=404, detail=f"未知模板类型：{norm_key}")
 
         _atomic_write_text(fpath, req.content, backup_prefix='template')
 
@@ -471,10 +725,53 @@ def create_knowledge_router(session_factory) -> APIRouter:
             role=user_payload.get('role', 'admin'),
             tenant_id=user_payload.get('tenant_id'),
             action='knowledge_update',
-            target=f"template:{template_key}",
+            target=f"template:{norm_key}",
             detail=json.dumps({'filename': fname, 'bytes': len(req.content.encode('utf-8'))}, ensure_ascii=False),
         )
 
         return {'status': 'ok', 'message': f'标准模板《{fname.replace(".md", "")}》已更新并生效'}
+
+    @router.delete('/templates/{template_key}')
+    def delete_template(
+        template_key: str,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T52 删除自定义标准合同模板（管理员守卫；内置 3 套返 422 不可删；删除前自动备份）。"""
+        auth_mod.require_admin(user_payload)
+        _ensure_knowledge_dirs()
+        norm_key, fname, fpath = _validate_and_resolve_template_target(template_key)
+
+        if norm_key in TEMPLATE_MAPPING:
+            raise HTTPException(
+                status_code=422,
+                detail=f"系统内置标准模板（{norm_key}）受保护不可删除，如需更新请直接上传新版本覆盖或在线编辑",
+            )
+
+        if not fpath.is_file():
+            raise HTTPException(status_code=404, detail=f"未找到要删除的自定义模板：{norm_key}")
+
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        backup_path = _BACKUP_DIR / f"template_delete_{fpath.stem}_{ts}{fpath.suffix}"
+        try:
+            shutil.copy2(fpath, backup_path)
+            fpath.unlink()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"删除模板失败：{e}") from e
+
+        auth_mod.record_audit(
+            session_factory,
+            user_name=user_payload.get('sub', 'admin'),
+            role=user_payload.get('role', 'admin'),
+            tenant_id=user_payload.get('tenant_id'),
+            action='knowledge_update',
+            target=f"template:{norm_key}",
+            detail=json.dumps({'operation': 'delete', 'filename': fname}, ensure_ascii=False),
+        )
+
+        return {
+            'status': 'ok',
+            'message': f'自定义模板《{fname[:-3]}》已备份并成功删除',
+            'deleted_type': norm_key,
+        }
 
     return router

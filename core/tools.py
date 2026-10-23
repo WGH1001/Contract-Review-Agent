@@ -44,7 +44,7 @@ TOOL_SPECS = {
     'diff_template': {
         'description': '将待审合同条款与我方标准合同模板（采购/销售/NDA）进行比对，识别缺失或偏离的保护点。',
         'params': {
-            'contract_type': 'str（必填）：合同类型，取值 "采购" | "销售" | "NDA"',
+            'contract_type': 'str（必填）：合同类型，如 "采购" | "销售" | "NDA" | "租赁" 等——知识库管理员上传的自定义类型模板同样支持比对',
             'clause_text': 'str（必填）：待比对的合同条款原文文本',
         },
     },

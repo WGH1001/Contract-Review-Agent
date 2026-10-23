@@ -8,6 +8,7 @@ import type {
   StatuteSortBy,
   StatuteSortOrder,
   TemplateMetaItem,
+  TemplateUploadResponse,
 } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
@@ -63,7 +64,7 @@ const importMode = ref<'append' | 'replace'>('append')
 const importJsonText = ref<string>('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
-// ── 2. 标准合同模板在线维护状态 ──────────────────────────────────
+// ── 2. 标准合同模板在线维护与 T52 自定义上传状态 ─────────────────
 const loadingTemplates = ref<boolean>(false)
 const savingTemplate = ref<boolean>(false)
 const templatesMetaList = ref<TemplateMetaItem[]>([])
@@ -73,8 +74,19 @@ const templateUpdatedAt = ref<string | null>(null)
 const templateContent = ref<string>('')
 const templateOrigSnapshot = ref<string>('')
 
+// T52 上传新模板弹窗状态
+const uploadTplDialogVisible = ref<boolean>(false)
+const uploadingTemplate = ref<boolean>(false)
+const uploadTplType = ref<string>('')
+const uploadSelectedFile = ref<File | null>(null)
+const uploadResultStats = ref<TemplateUploadResponse | null>(null)
+
 const isTemplateDirty = computed<boolean>(() => {
   return templateContent.value !== templateOrigSnapshot.value
+})
+
+const currentTemplateMeta = computed<TemplateMetaItem | undefined>(() => {
+  return templatesMetaList.value.find((item) => item.type === selectedTemplateKey.value)
 })
 
 const parsedTemplateClauses = computed<Array<{ title: string; body: string }>>(() => {
@@ -334,14 +346,18 @@ async function handleConfirmBatchImport(): Promise<void> {
   }
 }
 
-// ── 标准合同模板维护方法 ──────────────────────────────────────────
+// ── 标准合同模板维护与 T52 自定义上传/删除方法 ────────────────────
 async function fetchTemplatesListAndDetail(targetKey?: string): Promise<void> {
   if (!authStore.isAdmin) return
   loadingTemplates.value = true
   try {
     const listRes = await knowledgeApi.listTemplates()
     templatesMetaList.value = listRes.items || []
-    const keyToLoad = targetKey || selectedTemplateKey.value || '采购'
+    const availableKeys = templatesMetaList.value.map((t) => t.type)
+    let keyToLoad = targetKey || selectedTemplateKey.value || '采购'
+    if (availableKeys.length > 0 && !availableKeys.includes(keyToLoad)) {
+      keyToLoad = availableKeys[0]
+    }
     selectedTemplateKey.value = keyToLoad
 
     const detail = await knowledgeApi.getTemplateDetail(keyToLoad)
@@ -398,6 +414,92 @@ async function handleSaveTemplate(): Promise<void> {
   }
 }
 
+function openUploadTemplateDialog(): void {
+  uploadTplType.value = ''
+  uploadSelectedFile.value = null
+  uploadResultStats.value = null
+  uploadTplDialogVisible.value = true
+}
+
+function handleUploadFileSelect(uploadFile: { raw?: File; name?: string }): void {
+  if (uploadFile && uploadFile.raw) {
+    uploadSelectedFile.value = uploadFile.raw
+    // 若尚未填写类型名称，根据文件名智能推荐（剥离前缀“标准”与尾部“合同/范本”）
+    if (!uploadTplType.value.trim() && uploadFile.name) {
+      const stem = uploadFile.name.replace(/\.[^.]+$/, '').trim()
+      const cleaned = stem
+        .replace(/^标准/, '')
+        .replace(/(?:合同|协议|范本|模板)+$/, '')
+        .trim()
+      if (cleaned && cleaned.length <= 16) {
+        uploadTplType.value = cleaned
+      }
+    }
+  }
+}
+
+function handleUploadFileRemove(): void {
+  uploadSelectedFile.value = null
+}
+
+async function handleConfirmUploadTemplate(): Promise<void> {
+  if (uploadingTemplate.value) return
+  const rawType = uploadTplType.value.trim()
+  if (!rawType) {
+    ElMessage.warning('请输入合同模板类型名称（如：租赁、技术开发、劳务外包）')
+    return
+  }
+  if (!uploadSelectedFile.value) {
+    ElMessage.warning('请选择要上传的合同范本文件（.docx / .pdf / .md / .txt）')
+    return
+  }
+
+  const fd = new FormData()
+  fd.append('type', rawType)
+  fd.append('file', uploadSelectedFile.value)
+
+  uploadingTemplate.value = true
+  try {
+    const res = await knowledgeApi.uploadTemplate(fd)
+    uploadResultStats.value = res
+    ElMessage.success(res.message || `模板「${res.type}」上传解析成功`)
+    await fetchTemplatesListAndDetail(res.type)
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '上传并解析模板失败')
+  } finally {
+    uploadingTemplate.value = false
+  }
+}
+
+async function handleDeleteCustomTemplate(tpl: TemplateMetaItem): Promise<void> {
+  if (tpl.is_builtin) {
+    ElMessage.warning('系统内置标准模板受保护不可删除')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除自定义标准模板「${tpl.name}（类型：${tpl.type}）」吗？删除前系统将自动备份至 backup/ 目录。`,
+      '删除自定义模板确认',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    const res = await knowledgeApi.deleteTemplate(tpl.type)
+    ElMessage.success(res.message || `已删除自定义模板「${tpl.type}」`)
+    const nextKey = selectedTemplateKey.value === tpl.type ? '采购' : selectedTemplateKey.value
+    await fetchTemplatesListAndDetail(nextKey)
+  } catch (err: unknown) {
+    if (err === 'cancel' || err === 'close') return
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    if (axiosErr?.response?.data?.detail || axiosErr?.message) {
+      ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '删除自定义模板失败')
+    }
+  }
+}
+
 function handleTabSwitch(tab: 'statutes' | 'templates'): void {
   activeTab.value = tab
   if (tab === 'templates' && templatesMetaList.value.length === 0) {
@@ -435,7 +537,7 @@ onMounted(() => {
             ⚖️ 法规条文库 ({{ statutesList.length || statutesMeta.count || 65 }} 条)
           </el-radio-button>
           <el-radio-button value="templates">
-            📄 我方标准合同模板 (3 套)
+            📄 我方标准合同模板 ({{ templatesMetaList.length || 3 }} 套)
           </el-radio-button>
         </el-radio-group>
       </div>
@@ -597,39 +699,71 @@ onMounted(() => {
         </div>
       </template>
 
-      <!-- ══════════════ Tab 2：标准合同模板在线维护 ══════════════ -->
+      <!-- ══════════════ Tab 2：标准合同模板在线维护与 T52 自定义上传 ══════════════ -->
       <template v-else>
-        <div class="cra-card filter-toolbar">
-          <span class="tpl-label">📄 选择我方标准合同模板：</span>
-          <el-radio-group
-            :model-value="selectedTemplateKey"
-            @change="(val: string | number | boolean | undefined) => handleSelectTemplateChange(String(val || '采购'))"
-          >
-            <el-radio-button value="采购">🛒 标准采购合同 (采购)</el-radio-button>
-            <el-radio-button value="销售">💼 标准销售合同 (销售)</el-radio-button>
-            <el-radio-button value="NDA">🔒 标准保密协议 (NDA)</el-radio-button>
-          </el-radio-group>
+        <div class="cra-card tpl-Directory-card">
+          <div class="filter-toolbar tpl-top-bar">
+            <span class="tpl-label">📄 我方标准合同模板库（共 {{ templatesMetaList.length }} 套）：</span>
 
-          <span class="tpl-meta-info" v-if="templateFilename">
-            文件：<code>data/knowledge/templates/{{ templateFilename }}</code>
-            <template v-if="templateUpdatedAt"> · 更新于 {{ templateUpdatedAt }}</template>
-          </span>
+            <span class="tpl-meta-info" v-if="templateFilename">
+              当前文件：<code>data/knowledge/templates/{{ templateFilename }}</code>
+              <template v-if="templateUpdatedAt"> · 更新于 {{ templateUpdatedAt }}</template>
+            </span>
 
-          <div class="toolbar-right">
-            <el-button
-              :disabled="!isTemplateDirty || loadingTemplates"
-              @click="templateContent = templateOrigSnapshot"
+            <div class="toolbar-right">
+              <el-button type="primary" plain @click="openUploadTemplateDialog">
+                📤 上传合同范本 (.docx/.pdf/.md/.txt)
+              </el-button>
+              <el-button
+                v-if="currentTemplateMeta && !currentTemplateMeta.is_builtin"
+                type="danger"
+                plain
+                @click="handleDeleteCustomTemplate(currentTemplateMeta)"
+              >
+                🗑️ 删除当前自定义模板
+              </el-button>
+              <el-button
+                :disabled="!isTemplateDirty || loadingTemplates"
+                @click="templateContent = templateOrigSnapshot"
+              >
+                放弃未保存修改
+              </el-button>
+              <el-button
+                type="primary"
+                :loading="savingTemplate"
+                :disabled="loadingTemplates"
+                @click="handleSaveTemplate"
+              >
+                💾 保存并备份标准模板
+              </el-button>
+            </div>
+          </div>
+
+          <!-- T52 动态模板列表（内置显示内置徽标不可删，is_builtin=false 显示删除按钮） -->
+          <div class="tpl-cards-strip">
+            <div
+              v-for="tpl in templatesMetaList"
+              :key="tpl.type"
+              class="tpl-item-chip"
+              :class="{ active: tpl.type === selectedTemplateKey }"
+              @click="handleSelectTemplateChange(tpl.type)"
             >
-              放弃未保存修改
-            </el-button>
-            <el-button
-              type="primary"
-              :loading="savingTemplate"
-              :disabled="loadingTemplates"
-              @click="handleSaveTemplate"
-            >
-              💾 保存并备份标准模板
-            </el-button>
+              <span class="tpl-chip-badge" :class="tpl.is_builtin ? 'builtin' : 'custom'">
+                {{ tpl.is_builtin ? '内置' : '自定义' }}
+              </span>
+              <span class="tpl-chip-name">{{ tpl.name }}</span>
+              <code class="tpl-chip-type">{{ tpl.type }}</code>
+              <el-button
+                v-if="!tpl.is_builtin"
+                size="small"
+                link
+                type="danger"
+                class="tpl-chip-del"
+                @click.stop="handleDeleteCustomTemplate(tpl)"
+              >
+                删除
+              </el-button>
+            </div>
           </div>
         </div>
 
@@ -787,6 +921,97 @@ onMounted(() => {
           </el-button>
         </template>
       </el-dialog>
+
+      <!-- T52 上传标准合同模板弹窗 -->
+      <el-dialog
+        v-model="uploadTplDialogVisible"
+        title="📤 上传合同范本并自动转换为标准模板 (T52)"
+        width="620px"
+      >
+        <div
+          class="dialog-form"
+          v-loading="uploadingTemplate"
+          element-loading-text="正在解析文档并切分条款（PDF/扫描件解析可能较慢，请耐心等待）…"
+        >
+          <el-alert
+            title="支持上传 .docx / .pdf / .md / .txt 格式（≤5MB），系统将自动提取文本、按『# 第X条』切分生成标准模板并供 ReAct 工具 diff_template 即刻调用。注：PDF/扫描件解析可能较慢。"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <div class="field-item">
+            <label class="field-label">
+              1. 模板业务类型名称（type，仅限中英文/数字/连字符，≤32 字符）
+            </label>
+            <el-input
+              v-model="uploadTplType"
+              placeholder="如：租赁、技术开发、劳务外包（或填 采购/销售/NDA 覆盖更新内置模板）"
+              maxlength="32"
+              show-word-limit
+              clearable
+            />
+            <div class="quick-type-row">
+              <span>快捷填入：</span>
+              <span class="type-preset" @click="uploadTplType = '租赁'">租赁</span>
+              <span class="type-preset" @click="uploadTplType = '技术开发'">技术开发</span>
+              <span class="type-preset" @click="uploadTplType = '劳务外包'">劳务外包</span>
+              <span class="type-preset" @click="uploadTplType = '采购'">采购(覆盖内置)</span>
+              <span class="type-preset" @click="uploadTplType = '销售'">销售(覆盖内置)</span>
+            </div>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">2. 选择公司标准合同范本文件（≤5MB）</label>
+            <el-upload
+              drag
+              action="#"
+              :auto-upload="false"
+              :limit="1"
+              accept=".docx,.pdf,.md,.txt"
+              :on-change="handleUploadFileSelect"
+              :on-remove="handleUploadFileRemove"
+            >
+              <div class="upload-drop-inner">
+                <div class="upload-icon">📄</div>
+                <div class="upload-main-txt">
+                  将合同范本拖到此处，或 <b>点击选择文件</b>
+                </div>
+                <div class="upload-sub-txt">
+                  支持 .docx / .pdf / .md / .txt（≤5MB · PDF/扫描件解析可能较慢）
+                </div>
+              </div>
+            </el-upload>
+          </div>
+
+          <!-- 上传解析成功统计反馈区 -->
+          <div v-if="uploadResultStats" class="upload-stats-box">
+            <div class="stats-hd">
+              ✅ <b>解析入库成功：</b><code>{{ uploadResultStats.filename }}</code>
+              （共切分 <b>{{ uploadResultStats.clause_count }}</b> 条款 ·
+              <b>{{ uploadResultStats.char_count }}</b> 字）
+            </div>
+            <div
+              v-for="(prev, pIdx) in uploadResultStats.preview_clauses"
+              :key="pIdx"
+              class="stats-prev-line"
+            >
+              {{ pIdx + 1 }}. {{ prev }}
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button @click="uploadTplDialogVisible = false">关闭</el-button>
+          <el-button
+            type="primary"
+            :loading="uploadingTemplate"
+            @click="handleConfirmUploadTemplate"
+          >
+            🚀 上传并自动生成标准模板
+          </el-button>
+        </template>
+      </el-dialog>
     </template>
   </div>
 </template>
@@ -887,7 +1112,84 @@ onMounted(() => {
   justify-content: flex-end;
 }
 
-/* ── 标准模板编辑器双栏样式 ── */
+/* ── 标准模板目录卡片与编辑器双栏样式 ── */
+.tpl-Directory-card {
+  padding: 12px 18px;
+  margin-bottom: 16px;
+}
+
+.tpl-top-bar {
+  padding: 0 0 10px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.tpl-cards-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+}
+
+.tpl-item-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line);
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tpl-item-chip:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.tpl-item-chip.active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
+}
+
+.tpl-chip-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.tpl-chip-badge.builtin {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.tpl-chip-badge.custom {
+  background: #f3e8ff;
+  color: #6d28d9;
+}
+
+.tpl-chip-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.tpl-chip-type {
+  font-size: 11px;
+  color: var(--mut);
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.tpl-chip-del {
+  margin-left: 2px;
+}
+
 .tpl-label {
   font-size: 13px;
   font-weight: 800;
@@ -914,8 +1216,8 @@ onMounted(() => {
 .tpl-col {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 250px);
-  min-height: 500px;
+  height: calc(100vh - 280px);
+  min-height: 480px;
   margin-bottom: 0;
 }
 
@@ -1023,5 +1325,73 @@ onMounted(() => {
 .file-btn-group {
   display: flex;
   gap: 8px;
+}
+
+.quick-type-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.type-preset {
+  background: #f1f5f9;
+  border: 1px solid var(--line);
+  padding: 1px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+  color: var(--txt-sec);
+  font-weight: 600;
+}
+
+.type-preset:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.upload-drop-inner {
+  padding: 12px 0;
+}
+
+.upload-icon {
+  font-size: 28px;
+  margin-bottom: 4px;
+}
+
+.upload-main-txt {
+  font-size: 13.5px;
+  color: var(--navy);
+}
+
+.upload-sub-txt {
+  font-size: 11.5px;
+  color: var(--mut);
+  margin-top: 4px;
+}
+
+.upload-stats-box {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #166534;
+}
+
+.stats-hd {
+  margin-bottom: 6px;
+}
+
+.stats-prev-line {
+  font-size: 11.5px;
+  color: #15803d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.6;
 }
 </style>

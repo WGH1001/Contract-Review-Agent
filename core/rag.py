@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T15 / T49 · 法规库混合检索 + 标准合同模板 Diff 引擎 + 知识库热刷新。
+"""T15 / T49 / T52 · 法规库混合检索 + 标准合同模板 Diff 引擎 + 知识库热刷新与动态模板发现。
 
 模块定位（V2.0 混合智能体编排层 ③ 的知识基座，HANDOVER_V2.md 第二节）：
     为 ReAct 引擎（T16）的 Tool 1 [search_statutes] 与 Tool 2 [diff_template]
@@ -7,11 +7,12 @@
     原文级引用来源。本模块 100% 离线、零 token、确定性可复现——检索与比对
     全部在本地知识资产（data/knowledge/）上进行，不调用任何 LLM。
     T49 新增 reload_statutes_cache() 接口，支持知识库在保存后零停机热刷新。
+    T52 新增标准模板目录动态发现与 contract_type 归一化精确匹配。
 
 数据资产（由本任务卡一并构建，规格见 data/knowledge/README.md）：
     data/knowledge/statutes.json      《民法典》合同编及司法解释核心条文库（≥60条）
     data/knowledge/templates/         我方标准合同模板（标准采购合同.md /
-                                      标准销售合同.md / 标准NDA.md）
+                                      标准销售合同.md / 标准NDA.md 及自定义上传模板）
 
 设计红线：
     ★ 确定性：同输入必同输出（无随机、无时间戳参与打分）。
@@ -34,7 +35,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 _STATUTES_PATH = str(_ROOT / 'data' / 'knowledge' / 'statutes.json')
 _TEMPLATES_DIR = str(_ROOT / 'data' / 'knowledge' / 'templates')
 
-# 合同类型与模板文件名映射
+# 合同类型与模板文件名映射（T52 架构约束 3：保留作为内置集合定义，实际比对走目录动态发现）
 _TEMPLATE_FILES = {
     '采购': '标准采购合同.md',
     '销售': '标准销售合同.md',
@@ -71,6 +72,57 @@ def reload_statutes_cache() -> None:
     """热刷新法规库缓存（T49）：清空内部缓存，使下一次检索强制重新读取并解析 statutes.json。"""
     global _STATUTES_CACHE
     _STATUTES_CACHE.clear()
+
+
+def normalize_contract_type(contract_type: str) -> str:
+    """T52 合同类型名称归一化：strip 后剥离尾部"合同"二字（如"采购合同"→"采购"），随后精确匹配。
+    严禁宽松包含匹配。
+    """
+    if not isinstance(contract_type, str):
+        return ''
+    cleaned = contract_type.strip()
+    # T52 修正：剥离无条件化——'合同' 本身剥离后为空串，由下游校验拒绝
+    # （422）/ diff 匹配不到时优雅降级，避免生成 '标准合同合同.md' 这类
+    # 语义重复文件名。
+    if cleaned.endswith('合同'):
+        cleaned = cleaned[:-2].strip()
+    return cleaned
+
+
+def _extract_type_from_filename(filename: str) -> str:
+    """从模板文件名推导归一化类型键（如 '标准采购合同.md' -> '采购'，'标准NDA.md' -> 'NDA'）。"""
+    for k, v in _TEMPLATE_FILES.items():
+        if v == filename:
+            return k
+    stem = Path(filename).stem.strip()
+    m = re.match(r'^标准(.+)合同$', stem)
+    if m and m.group(1).strip():
+        return m.group(1).strip()
+    if stem.startswith('标准') and len(stem) > 2:
+        stem = stem[2:].strip()
+    return normalize_contract_type(stem) or stem
+
+
+def discover_template_files(templates_dir: str = None) -> dict[str, str]:
+    """T52 动态扫描 templates/*.md 构建可用模板映射 {type_key: filename}。"""
+    target_dir = Path(templates_dir or _TEMPLATES_DIR)
+    mapping: dict[str, str] = {}
+    if not target_dir.is_dir():
+        return mapping
+
+    # 1. 先按内置顺序登记实际存在的内置模板
+    for k, fname in _TEMPLATE_FILES.items():
+        if (target_dir / fname).is_file():
+            mapping[k] = fname
+
+    # 2. 扫描目录下全部 .md 文件动态纳入自定义模板
+    for fpath in sorted(target_dir.glob('*.md'), key=lambda p: p.name):
+        if not fpath.is_file():
+            continue
+        t_key = _extract_type_from_filename(fpath.name)
+        if t_key and t_key not in mapping:
+            mapping[t_key] = fpath.name
+    return mapping
 
 
 def _tokenize_zh(text: str) -> list[str]:
@@ -370,41 +422,42 @@ def _detect_deviations(template_clause: str, target_clause: str) -> list[str]:
 
 def diff_with_template(contract_type: str, clause_text: str) -> dict:
     """将待审合同条款与 data/knowledge/templates/ 下对应类型的我方标准
-    模板条款进行比对。
+    模板条款进行比对（T52 支持动态模板发现与类型名称归一化精确匹配）。
     """
     if clause_text is None or not isinstance(clause_text, str):
         raise TypeError("clause_text 必须为 str 类型")
     if not clause_text.strip():
         raise ValueError("clause_text 不能为空字符串")
 
-    if not isinstance(contract_type, str) or contract_type not in _TEMPLATE_FILES:
-        return {
-            'matched_template_clause': '',
-            'similarity': 0.0,
-            'deviations': [],
-            'risk_hint': '（该类型暂无标准模板，跳过比对）',
-        }
+    fallback_resp = {
+        'matched_template_clause': '',
+        'similarity': 0.0,
+        'deviations': [],
+        'risk_hint': '（该类型暂无标准模板，跳过比对）',
+    }
 
-    tpl_path = os.path.join(_TEMPLATES_DIR, _TEMPLATE_FILES[contract_type])
+    norm_type = normalize_contract_type(contract_type)
+    if not norm_type:
+        return fallback_resp
+
+    available_map = discover_template_files(_TEMPLATES_DIR)
+    if norm_type not in available_map:
+        return fallback_resp
+
+    tpl_filename = available_map[norm_type]
+    tpl_path = os.path.join(_TEMPLATES_DIR, tpl_filename)
     if not os.path.exists(tpl_path):
-        return {
-            'matched_template_clause': '',
-            'similarity': 0.0,
-            'deviations': [],
-            'risk_hint': '（该类型暂无标准模板，跳过比对）',
-        }
+        return fallback_resp
 
-    with open(tpl_path, 'r', encoding='utf-8') as f:
-        tpl_content = f.read()
+    try:
+        with open(tpl_path, 'r', encoding='utf-8') as f:
+            tpl_content = f.read()
+    except OSError:
+        return fallback_resp
 
     tpl_clauses = _parse_template_clauses(tpl_content)
     if not tpl_clauses:
-        return {
-            'matched_template_clause': '',
-            'similarity': 0.0,
-            'deviations': [],
-            'risk_hint': '（该类型暂无标准模板，跳过比对）',
-        }
+        return fallback_resp
 
     norm_target = normalize_zh(clause_text)
     target_tokens = set(_tokenize_zh(clause_text))
@@ -433,7 +486,7 @@ def diff_with_template(contract_type: str, clause_text: str) -> dict:
 
     if deviations:
         risk_hint = (
-            f"与我方《{_TEMPLATE_FILES[contract_type][:-3]}》对应条款相似度为 {similarity:.2f}，"
+            f"与我方《{tpl_filename[:-3]}》对应条款相似度为 {similarity:.2f}，"
             f"检出 {len(deviations)} 处关键保护点偏差：" + "；".join(deviations)
         )
     elif similarity >= 0.80:

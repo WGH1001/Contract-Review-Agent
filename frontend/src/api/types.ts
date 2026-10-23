@@ -278,7 +278,7 @@ export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
 }
 
-/** T49/T51 法规条文与标准模板知识库热管理类型定义 */
+/** T49/T51/T52 法规条文与标准模板知识库热管理类型定义 */
 export type StatuteSortBy = 'created_at' | 'updated_at' | 'law' | 'title'
 export type StatuteSortOrder = 'asc' | 'desc'
 
@@ -334,6 +334,8 @@ export interface TemplateMetaItem {
   exists: boolean
   size_bytes: number
   updated_at: string | null
+  /** T52 是否为系统内置标准模板（内置 3 套：采购/销售/NDA 不可删除） */
+  is_builtin: boolean
 }
 
 export interface TemplatesListResponse {
@@ -345,4 +347,19 @@ export interface TemplateDetailResponse {
   filename: string
   content: string
   updated_at: string | null
+  is_builtin?: boolean
+}
+
+/** T52 POST /api/knowledge/templates/upload 响应体 */
+export interface TemplateUploadResponse {
+  status: string
+  message: string
+  type: string
+  name: string
+  filename: string
+  is_builtin: boolean
+  clause_count: number
+  char_count: number
+  total_chars: number
+  preview_clauses: string[]
 }
