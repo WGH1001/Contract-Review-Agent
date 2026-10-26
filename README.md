@@ -102,7 +102,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 | `HANDOVER_V2_ARCHIVE.md` | V2 历史规划、v2.0.1~18 发版档案、旧任务卡与踩坑档案；v2.0.19+ 记录见当前主文档 |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
-| `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |
+| `docs/客户演示脚本.md` | 约 12 分钟七动线演示动线 + 话术 + 预案 |
 | `docs/演示前准备与答问手册.md` | 概念速查、高频问答、应急预案 |
 | `AGENTS.md` / `CLAUDE.md` | AI 协作接入指引（新 Agent 零口令进场） |
 

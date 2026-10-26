@@ -81,13 +81,28 @@ const NODES: TimelineNode[] = [
     desc: '两天真实使用驱动的快速迭代：从演示原型到三容器生产级架构（PostgreSQL 16 + Redis + bcrypt）。'
   },
   {
+    version: 'V2.0.14 - 21 平台化收官',
+    date: '2026.10.22 - 10.26',
+    title: '双模自定义红线 · 知识库与范本热管理 · 平台接入与生产安全加固',
+    status: 'done',
+    highlights: [
+      '零代码双模自定义红线：关键词确定性触发 (0 Token) + 自然语言语义红线 + 90% 溯源防注入 (T48)',
+      '知识库网页端热管理：法条 CRUD / JSON 批量导入 / 四键排序 + BM25 零停机热刷新 (T49/T51)',
+      '自定义合同范本上传：支持 docx/pdf/md/txt 自动解析切分转标准模板，动态接入 diff_template (T52)',
+      '平台接入适配层：HMAC SSO 免登骨架 + /api/agent/manifest 能力名片 + iframe embed 内嵌模式 (T50)',
+      '生产加固与双模开关：/api/health/ready 探针 + 登录防爆破 + 演示/生产运行期 UI 开关与摘录优化 (T47/T53/T54)'
+    ],
+    metrics: '测试基线冲至 327 项全绿 · V2.0.21 发版',
+    desc: '完成从独立应用到企业级智能体平台组件的全面演进，实现业务红线、法条与合同范本的零代码热扩展。'
+  },
+  {
     version: '未来规划 (W8+)',
-    date: '2026.10.22 及以后',
+    date: '下一阶段演进',
     title: 'MaaS 正式接入与多实例横向扩容',
     status: 'planned',
     highlights: [
-      'T43 公司 MaaS 网关正式 token 接入（链路已打通，切 default_env 即切换）',
-      'OA / 合同管理系统标准 REST API 集成',
+      'T43 公司 MaaS 网关正式 token 接入（链路已打通，待网关透传 reasoning_effort 后切 default_env）',
+      'OA / 合同管理系统标准 REST API 与 SSO 深度集成',
       '多实例横向扩容与跨实例 SSE 广播',
       '扫描件批注表格场景置信度增强与合同履约台账预警'
     ],
@@ -143,19 +158,19 @@ const NODES: TimelineNode[] = [
       <div class="arch-cards-grid">
         <div class="arch-mini-card">
           <div class="am-title">⑤ 展现与交付层</div>
-          <div class="am-desc">Vue 3 + Element Plus (9大模块) + Redline 气泡与 ReAct 思维链可视化交付。</div>
+          <div class="am-desc">Vue 3 + Element Plus (九大业务模块 + 改密与 embed 内嵌模式) + Redline 气泡与 ReAct 思维链可视化交付。</div>
         </div>
         <div class="arch-mini-card">
           <div class="am-title">④ 企业异步服务层</div>
-          <div class="am-desc">FastAPI + PostgreSQL 16 + Redis 队列与热点缓存 + TaskWorker 异步队列与 SSE 推送 (7表多租户)。</div>
+          <div class="am-desc">FastAPI + PostgreSQL 16 + Redis 队列与热点缓存 + SSO/bcrypt 鉴权 + SSE 推送 (7表多租户)。</div>
         </div>
         <div class="arch-mini-card">
           <div class="am-title">③ 混合智能体编排层</div>
-          <div class="am-desc">主干确定性工作流状态机 + max_steps=3 受控 ReAct 循环与防幻觉校验。</div>
+          <div class="am-desc">主干确定性工作流状态机 + 三档推理深度受控 ReAct 循环 + 90% 原文溯源防幻觉校验。</div>
         </div>
         <div class="arch-mini-card">
           <div class="am-title">② 确定性规则与知识基座</div>
-          <div class="am-desc">15条红线规则引擎 (0 Token) + 本地法务 RAG (民法典65条) + 标准模板 Diff。</div>
+          <div class="am-desc">15条内置红线 + 双模自定义红线 + 网页端法条库/自定义合同范本热管理与 BM25 检索。</div>
         </div>
       </div>
     </div>
