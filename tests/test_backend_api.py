@@ -892,3 +892,168 @@ def test_32_t55_rewrite_clause_empty_content_retries_and_succeeds(e2e_env, monke
     assert resp.status_code == 200
     assert len(fake_llm.calls) == 2
     assert "60日" in resp.json()["rewritten_clause"]
+
+
+# ---------------------------------------------------------------- 33~36. T56 审计日志 CSV 导出与报告中心批量打包 ZIP 测试
+def test_33_t56_audit_export_csv_rbac_non_admin_403_and_unauth_401(e2e_env):
+    """㉝ T56(a)：非管理员或未登录调用 GET /api/audit/export.csv 分别返回 403 / 401。"""
+    client = e2e_env["client"]
+    spec_token = _login_and_get_token(client, "specialist")
+
+    r_unauth = client.get("/api/audit/export.csv")
+    assert r_unauth.status_code == 401
+
+    r_forbidden = client.get(
+        "/api/audit/export.csv",
+        headers={"Authorization": f"Bearer {spec_token}"},
+    )
+    assert r_forbidden.status_code == 403
+
+
+def test_34_t56_audit_export_csv_filtered_bom_and_formula_injection_defense(e2e_env):
+    """㉞ T56(b)：带筛选条件导出审计 CSV -> 含 UTF-8 BOM 头、行数与造数一致、公式注入前置制表符。"""
+    import csv as std_csv
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+    legal_tid = e2e_env["legal_tenant_id"]
+    admin_token = _login_and_get_token(client, "admin")
+
+    with SessionLocal() as session:
+        session.add(
+            AuditLog(
+                user_name="admin",
+                role="admin",
+                tenant_id=legal_tid,
+                action="t56_custom_export",
+                target="task:101",
+                detail="正常审计详情记录",
+            )
+        )
+        session.add(
+            AuditLog(
+                user_name="admin",
+                role="admin",
+                tenant_id=legal_tid,
+                action="t56_custom_export",
+                target="=SUM(1,2)",
+                detail="@cmd|'/c calc'!A0",
+            )
+        )
+        session.add(
+            AuditLog(
+                user_name="specialist",
+                role="specialist",
+                tenant_id=legal_tid,
+                action="t56_other_action",
+                target="task:102",
+                detail="不应被过滤命中",
+            )
+        )
+        session.commit()
+
+    resp = client.get(
+        "/api/audit/export.csv",
+        params={"action": "t56_custom_export", "user_name": "admin"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.content.startswith(b"\xef\xbb\xbf")
+    assert "attachment" in resp.headers.get("content-disposition", "")
+
+    text_content = resp.content.decode("utf-8-sig")
+    rows = list(std_csv.reader(io.StringIO(text_content)))
+    assert rows[0] == ["ID", "时间", "用户", "角色", "租户", "动作", "目标", "详情"]
+    assert len(rows) == 3
+    # id 倒序：最新插入的公式注入测试行在 rows[1]
+    assert rows[1][6].startswith("\t=SUM(1,2)")
+    assert rows[1][7].startswith("\t@cmd")
+    assert rows[2][7] == "正常审计详情记录"
+
+
+def test_35_t56_reports_export_zip_packs_multiple_files_with_utf8_names(e2e_env):
+    """㉟ T56(c)：POST /api/reports/export-zip 正常打包多份审查报告并校验 zip 内中文文件名。"""
+    from backend.models import ReviewTask
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+    legal_tid = e2e_env["legal_tenant_id"]
+    spec_token = _login_and_get_token(client, "specialist")
+
+    with SessionLocal() as session:
+        legal_tasks = (
+            session.query(ReviewTask)
+            .filter_by(tenant_id=legal_tid, status="done")
+            .order_by(ReviewTask.id.asc())
+            .all()
+        )
+        assert len(legal_tasks) >= 2
+        target_ids = [legal_tasks[0].id, legal_tasks[1].id]
+
+    resp = client.post(
+        "/api/reports/export-zip",
+        json={"task_ids": target_ids},
+        headers={"Authorization": f"Bearer {spec_token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("content-type") == "application/zip"
+
+    with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
+        names = zf.namelist()
+        assert len(names) == 2
+        assert "审查报告_测试服务合同-含风险样本.docx" in names
+        assert "审查报告_NDA-01.docx" in names
+
+
+def test_36_t56_reports_export_zip_skips_unauthorized_or_missing_and_422_over_limit(e2e_env):
+    """㊱ T56(d)：越权/不存在的 task_id 自动跳过不中断；全无效返 404；数量超 50 返 422。"""
+    from backend.models import ReviewTask
+
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+    legal_tid = e2e_env["legal_tenant_id"]
+    spec_token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {spec_token}"}
+
+    with SessionLocal() as session:
+        own_task = (
+            session.query(ReviewTask)
+            .filter_by(tenant_id=legal_tid, status="done")
+            .first()
+        )
+        other_tenant_task = (
+            session.query(ReviewTask)
+            .filter(ReviewTask.tenant_id != legal_tid)
+            .first()
+        )
+        assert own_task is not None
+        assert other_tenant_task is not None
+        own_tid = own_task.id
+        other_tid = other_tenant_task.id
+
+    # 1. 混合有效 + 越权 + 不存在 task_id -> 仅打包有权限的有效报告
+    r_mixed = client.post(
+        "/api/reports/export-zip",
+        json={"task_ids": [own_tid, other_tid, 999999]},
+        headers=headers,
+    )
+    assert r_mixed.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r_mixed.content), "r") as zf:
+        assert len(zf.namelist()) == 1
+
+    # 2. 全部越权或不存在 -> 404 人话报错
+    r_all_invalid = client.post(
+        "/api/reports/export-zip",
+        json={"task_ids": [other_tid, 999999]},
+        headers=headers,
+    )
+    assert r_all_invalid.status_code == 404
+
+    # 3. 数量超过 50 上限 -> 422
+    r_over_limit = client.post(
+        "/api/reports/export-zip",
+        json={"task_ids": list(range(1, 52))},
+        headers=headers,
+    )
+    assert r_over_limit.status_code == 422
+

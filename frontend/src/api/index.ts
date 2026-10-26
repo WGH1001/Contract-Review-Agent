@@ -143,6 +143,23 @@ export const reportsApi = {
       throw new Error(detail)
     }
   },
+  /** T56 批量打包下载审查报告 ZIP */
+  async downloadBatchZip(taskIds: number[]): Promise<string> {
+    try {
+      const response = await http.post<Blob>(
+        '/reports/export-zip',
+        { task_ids: taskIds },
+        { responseType: 'blob' },
+      )
+      const cd = response.headers['content-disposition'] as string | undefined
+      const filename = parseContentDisposition(cd, '审查报告批量打包.zip')
+      downloadBlob(response.data, filename)
+      return filename
+    } catch (err: unknown) {
+      const detail = await extractBlobErrorDetail(err, '批量打包下载审查报告失败')
+      throw new Error(detail)
+    }
+  },
 }
 
 export const qaApi = {
@@ -169,6 +186,28 @@ export const auditApi = {
     page_size?: number
   }): Promise<AuditLogListResponse> {
     return get<AuditLogListResponse>('/audit/logs', { params })
+  },
+  /** T56 导出安全审计合规日志 CSV（带当前筛选条件，utf-8-sig BOM 供 Excel 直开） */
+  async exportCsv(params?: {
+    user_name?: string
+    action?: string
+    tenant_id?: number
+    date_from?: string
+    date_to?: string
+  }): Promise<string> {
+    try {
+      const response = await http.get<Blob>('/audit/export.csv', {
+        params,
+        responseType: 'blob',
+      })
+      const cd = response.headers['content-disposition'] as string | undefined
+      const filename = parseContentDisposition(cd, '审计日志.csv')
+      downloadBlob(response.data, filename)
+      return filename
+    } catch (err: unknown) {
+      const detail = await extractBlobErrorDetail(err, '导出安全审计日志 CSV 失败')
+      throw new Error(detail)
+    }
   },
 }
 

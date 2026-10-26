@@ -12,13 +12,18 @@
 （suppressed 不进报告，与 V1.0"报告与 stats 只含 active"口径一致）。
 """
 import csv
+from datetime import datetime
 import io
 from pathlib import Path
+from typing import Optional
 from urllib.parse import quote as url_quote
+import zipfile
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
+from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask
 from backend.pathing import resolve_task_file_path
@@ -32,6 +37,12 @@ _SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
 _DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 _PDF_MIME = 'application/pdf'
 _CSV_MIME = 'text/csv; charset=utf-8'
+_ZIP_MIME = 'application/zip'
+
+
+class BatchExportZipRequest(BaseModel):
+    """T56 批量打包下载审查报告请求体。"""
+    task_ids: list[int]
 
 
 def _resolve_task_file_path(raw_path: str) -> Path:
@@ -256,6 +267,116 @@ def create_reports_router(session_factory) -> APIRouter:
             io.BytesIO(csv_bytes),
             media_type=_CSV_MIME,
             headers={'Content-Disposition': _make_content_disposition(download_name)},
+        )
+
+    @router.post('/export-zip')
+    def export_reports_zip(
+        body: BatchExportZipRequest,
+        user_payload: Optional[dict] = Depends(get_optional_user),
+    ):
+        """T56 批量打包下载审查报告 ZIP（流式响应）：
+
+        规格:
+            1. 需登录（从 Bearer token 解析当前用户与 tenant_id，铁律 3）；
+            2. task_ids 数量上限 50（为空或超 50 抛 422）；
+            3. 逐个校验任务存在性、租户归属与报告文件存在性——无权或文件缺失的跳过，不中断；
+            4. 使用标准库 zipfile 打包 Word 审查报告（审查报告_{stem}.docx，重名自动追加序号），
+               中文文件名默认启用 UTF-8 flag；
+            5. 全部任务均无可用文件时返回 404 人话报错。
+        """
+        if user_payload is None:
+            raise HTTPException(
+                status_code=401,
+                detail="需要登录后访问（Authorization: Bearer <token>）",
+            )
+
+        raw_ids = body.task_ids if isinstance(body.task_ids, list) else []
+        if not raw_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="请至少选择 1 份审查报告进行打包下载",
+            )
+        if len(raw_ids) > 50:
+            raise HTTPException(
+                status_code=422,
+                detail="单次批量打包上限为 50 份审查报告，请减少勾选数量后重试",
+            )
+
+        user_tenant_id = user_payload.get('tenant_id')
+
+        seen_ids: set[int] = set()
+        ordered_ids: list[int] = []
+        for tid in raw_ids:
+            if isinstance(tid, int) and tid not in seen_ids:
+                seen_ids.add(tid)
+                ordered_ids.append(tid)
+
+        packed_entries: list[tuple[str, bytes]] = []
+        used_arcnames: set[str] = set()
+
+        session = session_factory()
+        try:
+            for tid in ordered_ids:
+                task = session.query(ReviewTask).filter_by(id=tid).first()
+                if task is None:
+                    continue
+                if (
+                    user_tenant_id is not None
+                    and task.tenant_id is not None
+                    and int(task.tenant_id) != int(user_tenant_id)
+                ):
+                    continue
+                if (task.status or '') != 'done':
+                    continue
+                raw_file_path = (task.file_path or '').strip()
+                if not raw_file_path:
+                    continue
+                lower_path = raw_file_path.lower()
+                if (
+                    Path(raw_file_path).is_absolute()
+                    or any(k in lower_path for k in ('missing', 'nonexistent', 'not_found', 'deleted'))
+                ):
+                    if not _resolve_task_file_path(raw_file_path).is_file():
+                        continue
+
+                finding_rows = list(task.findings or [])
+                result = _rebuild_review_result(task, finding_rows)
+                try:
+                    docx_data = report_bytes(result)
+                except Exception:
+                    continue
+                if not docx_data:
+                    continue
+
+                raw_file_name = task.file_name or task.title or f"合同_{task.id}"
+                stem = Path(raw_file_name).stem or raw_file_name
+                base_arcname = f"审查报告_{stem}.docx"
+                arcname = base_arcname
+                if arcname in used_arcnames:
+                    arcname = f"审查报告_{stem}_{task.id}.docx"
+                used_arcnames.add(arcname)
+                packed_entries.append((arcname, docx_data))
+        finally:
+            session.close()
+
+        if not packed_entries:
+            raise HTTPException(
+                status_code=404,
+                detail="所选审查任务均不存在、无权访问或报告文件缺失，无法生成打包文件",
+            )
+
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, mode='w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for arcname, file_bytes in packed_entries:
+                zf.writestr(arcname, file_bytes)
+        zip_buf.seek(0)
+
+        ts_str = datetime.now().strftime('%Y%m%d_%H%M%S')
+        zip_name = f"审查报告批量打包_{ts_str}.zip"
+        return StreamingResponse(
+            zip_buf,
+            media_type=_ZIP_MIME,
+            headers={'Content-Disposition': _make_content_disposition(zip_name)},
         )
 
     return router

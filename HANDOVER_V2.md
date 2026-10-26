@@ -6,8 +6,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.22**
-- 后端：**331 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.23**
+- 后端：**335 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
@@ -206,9 +206,13 @@ docker compose up -d --force-recreate app
    `docker compose up -d --force-recreate app`（登录页无演示卡片、
    /roadmap 拦截、bundle 零明文密码）。
 
-## 8. 任务卡存档（T40~T55 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
+## 8. 任务卡存档（T40~T56 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
-### T56 · 审计日志 CSV 导出 + 报告中心批量打包 ZIP（🔴 派发中 2026-10-26，实现 AI：Antigravity）
+### T56 · 审计日志 CSV 导出 + 报告中心批量打包 ZIP（✅ 已落地 2026-10-26，v2.0.23 发版，Antigravity 实现）
+
+> 验收：**335 项 pytest 全绿**（331+4 T56）+ build 零错误；四条硬约束全过；
+> 筛选维度实现方自选：既有 3 维 + date_from/date_to（闭区间兼容两种格式）；
+> 架构侧验收修 1 处：test_t53 版本断言钉死字面量→改纯统一性断言。
 
 > 目标：① AuditLogView 加「⬇ 导出 CSV」（带当前筛选，Excel 直开不乱码）；
 > ② ReportsView 加批量勾选 + 打包下载 ZIP。
@@ -440,7 +444,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ### 9.2 V2 当前基线
 
-- 后端 331 项 pytest；
+- 后端 335 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 三容器端到端约 1.5s；
@@ -452,7 +456,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**331 项 pytest 零回归**；
+1. 后端第一验收线：**335 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
@@ -488,6 +492,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 | v2.0.20 | 2026-10-23 | 生产级安全加固与运维基础（T53） |
 | v2.0.21 | 2026-10-26 | 演示/生产双模开关 + 摘录截断修复（T54） |
 | v2.0.22 | 2026-10-26 | 风险卡片 AI 一键重写示范条款（T55） |
+| v2.0.23 | 2026-10-26 | 审计 CSV 导出 + 报告批量 ZIP（T56） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 

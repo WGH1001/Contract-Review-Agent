@@ -40,7 +40,7 @@ def test_01_version_unified_and_health_schema_unchanged(t53_env):
     """① 三处版本号统一为单一常量；/api/health 既有键零改动（只增不改）。"""
     client = t53_env['client']
     h = client.get('/api/health').json()
-    assert h['version'] == APP_VERSION == '2.0.20'
+    assert h['version'] == APP_VERSION   # 统一性断言（版本字面量不钉死，随发版演进）
     assert set(h.keys()) >= {'status', 'service', 'version'}
     assert h['status'] == 'ok'
     m = client.get('/api/agent/manifest').json()

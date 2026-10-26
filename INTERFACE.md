@@ -289,6 +289,12 @@ create_knowledge_router(session_factory) -> APIRouter
     #   reload_statutes_cache() 同步热刷新 + AuditLog(action='knowledge_update')
 # GET /api/agent/manifest  T50：能力名片与健康探针（静态 JSON，零敏感
     #   信息——应用名/版本/status/capabilities/integration_modes/公开端点）
+# GET /api/audit/export.csv    T56：审计日志流式 CSV 导出（管理员）——
+    #   筛选复用 /logs 参数 + date_from/date_to（非法 422）；utf-8-sig BOM；
+    #   公式注入防护（=+-@ 开头前置制表符）；文件名带时间戳
+# POST /api/reports/export-zip T56：报告批量打包 ZIP（登录）——
+    #   body={task_ids: list[int]}，上限 50（422）；逐个校验租户/存在性，
+    #   缺失跳过；zipfile 标准库零依赖；全部无效 404
 # POST /api/qa/rewrite-clause  T55：风险卡片 AI 重写示范条款（登录）——
     #   body={clause_no,rule_name,suggestion,clause_text,our_side?,task_id?}
     #   clause_text<=8000/suggestion<=1000 超限 422；get_llm_client 与问答

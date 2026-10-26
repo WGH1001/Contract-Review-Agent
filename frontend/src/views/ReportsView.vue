@@ -16,6 +16,9 @@ const doneTasks = ref<TaskOut[]>([])
 
 // 异步下载 loading 字典映射：{ [taskId_type]: boolean }
 const actionLoadingMap = ref<Record<string, boolean>>({})
+const selectedTaskIds = ref<number[]>([])
+const batchZipLoading = ref<boolean>(false)
+const MAX_BATCH_ZIP_COUNT = 50
 
 const filteredTasks = computed<TaskOut[]>(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -104,6 +107,33 @@ async function handleDownloadCsv(task: TaskOut): Promise<void> {
   }
 }
 
+function handleSelectionChange(rows: TaskOut[]): void {
+  if (rows.length > MAX_BATCH_ZIP_COUNT) {
+    ElMessage.warning(`单次最多支持勾选 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`)
+    selectedTaskIds.value = rows.slice(0, MAX_BATCH_ZIP_COUNT).map((r) => r.id)
+    return
+  }
+  selectedTaskIds.value = rows.map((r) => r.id)
+}
+
+async function handleBatchDownloadZip(): Promise<void> {
+  if (selectedTaskIds.value.length === 0 || batchZipLoading.value) return
+  let targetIds = [...selectedTaskIds.value]
+  if (targetIds.length > MAX_BATCH_ZIP_COUNT) {
+    ElMessage.warning(`单次最多支持打包 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`)
+    targetIds = targetIds.slice(0, MAX_BATCH_ZIP_COUNT)
+  }
+  batchZipLoading.value = true
+  try {
+    const fn = await reportsApi.downloadBatchZip(targetIds)
+    ElMessage.success(`已成功打包下载 ${targetIds.length} 份审查报告：${fn}`)
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '批量打包下载审查报告失败')
+  } finally {
+    batchZipLoading.value = false
+  }
+}
+
 onMounted(() => {
   fetchDoneTasks()
 })
@@ -150,6 +180,15 @@ onMounted(() => {
         style="flex: 1; min-width: 240px"
       />
 
+      <el-button
+        type="primary"
+        :disabled="selectedTaskIds.length === 0"
+        :loading="batchZipLoading"
+        @click="handleBatchDownloadZip"
+      >
+        📦 打包下载{{ selectedTaskIds.length > 0 ? ` (${selectedTaskIds.length})` : '' }}
+      </el-button>
+
       <el-button :loading="loading" @click="fetchDoneTasks">🔄 刷新列表</el-button>
     </div>
 
@@ -167,8 +206,95 @@ onMounted(() => {
       </el-empty>
     </div>
 
-    <!-- 报告卡片矩阵 (Reports Grid) -->
-    <div v-else class="reports-grid">
+    <!-- 批量勾选列表与报告卡片矩阵 -->
+    <template v-else>
+      <div class="cra-card reports-table-card">
+        <el-table
+          :data="filteredTasks"
+          row-key="id"
+          stripe
+          style="width: 100%"
+          @selection-change="handleSelectionChange"
+        >
+          <el-table-column type="selection" width="48" />
+
+          <el-table-column prop="id" label="ID" width="76">
+            <template #default="{ row }">
+              <span class="mono-id">#{{ row.id }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="合同名称 / 源文件" min-width="240">
+            <template #default="{ row }">
+              <div class="rcard-title" @click="router.push(`/tasks/${row.id}`)">
+                {{ row.title || row.file_name }}
+              </div>
+              <div class="rcard-subtitle">{{ row.file_name }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="所属部门" width="120">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="审查模式" width="110">
+            <template #default="{ row }">
+              <span class="mode-badge" :class="row.mode">
+                {{ row.mode === 'llm' ? '规则 + AI' : '纯规则' }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="风险分布" width="210">
+            <template #default="{ row }">
+              <div class="table-risks">
+                <span class="tag-pill high">{{ row.high_count }} 高危</span>
+                <span class="tag-pill medium">{{ row.medium_count }} 中危</span>
+                <span class="tag-pill low">{{ row.low_count }} 低危</span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="单份导出" min-width="280">
+            <template #default="{ row }">
+              <div class="table-actions">
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="Boolean(actionLoadingMap[`${row.id}_docx`])"
+                  @click="handleDownloadDocx(row)"
+                >
+                  ⬇ 报告(.docx)
+                </el-button>
+                <el-button
+                  size="small"
+                  color="#7c3aed"
+                  plain
+                  :loading="Boolean(actionLoadingMap[`${row.id}_redline`])"
+                  @click="handleDownloadRedline(row)"
+                >
+                  📝 Redline
+                </el-button>
+                <el-button
+                  size="small"
+                  type="success"
+                  plain
+                  :loading="Boolean(actionLoadingMap[`${row.id}_csv`])"
+                  @click="handleDownloadCsv(row)"
+                >
+                  📊 CSV
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <!-- 报告卡片矩阵 (Reports Grid) -->
+      <div class="reports-grid">
       <div v-for="task in filteredTasks" :key="task.id" class="cra-card report-card-item">
         <div class="rcard-hd">
           <span class="mono-id">#{{ task.id }}</span>
@@ -222,7 +348,8 @@ onMounted(() => {
           </el-button>
         </div>
       </div>
-    </div>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -377,6 +504,28 @@ onMounted(() => {
 
 .rcard-actions :deep(.el-button) {
   flex: 1;
+  margin-left: 0 !important;
+}
+
+.reports-table-card {
+  padding: 10px 18px 18px;
+}
+
+.table-risks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.table-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.table-actions :deep(.el-button) {
   margin-left: 0 !important;
 }
 </style>

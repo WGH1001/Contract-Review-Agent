@@ -12,12 +12,15 @@ const authStore = useAuthStore()
 const userNameFilter = ref<string>('')
 const actionFilter = ref<string>('')
 const tenantIdFilter = ref<number | null>(null)
+const dateFromFilter = ref<string>('')
+const dateToFilter = ref<string>('')
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(20)
 
 const total = ref<number>(0)
 const logs = ref<TaskQARecord[] | AuditLogOut[]>([])
 const loading = ref<boolean>(false)
+const exportLoading = ref<boolean>(false)
 
 interface TaskQARecord {
   id: number
@@ -80,6 +83,25 @@ async function fetchAuditLogs(): Promise<void> {
 function handleSearch(): void {
   currentPage.value = 1
   fetchAuditLogs()
+}
+
+async function handleExportCsv(): Promise<void> {
+  if (!authStore.isAdmin || exportLoading.value) return
+  exportLoading.value = true
+  try {
+    const filename = await auditApi.exportCsv({
+      user_name: userNameFilter.value.trim() || undefined,
+      action: actionFilter.value.trim() || undefined,
+      tenant_id: tenantIdFilter.value != null ? tenantIdFilter.value : undefined,
+      date_from: dateFromFilter.value.trim() || undefined,
+      date_to: dateToFilter.value.trim() || undefined,
+    })
+    ElMessage.success(`已导出安全审计日志：${filename}`)
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '导出安全审计日志 CSV 失败')
+  } finally {
+    exportLoading.value = false
+  }
 }
 
 function handlePageChange(page: number): void {
@@ -171,8 +193,32 @@ onMounted(() => {
           />
         </el-select>
 
+        <el-input
+          v-model="dateFromFilter"
+          type="date"
+          placeholder="起始日期"
+          clearable
+          style="width: 155px"
+        />
+
+        <el-input
+          v-model="dateToFilter"
+          type="date"
+          placeholder="结束日期"
+          clearable
+          style="width: 155px"
+        />
+
         <el-button type="primary" @click="handleSearch">搜索日志</el-button>
         <el-button :loading="loading" @click="fetchAuditLogs">🔄 刷新</el-button>
+        <el-button
+          type="success"
+          plain
+          :loading="exportLoading"
+          @click="handleExportCsv"
+        >
+          ⬇ 导出 CSV
+        </el-button>
       </div>
 
       <!-- 日志表格卡片 -->
