@@ -289,6 +289,10 @@ create_knowledge_router(session_factory) -> APIRouter
     #   reload_statutes_cache() 同步热刷新 + AuditLog(action='knowledge_update')
 # GET /api/agent/manifest  T50：能力名片与健康探针（静态 JSON，零敏感
     #   信息——应用名/版本/status/capabilities/integration_modes/公开端点）
+# GET /api/config/ui       T54：公开运行期 UI 双模开关（无需登录）——
+    #   {show_demo_login, show_roadmap, demo_accounts}；SHOW_DEMO_LOGIN /
+    #   SHOW_ROADMAP 环境变量缺省 true；关闭时 demo_accounts=[]（前端
+    #   bundle 零明文密码）
 # main.py 审计 middleware（已写死）：POST/PUT/DELETE /api/* 自动留痕
 #   （token 解析身份，无则 anonymous；login 路径除外），失败静默。
 

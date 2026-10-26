@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配，T53 生产加固）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配，T53 生产加固，T54 演示/生产双模开关）。
 
 职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管；
 T53 增量：版本单一源、/api/health/ready 深度探针、X-Request-ID 与安全响应头中间件、
-ENABLE_API_DOCS 文档开关、manifest 版本与文档状态联动。
+ENABLE_API_DOCS 文档开关、manifest 版本与文档状态联动；
+T54 增量：GET /api/config/ui 公开运行期 UI 配置端点（SHOW_DEMO_LOGIN / SHOW_ROADMAP 双模开关 + 演示账号下发）。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
 便于 TestClient 注入 tmp 隔离库；模块级 app = create_app() 供 uvicorn 生产。
 """
@@ -36,6 +37,34 @@ _CORS_ORIGINS = [
 # 禁止被 SPA 兜底吞掉的后端保留路径前缀/名称
 _RESERVED_PREFIXES = ('api/', 'docs/', 'redoc/')
 _RESERVED_EXACT = {'api', 'docs', 'redoc', 'openapi.json'}
+
+# T54 演示快捷填入账号（仅当 SHOW_DEMO_LOGIN 开启时由 GET /api/config/ui 动态下发，消除前端 JS bundle 明文密码）
+_DEMO_ACCOUNTS_UI = (
+    {
+        'key': 'specialist',
+        'icon': '🧑‍💼',
+        'title': '法务专员',
+        'username': 'specialist',
+        'password': '123456',
+        'desc': '提交审查 · Redline批注导出 · 标记误报',
+    },
+    {
+        'key': 'admin',
+        'icon': '🛡️',
+        'title': '系统管理员',
+        'username': 'admin',
+        'password': 'admin123',
+        'desc': '全部权限 + 部门红线配置 + 审计日志',
+    },
+)
+
+
+def _env_flag_enabled(env_name: str, default: bool = True) -> bool:
+    """T54 解析运行期布尔开关环境变量：缺省或空白返回 default(True)；0/false/no/off 返回 False。"""
+    raw = os.environ.get(env_name, '').strip().lower()
+    if not raw:
+        return default
+    return raw not in ('0', 'false', 'no', 'off')
 
 
 def create_app(session_factory=None, worker: TaskWorker = None,
@@ -238,6 +267,22 @@ def create_app(session_factory=None, worker: TaskWorker = None,
                 'sso': '/api/auth/sso',
                 'docs': '/docs' if _enable_docs else None,
             },
+        }
+
+    @app.get('/api/config/ui')
+    def get_ui_config():
+        """T54 公开运行期 UI 双模开关配置端点（无需登录，供前端登录门与侧栏初始化拉取）：
+
+        - show_demo_login：由环境变量 SHOW_DEMO_LOGIN 控制（缺省 True）；
+        - show_roadmap：由环境变量 SHOW_ROADMAP 控制（缺省 True）；
+        - demo_accounts：仅当 show_demo_login=True 时下发演示账号卡片数据，False 时返回 []。
+        """
+        show_demo_login = _env_flag_enabled('SHOW_DEMO_LOGIN', default=True)
+        show_roadmap = _env_flag_enabled('SHOW_ROADMAP', default=True)
+        return {
+            'show_demo_login': show_demo_login,
+            'show_roadmap': show_roadmap,
+            'demo_accounts': [dict(item) for item in _DEMO_ACCOUNTS_UI] if show_demo_login else [],
         }
 
     # T33 单端口静态托管：仅当 DIST_DIR/index.html 存在时启用（必须在所有 /api 路由之后注册）

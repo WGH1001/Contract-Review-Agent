@@ -25,6 +25,37 @@ const SEVERITY_ZH: Record<SeverityLevel, string> = {
 }
 
 /**
+ * T54 摘录窗口尾部半句/跨款截断观感修复：
+ * 规则引擎固定 ±25 字上下文窗口可能把下一款开头（如真实-01 第十二条末的 "3、诉"）或半句残尾带入 quote。
+ * 此函数按整句/整款边界剥离尾部跨款编号残片并显式补齐 "…" 省略号，避免视觉上像切错条款。
+ */
+function formatQuoteExcerpt(rawQuote?: string | null): string {
+  let s = (rawQuote || '').trim()
+  if (!s) return ''
+  const orig = s
+
+  // 1. 若摘录尾部（前文已有至少 6 字）出现下一款/下一条的编号起头残片（如 "3、诉"、"\n3、诉"、"（三）争"、"第十三条 违"），裁掉尾部残片
+  s = s
+    .replace(
+      /^([\s\S]{6,}?)(?:[\r\n]+|\s+|[。！？；，,：:])?\s*(?:(?:[0-9]{1,2}|[一二三四五六七八九十]{1,3}|[（(][0-9一二三四五六七八九十]{1,3}[)）])[、.．]|第[零一二三四五六七八九十百0-9]{1,5}[条章节])\s*[^。！？；\r\n]{0,8}$/,
+      '$1',
+    )
+    .trim()
+
+  // 2. 若包含完整句号/分号（前文至少 6 字），且句末标点之后仅剩极短的半句残尾（1~6 字且无完结标点），按整句边界截断
+  const sentMatch = s.match(/^([\s\S]{6,}[。！？；])\s*([^。！？；\r\n]{1,6})$/)
+  if (sentMatch && sentMatch[1]) {
+    s = sentMatch[1].trim()
+  }
+
+  // 3. 若尾部被裁切或未以完结标点/空白占位符收尾，显式补齐 "…" 省略号
+  if (!/[。！？；…”」》）)_＿】]$/.test(s) || (s !== orig && !s.endsWith('…'))) {
+    s = `${s}…`
+  }
+  return s
+}
+
+/**
  * 若父组件传入了 clauses 数组则直接使用；否则根据 findings 按条款聚合构建可溯源原文块，
  * 确保每条 finding.quote 均能在对应条款块中以 <mark> 精确标红并挂载 Redline 批注气泡。
  */
@@ -49,8 +80,9 @@ const normalizedClauses = computed<ClauseBlock[]>(() => {
     if (f.category) {
       entry.categories.add(f.category)
     }
-    if (f.quote && f.quote.trim() && !entry.quotes.includes(f.quote.trim())) {
-      entry.quotes.push(f.quote.trim())
+    const displayQuote = formatQuoteExcerpt(f.quote)
+    if (displayQuote && !entry.quotes.includes(displayQuote)) {
+      entry.quotes.push(displayQuote)
     }
   }
 
@@ -110,17 +142,21 @@ function renderHighlightedClauseText(clause: ClauseBlock): string {
   const clauseFindings = getFindingsForClause(clause.clause_no)
   const quotes = clauseFindings
     .map((f) => ({
-      quote: (f.quote || '').trim(),
+      rawQuote: (f.quote || '').trim(),
+      formattedQuote: formatQuoteExcerpt(f.quote),
       suppressed: f.status === 'suppressed',
     }))
-    .filter((q) => q.quote.length > 0)
-    .sort((a, b) => b.quote.length - a.quote.length)
+    .filter((q) => q.rawQuote.length > 0)
+    .sort((a, b) => b.rawQuote.length - a.rawQuote.length)
 
   for (const item of quotes) {
-    const escapedQuote = escapeHtml(item.quote)
-    if (escapedQuote && html.includes(escapedQuote)) {
-      const markCls = item.suppressed ? 'hl-quote suppressed-mark' : 'hl-quote'
-      html = html.split(escapedQuote).join(`<mark class="${markCls}">${escapedQuote}</mark>`)
+    const markCls = item.suppressed ? 'hl-quote suppressed-mark' : 'hl-quote'
+    const escapedFormatted = escapeHtml(item.formattedQuote)
+    const escapedRaw = escapeHtml(item.rawQuote)
+    if (escapedFormatted && html.includes(escapedFormatted)) {
+      html = html.split(escapedFormatted).join(`<mark class="${markCls}">${escapedFormatted}</mark>`)
+    } else if (escapedRaw && html.includes(escapedRaw)) {
+      html = html.split(escapedRaw).join(`<mark class="${markCls}">${escapedRaw}</mark>`)
     }
   }
   return html

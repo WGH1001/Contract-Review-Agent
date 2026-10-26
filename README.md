@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.20 · 321 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
+**V2.0.21 · 327 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
 
 ---
 
@@ -77,7 +77,7 @@ python -m uvicorn backend.main:app --port 8000
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 321 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 327 项测试全绿
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 
@@ -112,6 +112,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 - ✅ **T50** 公司智能体平台接入适配层（SSO 骨架 / manifest / embed）— v2.0.18
 - ✅ **T52** 标准合同模板自定义上传与动态类型扩展（范本解析 / 内置保护 / diff 降级）— v2.0.19
 - ✅ **T53** 生产级安全加固（版本单一源 / 就绪探针 / X-Request-ID 与安全响应头 / 文档开关 / PG 回环与账密变量化 / 登录防爆破锁定 / 运维维护脚本）— v2.0.20
+- ✅ **T54** 上线交付清理与演示/生产双模开关（运行期 UI 配置下发）— v2.0.21
 
 ## 🤝 协作模式
 

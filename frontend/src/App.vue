@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -73,6 +73,20 @@ function handleUserCommand(cmd: string): void {
     router.push('/login')
   }
 }
+
+// T54：若用户从地址栏直访 /roadmap，当 /api/config/ui 异步返回 show_roadmap=false 时立即重定向 /dashboard
+watch(
+  () => [route.path, appStore.uiFlags.show_roadmap] as const,
+  ([curPath, showRoadmap]) => {
+    if (curPath === '/roadmap' && !showRoadmap) {
+      router.replace('/dashboard')
+    }
+  },
+)
+
+onMounted(() => {
+  void appStore.fetchUiConfig()
+})
 </script>
 
 <template>
@@ -170,7 +184,8 @@ function handleUserCommand(cmd: string): void {
           </el-menu-item>
 
           <div class="menu-group-label">架构与合规治理</div>
-          <el-menu-item index="/roadmap">
+          <!-- T54：能力路线图菜单项按运行期开关 show_roadmap 动态显隐 -->
+          <el-menu-item v-if="appStore.uiFlags.show_roadmap" index="/roadmap">
             <span>🚀 能力路线与架构</span>
           </el-menu-item>
           <el-menu-item v-if="authStore.isAdmin" index="/audit">
@@ -182,8 +197,8 @@ function handleUserCommand(cmd: string): void {
         </el-menu>
 
         <div class="sidebar-footer">
-          <div><b>内核基线：</b>306+ passed 全绿</div>
-          <div><b>双路 RAG：</b>民法典 65 条 + 3 模板</div>
+          <div><b>内核基线：</b>321+ passed 全绿</div>
+          <div><b>双路 RAG：</b>民法典 65 条 + 动态模板</div>
           <div><b>Redline：</b>Word OOXML / PDF 高亮 / 扫描件夹心层</div>
           <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>
         </div>

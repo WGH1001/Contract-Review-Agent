@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 
 import LoginView from '@/views/LoginView.vue'
 import DashboardView from '@/views/DashboardView.vue'
@@ -93,6 +94,7 @@ const router = createRouter({
 
 router.beforeEach((to) => {
   const authStore = useAuthStore()
+  const appStore = useAppStore()
 
   // 0. T50：检测 URL 携带 sso_token 参数 → 校验并写入 authStore → 立即清除 URL 中的 sso_token 参数并跳 /dashboard；
   //    若 token 格式非法或已过期，则清除状态并走现有登录重定向链路。
@@ -124,6 +126,12 @@ router.beforeEach((to) => {
   // 3. 访问管理员专属路由（/audit 或 /knowledge）但角色非 admin → 拦截并重定向 /dashboard
   if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
     ElMessage.warning(`${to.meta.title || '该模块'}仅限系统管理员（admin）访问`)
+    return { path: '/dashboard' }
+  }
+
+  // 4. T54：访问 /roadmap 但运行期开关 show_roadmap=false → 拦截并重定向 /dashboard
+  //    （uiFlags 未加载完成时默认 show_roadmap=true 放行，异步返回 false 时由 App.vue watch 兜底重定向）
+  if (to.path === '/roadmap' && !appStore.uiFlags.show_roadmap) {
     return { path: '/dashboard' }
   }
 

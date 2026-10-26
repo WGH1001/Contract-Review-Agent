@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 // ElMessage 由 AutoImport 深路径自动注入（T28 规范：禁止根 barrel 导入）
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { type DemoAccountItem, useAppStore } from '@/stores/app'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const appStore = useAppStore()
 
 // T29 生产级表单：用户名 + 密码 + 部门 + 登录按钮；演示快捷填入卡片
 const username = ref<string>('')
@@ -16,27 +18,11 @@ const loading = ref<boolean>(false)
 // T47 首次使用改密提示状态（与登录后顶部 el-alert 联动）
 const showFirstUseAlert = ref<boolean>(false)
 
-/** 演示快捷填入账号（点击卡片填入表单，一键登录演示用） */
-const DEMO_ACCOUNTS = [
-  {
-    key: 'specialist',
-    icon: '🧑‍💼',
-    title: '法务专员',
-    username: 'specialist',
-    password: '123456',
-    desc: '提交审查 · Redline批注导出 · 标记误报',
-  },
-  {
-    key: 'admin',
-    icon: '🛡️',
-    title: '系统管理员',
-    username: 'admin',
-    password: 'admin123',
-    desc: '全部权限 + 部门红线配置 + 审计日志',
-  },
-] as const
+// T54：演示账号与显隐开关由后端 GET /api/config/ui 运行期下发（前端源码零明文密码）
+const showDemoLogin = computed<boolean>(() => appStore.uiFlags.show_demo_login)
+const demoAccounts = computed<DemoAccountItem[]>(() => appStore.uiFlags.demo_accounts || [])
 
-function fillDemo(account: (typeof DEMO_ACCOUNTS)[number]): void {
+function fillDemo(account: DemoAccountItem): void {
   username.value = account.username
   password.value = account.password
   ElMessage.info(`已填入「${account.title}」演示账号，点击下方按钮登录`)
@@ -76,6 +62,8 @@ async function handleLogin(): Promise<void> {
     const redirectPath = (route.query.redirect as string) || '/dashboard'
     if (redirectPath === '/audit' && userInfo.role !== 'admin') {
       await router.push('/dashboard')
+    } else if (redirectPath === '/roadmap' && !appStore.uiFlags.show_roadmap) {
+      await router.push('/dashboard')
     } else {
       await router.push(redirectPath)
     }
@@ -90,6 +78,10 @@ async function handleLogin(): Promise<void> {
     loading.value = false
   }
 }
+
+onMounted(() => {
+  void appStore.fetchUiConfig()
+})
 </script>
 
 <template>
@@ -122,7 +114,7 @@ async function handleLogin(): Promise<void> {
         v-model="username"
         class="form-input"
         size="large"
-        placeholder="用户名（specialist / admin）"
+        :placeholder="showDemoLogin ? '用户名（specialist / admin）' : '请输入用户名'"
         clearable
         @keyup.enter="handleLogin"
       />
@@ -154,19 +146,22 @@ async function handleLogin(): Promise<void> {
         {{ loading ? '正在进入系统…' : '登 录 →' }}
       </button>
 
-      <div class="sec-label">⚡ 演示快捷填入（点击自动填入账号密码）</div>
-      <div class="role-cards">
-        <div
-          v-for="account in DEMO_ACCOUNTS"
-          :key="account.key"
-          class="role-card"
-          @click="fillDemo(account)"
-        >
-          <div class="ri">{{ account.icon }}</div>
-          <div class="rt">{{ account.title }} ({{ account.username }} / {{ account.password }})</div>
-          <div class="rd">{{ account.desc }}</div>
+      <!-- T54：仅当后端配置 show_demo_login=true 时渲染演示快捷卡片 -->
+      <template v-if="showDemoLogin && demoAccounts.length > 0">
+        <div class="sec-label">⚡ 演示快捷填入（点击自动填入账号密码）</div>
+        <div class="role-cards">
+          <div
+            v-for="account in demoAccounts"
+            :key="account.key"
+            class="role-card"
+            @click="fillDemo(account)"
+          >
+            <div class="ri">{{ account.icon }}</div>
+            <div class="rt">{{ account.title }} ({{ account.username }} / {{ account.password }})</div>
+            <div class="rd">{{ account.desc }}</div>
+          </div>
         </div>
-      </div>
+      </template>
 
       <div class="login-hint">
         底层已接通 FastAPI 真实鉴权端点 <code>POST /api/auth/login</code> 与审计留痕
