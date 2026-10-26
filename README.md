@@ -73,6 +73,14 @@ python -m uvicorn backend.main:app --port 8000
 | `AUTH_SECRET` | HMAC 令牌签名密钥（生产必设；缺省仅 DEBUG 模式可用） |
 | `DATABASE_URL` | 数据库连接串（默认 SQLite；PG：postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review） |
 | `REDIS_URL` | Redis 连接串（三容器部署：redis://redis:6379/0；留空 = 进程内回退） |
+| `ENABLE_API_DOCS` | `0` 时关闭 `/docs`、`/redoc` 与 `openapi.json`；生产建议关闭 |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | PostgreSQL 容器账密；仅首次初始化数据卷时生效 |
+| `FRAME_ANCESTORS` | iframe 内嵌白名单，生成 `Content-Security-Policy: frame-ancestors` |
+| `SHOW_DEMO_LOGIN` | `0` 时隐藏登录页演示账号卡片，且接口不下发演示账号 |
+| `SHOW_ROADMAP` | `0` 时隐藏能力路线入口并拦截 `/roadmap` |
+
+修改 `SHOW_DEMO_LOGIN`、`SHOW_ROADMAP` 等运行期环境变量后，需要执行
+`docker compose up -d --force-recreate app`；仅执行 `restart` 不会重读 `.env`。
 
 ## 🧪 测试与质量
 
@@ -91,7 +99,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 |---|---|
 | `HANDOVER_V2.md` | **当前交接主文档**：版本、基线、当前待办、工程红线 |
 | `HANDOVER_V1_ARCHIVE.md` | V1 历史交接、实测数据与架构决策 |
-| `HANDOVER_V2_ARCHIVE.md` | V2 历史规划、v2.0.1~18 发版档案、旧任务卡与踩坑档案 |
+| `HANDOVER_V2_ARCHIVE.md` | V2 历史规划、v2.0.1~18 发版档案、旧任务卡与踩坑档案；v2.0.19+ 记录见当前主文档 |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
 | `docs/客户演示脚本.md` | 10 分钟七动线演示动线 + 话术 + 预案 |

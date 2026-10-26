@@ -95,7 +95,7 @@ docker compose up --build -d
 
 ## 后续迭代（v2.0.1 ~ v2.0.21）
 
-V2.0 首发后进入真实使用驱动的快速迭代，累计 20 个版本（详见
+V2.0 首发后进入真实使用驱动的快速迭代，累计 21 个版本（详见
 `HANDOVER_V2_ARCHIVE.md`「v2.0.1~v2.0.18 追加发版档案」与
 `HANDOVER_V2.md` 当前主文档），要点：
 
@@ -121,4 +121,7 @@ V2.0 首发后进入真实使用驱动的快速迭代，累计 20 个版本（�
   现代安全响应头 · API 文档生产开关（ENABLE_API_DOCS）· PostgreSQL 回环
   绑定与账密变量化 · 登录防爆破（连续 5 错锁定 5 分钟，Redis/内存双模）·
   运维维护脚本 scripts/maintenance.py
+- **演示/生产双模开关**（v2.0.21，T54）：`GET /api/config/ui` 运行期下发
+  UI 配置；生产可隐藏登录页演示卡片与能力路线页，且前端 bundle 不再包含
+  演示账号明文密码；切换需 `docker compose up -d --force-recreate app`
 - **基线**：240 → **327 项测试全绿**（V1.0 的 88 项全程零回归）
