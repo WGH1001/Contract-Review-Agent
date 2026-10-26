@@ -13,6 +13,7 @@ import RoadmapView from '@/views/RoadmapView.vue'
 import AuditLogView from '@/views/AuditLogView.vue'
 import ChangePasswordView from '@/views/ChangePasswordView.vue'
 import KnowledgeView from '@/views/KnowledgeView.vue'
+import ContractDiffView from '@/views/ContractDiffView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -42,6 +43,12 @@ const routes: RouteRecordRaw[] = [
     name: 'review-detail',
     component: ReviewDetailView,
     meta: { title: '审查详情与批注' },
+  },
+  {
+    path: '/diff',
+    name: 'contract-diff',
+    component: ContractDiffView,
+    meta: { title: '双版本合同比对' },
   },
   {
     path: '/qa',

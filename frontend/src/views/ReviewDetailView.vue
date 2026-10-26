@@ -422,6 +422,14 @@ onMounted(() => {
           >
             ⬇ CSV 明细
           </el-button>
+          <el-button
+            type="warning"
+            plain
+            :disabled="isRunningOrPending"
+            @click="router.push({ path: '/diff', query: { base_task_id: String(task.id) } })"
+          >
+            ⚖️ 比对修订稿
+          </el-button>
 
           <!-- ★ E1 右上常驻主按钮：针对本合同追问 AI 法务 -->
           <el-button

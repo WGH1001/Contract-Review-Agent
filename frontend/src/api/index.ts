@@ -27,6 +27,9 @@ import type {
   TemplateDetailResponse,
   TemplatesListResponse,
   TemplateUploadResponse,
+  ContractDiffResponse,
+  DiffAssessRequest,
+  DiffAssessResponse,
 } from './types'
 
 export const authApi = {
@@ -267,5 +270,19 @@ export const knowledgeApi = {
     return del<{ status: string; message: string; deleted_type?: string }>(
       `/knowledge/templates/${encodeURIComponent(templateKey)}`,
     )
+  },
+}
+
+/** T57 双版本合同比对与防暗改 API */
+export const diffApi = {
+  /** POST /api/diff/compare：确定性条款级对齐 + 暗改雷达 + 增量规则复审（0 Token） */
+  compare(formData: FormData): Promise<ContractDiffResponse> {
+    return post<ContractDiffResponse>('/diff/compare', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  /** POST /api/diff/assess：按需调用 LLM 评估变更条款利弊与回击话术 */
+  assess(payload: DiffAssessRequest): Promise<DiffAssessResponse> {
+    return post<DiffAssessResponse>('/diff/assess', payload)
   },
 }

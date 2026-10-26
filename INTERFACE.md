@@ -289,6 +289,15 @@ create_knowledge_router(session_factory) -> APIRouter
     #   reload_statutes_cache() 同步热刷新 + AuditLog(action='knowledge_update')
 # GET /api/agent/manifest  T50：能力名片与健康探针（静态 JSON，零敏感
     #   信息——应用名/版本/status/capabilities/integration_modes/公开端点）
+# POST /api/diff/compare      T57：双版本合同条款级比对（登录，0 Token）——
+    #   multipart 双源（base_task_id|base_file vs target_task_id|target_file），
+    #   全格式解析走 parse_document；临时文件 TemporaryDirectory 即用即毁；
+    #   10MB 上限 422；响应 {summary, items(diff_type/diff_ops/暗改雷达),
+    #   risk_delta(按对齐映射三态)}；审计 action='contract_diff'
+# POST /api/diff/assess       T57：变更条款 AI 利弊评估（登录，flash 档）——
+    #   body={changed_items≤15 条总字符≤6000, contract_type?}；
+    #   <clause_diff_sandbox> 定界防注入；响应逐条
+    #   {verdict: favorable|neutral|trap, 解析, 回击建议}；审计 diff_assess
 # GET /api/audit/export.csv    T56：审计日志流式 CSV 导出（管理员）——
     #   筛选复用 /logs 参数 + date_from/date_to（非法 422）；utf-8-sig BOM；
     #   公式注入防护（=+-@ 开头前置制表符）；文件名带时间戳

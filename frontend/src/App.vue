@@ -168,6 +168,9 @@ onMounted(() => {
           <el-menu-item :index="currentDetailMenuPath">
             <span>🔍 审查详情与批注</span>
           </el-menu-item>
+          <el-menu-item index="/diff">
+            <span>⚖️ 双版本比对</span>
+          </el-menu-item>
           <el-menu-item index="/qa">
             <span>💬 法务问答 (ReAct)</span>
           </el-menu-item>

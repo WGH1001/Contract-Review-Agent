@@ -363,3 +363,111 @@ export interface TemplateUploadResponse {
   total_chars: number
   preview_clauses: string[]
 }
+
+
+// ---------------------------------------------------------------------------
+// T57 双版本合同比对审查与谈判轮次防暗改引擎类型定义
+// ---------------------------------------------------------------------------
+
+export type ClauseDiffType =
+  | 'unchanged'
+  | 'renumbered'
+  | 'modified'
+  | 'split'
+  | 'merged'
+  | 'added'
+  | 'deleted'
+
+export interface DiffOpItem {
+  op: 'equal' | 'delete' | 'insert' | string
+  text: string
+}
+
+export interface ClauseDiffItem {
+  item_id: number
+  diff_type: ClauseDiffType
+  v1_clause_no: string | null
+  v2_clause_no: string | null
+  v1_title: string
+  v2_title: string
+  v1_text: string
+  v2_text: string
+  v1_indices: string[]
+  v2_indices: string[]
+  similarity: number
+  diff_ops: DiffOpItem[]
+  is_critical_change: boolean
+  critical_tags: string[]
+}
+
+export interface DiffSummaryOut {
+  total_v1_clauses: number
+  total_v2_clauses: number
+  total_items: number
+  overall_similarity: number
+  unchanged_count: number
+  renumbered_count: number
+  modified_count: number
+  split_count: number
+  merged_count: number
+  added_count: number
+  deleted_count: number
+  critical_change_count: number
+}
+
+export interface RiskDeltaItemOut {
+  status: 'resolved' | 'persisted' | 'new' | string
+  rule_id: string
+  rule_name: string
+  risk_level: string
+  v1_clause_no: string | null
+  v2_clause_no: string | null
+  quote: string
+  reason: string
+  suggestion: string
+}
+
+export interface RiskDeltaOut {
+  resolved_count: number
+  persisted_count: number
+  new_count: number
+  resolved: RiskDeltaItemOut[]
+  persisted: RiskDeltaItemOut[]
+  new: RiskDeltaItemOut[]
+}
+
+export interface ContractDiffResponse {
+  base_label: string
+  target_label: string
+  summary: DiffSummaryOut
+  items: ClauseDiffItem[]
+  risk_delta: RiskDeltaOut | null
+}
+
+export interface DiffAssessItemInput {
+  item_id: number
+  diff_type: string
+  v1_clause_no?: string | null
+  v2_clause_no?: string | null
+  v1_text: string
+  v2_text: string
+  critical_tags: string[]
+}
+
+export interface DiffAssessRequest {
+  changed_items: DiffAssessItemInput[]
+  contract_type?: string
+  our_side?: string
+}
+
+export interface DiffAssessResultItem {
+  item_id: number
+  clause_label: string
+  rating: 'favorable' | 'neutral' | 'trap' | string
+  analysis: string
+  counter_proposal: string
+}
+
+export interface DiffAssessResponse {
+  assessments: DiffAssessResultItem[]
+}

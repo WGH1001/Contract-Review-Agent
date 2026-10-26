@@ -6,8 +6,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.24**
-- 后端：**336 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.25**
+- 后端：**345 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
@@ -208,7 +208,16 @@ docker compose up -d --force-recreate app
 
 ## 8. 任务卡存档（T40~T56 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
-### T57 · 双版本合同比对审查与谈判轮次防暗改引擎（🟡 已立项待派发 2026-10-26；规划=网页版 Gemini，架构侧评审补强 10 处，实现=Antigravity）
+### T57 · 双版本合同比对审查与谈判轮次防暗改引擎（✅ 已落地 2026-10-26，v2.0.25 发版；规划=Gemini，实现=Antigravity）
+
+> 验收：**345 项 pytest 全绿**（336+9 T57）+ build 零错误 + 真实语料冒烟通过
+> （插入顺延零误报洪水 / 暗改雷达命中 / 新增条款期限口径捕获）。架构侧验收
+> 修正 6 处（历史最高）：diff.py 幽灵依赖 get_current_user（不存在，致 15
+> 测试模块收集失败）→ get_optional_user+显式 401；前端幽灵方法
+> qaApi.rewriteClause → post 助手直调；appStore.currentTenantId →
+> authStore.tenantId；测试 fixture reset_worker 误传参 → TaskWorker 直构；
+> Finding 字段名 risk_level/reason → severity/message（凭记忆猜字段的
+> 铁律案例再+1）；登录响应键 access_token → token。
 
 > 工作流：Gemini 出规划 → 架构侧评审补强 → Antigravity 实现 → 架构侧验收。
 > 核心：新建 core/contract_diff.py 纯确定性条款对齐引擎（0 Token）+
@@ -466,7 +475,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ### 9.2 V2 当前基线
 
-- 后端 336 项 pytest；
+- 后端 345 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 三容器端到端约 1.5s；
@@ -478,7 +487,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**336 项 pytest 零回归**；
+1. 后端第一验收线：**345 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
@@ -516,6 +525,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 | v2.0.22 | 2026-10-26 | 风险卡片 AI 一键重写示范条款（T55） |
 | v2.0.23 | 2026-10-26 | 审计 CSV 导出 + 报告批量 ZIP（T56） |
 | v2.0.24 | 2026-10-26 | 全格式上传（图片 OCR）+ ZIP 三格式多选 + 界面适配 |
+| v2.0.25 | 2026-10-26 | 双版本合同比对与防暗改引擎（T57） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 

@@ -219,3 +219,111 @@ class QaSessionMetaOut(BaseModel):
 class QaSessionDetailOut(QaSessionMetaOut):
     """会话详情（含完整 messages）。"""
     messages: list = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# T57 双版本合同比对审查与谈判轮次防暗改引擎契约
+# ---------------------------------------------------------------------------
+
+class DiffOpItem(BaseModel):
+    """字符级 diff 单片段（equal | delete | insert）。"""
+    op: str
+    text: str
+
+
+class ClauseDiffItem(BaseModel):
+    """单条对齐后的条款比对项。"""
+    item_id: int
+    diff_type: str  # unchanged | renumbered | modified | split | merged | added | deleted
+    v1_clause_no: Optional[str] = None
+    v2_clause_no: Optional[str] = None
+    v1_title: str = ''
+    v2_title: str = ''
+    v1_text: str = ''
+    v2_text: str = ''
+    v1_indices: list[str] = Field(default_factory=list)
+    v2_indices: list[str] = Field(default_factory=list)
+    similarity: float = 0.0
+    diff_ops: list[DiffOpItem] = Field(default_factory=list)
+    is_critical_change: bool = False
+    critical_tags: list[str] = Field(default_factory=list)
+
+
+class DiffSummaryOut(BaseModel):
+    """双版本比对汇总统计指标。"""
+    total_v1_clauses: int = 0
+    total_v2_clauses: int = 0
+    total_items: int = 0
+    overall_similarity: float = 0.0
+    unchanged_count: int = 0
+    renumbered_count: int = 0
+    modified_count: int = 0
+    split_count: int = 0
+    merged_count: int = 0
+    added_count: int = 0
+    deleted_count: int = 0
+    critical_change_count: int = 0
+
+
+class RiskDeltaItemOut(BaseModel):
+    """增量规则复审单条风险消长项（resolved | persisted | new）。"""
+    status: str
+    rule_id: str
+    rule_name: str
+    risk_level: str
+    v1_clause_no: Optional[str] = None
+    v2_clause_no: Optional[str] = None
+    quote: str = ''
+    reason: str = ''
+    suggestion: str = ''
+
+
+class RiskDeltaOut(BaseModel):
+    """V1 -> V2 规则红线风险消长三态汇总。"""
+    resolved_count: int = 0
+    persisted_count: int = 0
+    new_count: int = 0
+    resolved: list[RiskDeltaItemOut] = Field(default_factory=list)
+    persisted: list[RiskDeltaItemOut] = Field(default_factory=list)
+    new: list[RiskDeltaItemOut] = Field(default_factory=list)
+
+
+class ContractDiffResponse(BaseModel):
+    """POST /api/diff/compare 响应契约。"""
+    base_label: str = 'V1 基准稿'
+    target_label: str = 'V2 修订稿'
+    summary: DiffSummaryOut
+    items: list[ClauseDiffItem] = Field(default_factory=list)
+    risk_delta: Optional[RiskDeltaOut] = None
+
+
+class DiffAssessItemInput(BaseModel):
+    """POST /api/diff/assess 单条待评估变更条款输入。"""
+    item_id: int = 0
+    diff_type: str = 'modified'
+    v1_clause_no: Optional[str] = None
+    v2_clause_no: Optional[str] = None
+    v1_text: str = Field(default='', max_length=8000)
+    v2_text: str = Field(default='', max_length=8000)
+    critical_tags: list[str] = Field(default_factory=list)
+
+
+class DiffAssessRequest(BaseModel):
+    """POST /api/diff/assess 请求体（限制最多 15 条，总字符在路由层进一步截断 <=6000）。"""
+    changed_items: list[DiffAssessItemInput] = Field(..., min_length=1, max_length=15)
+    contract_type: Optional[str] = Field(default='', max_length=64)
+    our_side: Optional[str] = Field(default='', max_length=100)
+
+
+class DiffAssessResultItem(BaseModel):
+    """单条变更条款的 AI 利弊评估结果。"""
+    item_id: int
+    clause_label: str = ''
+    rating: str = 'neutral'  # favorable | neutral | trap
+    analysis: str = ''
+    counter_proposal: str = ''
+
+
+class DiffAssessResponse(BaseModel):
+    """POST /api/diff/assess 响应契约。"""
+    assessments: list[DiffAssessResultItem] = Field(default_factory=list)

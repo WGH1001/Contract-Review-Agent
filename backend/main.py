@@ -133,6 +133,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     # T49 挂载：法规与标准模板知识库热管理（管理员守卫 + BM25 实时热刷新）
     from backend.routers.knowledge import create_knowledge_router
     app.include_router(create_knowledge_router(session_factory))
+    # T57 挂载：双版本合同比对审查与谈判轮次防暗改引擎
+    from backend.routers.diff import create_diff_router
+    app.include_router(create_diff_router(session_factory))
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），
