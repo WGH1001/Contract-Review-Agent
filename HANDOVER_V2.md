@@ -208,6 +208,25 @@ docker compose up -d --force-recreate app
 
 ## 8. 任务卡存档（T40~T54 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
+### T55 · 风险卡片 AI 一键重写示范条款（🔴 派发中 2026-10-26，实现 AI：Gemini）
+
+> 目标：审查详情页 RiskCard 新增「✨ 生成修订条文」按钮——结合原条款 +
+> 修改建议 + 我方主体（`our_side` 字段，models.py:118），调 LLM 生成一段
+> 可一键复制替换的完整示范条款，红绿对照展示。
+> 改动 4 文件：① backend/routers/qa.py 新增 `POST /api/qa/rewrite-clause`
+> （登录守卫；body={clause_no,rule_name,suggestion,clause_text,our_side?,
+> task_id?}，长度防线 clause_text≤8000 字符超限 422；`get_llm_client()`
+> 与问答同链路同配置，固定 system prompt 输出严格 JSON
+> {rewritten_clause, explanation}，空答案自动重试一次；审计
+> action='rewrite_clause'；LLM 失败 502 人话报错）；② RiskCard.vue 加
+> 按钮 emit('rewrite-clause')；③ ReviewDetailView.vue 处理调用 +
+> el-dialog 红绿对照（原文删除线/修订绿色）+ explanation + 一键复制
+> （clipboard API 降级 execCommand），**禁止新增 npm 依赖**；
+> ④ tests/test_backend_api.py 末尾追加 ≥3 项离线测试（401/正常 mock
+> 解析/空答案重试或失败 502），LLM mock 照 L414 fake_llm 模式。
+> 红线：既有签名与响应键零改动；外键从 token 解析；LLM 结果不落业务表。
+> 验收：327 零回归 + 新增测试 + build 零错误 + 用户实测生成质量与复制。
+
 ### T54 · 上线交付清理与演示/生产双模开关（✅ 已落地 2026-10-26，v2.0.21 发版，Gemini 实现）
 
 > 验收：**327 项 pytest 全绿**（321+6 T54）+ build 零错误；五条硬约束全过
