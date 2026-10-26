@@ -208,6 +208,26 @@ docker compose up -d --force-recreate app
 
 ## 8. 任务卡存档（T40~T55 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
+### T56 · 审计日志 CSV 导出 + 报告中心批量打包 ZIP（🔴 派发中 2026-10-26，实现 AI：Antigravity）
+
+> 目标：① AuditLogView 加「⬇ 导出 CSV」（带当前筛选，Excel 直开不乱码）；
+> ② ReportsView 加批量勾选 + 打包下载 ZIP。
+> 改动 6 文件：① backend/routers/audit.py 新增 `GET /api/audit/export.csv`
+> （管理员守卫照既有；筛选以 /logs 既有 query 参数为基准，实现方可适度
+> 扩展日期范围等维度，度自行把握；列与列表页字段一致；**utf-8-sig 带
+> BOM** 保 Excel；公式注入防护（=+-@ 开头单元格前置制表符）；文件名
+> 带时间戳）；② backend/routers/reports.py 新增
+> `POST /api/reports/export-zip`（body={task_ids: list[int]}，逐个校验
+> 租户归属+文件存在性，缺失跳过；数量上限 50 超限 422；zipfile 标准库
+> 零新依赖，中文文件名 UTF-8 flag）；③ AuditLogView.vue 导出按钮；
+> ④ ReportsView.vue 勾选列 + 打包按钮；⑤ frontend/src/api/index.ts 两个
+> blob 下载方法；⑥ tests ≥4 项离线（403 非管理员/CSV 筛选与 BOM/
+> ZIP 正常打包/越权或缺失 task_id 处理+数量超限 422）。
+> 红线：既有端点与响应键零改动；外键从 token 解析；stdlib only（csv/
+> zipfile），零新增依赖。
+> 验收：331 零回归 + 新增测试 + build 零错误 + 用户实测 Excel 打开
+> 中文不乱码、ZIP 解压文件完整可打开。
+
 ### T55 · 风险卡片 AI 一键重写示范条款（✅ 已落地 2026-10-26，v2.0.22 发版，Antigravity 实现）
 
 > 验收：**331 项 pytest 全绿**（327+4 T55）+ build 零错误；五条硬约束全过；
