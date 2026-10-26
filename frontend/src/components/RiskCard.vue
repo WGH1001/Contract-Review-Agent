@@ -504,8 +504,13 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px dashed var(--line);
+}
+
+.rc-actions :deep(.el-button + .el-button) {
+  margin-left: 0 !important;
 }
 </style>

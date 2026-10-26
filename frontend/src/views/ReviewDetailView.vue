@@ -651,6 +651,15 @@ onMounted(() => {
   align-items: start;
 }
 
+.workbench-split .left-col,
+.workbench-split .right-col {
+  min-width: 0;
+}
+
+.action-btn-group :deep(.el-button + .el-button) {
+  margin-left: 0 !important;
+}
+
 @media (max-width: 1024px) {
   .workbench-split {
     grid-template-columns: 1fr;

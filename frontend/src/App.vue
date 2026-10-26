@@ -411,9 +411,18 @@ onMounted(() => {
 
 .app-main {
   flex: 1;
-  padding: 24px 32px;
-  max-width: 1380px;
+  min-width: 0;
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 22px 28px;
   overflow-x: hidden;
+}
+
+@media (max-width: 1280px) {
+  .app-main {
+    padding: 16px 20px;
+  }
 }
 
 /* T50：iframe ?embed=1 内嵌模式下自适应撑满父窗口 */

@@ -17,6 +17,7 @@ const doneTasks = ref<TaskOut[]>([])
 // 异步下载 loading 字典映射：{ [taskId_type]: boolean }
 const actionLoadingMap = ref<Record<string, boolean>>({})
 const selectedTaskIds = ref<number[]>([])
+const batchFormats = ref<string[]>(['docx', 'csv', 'redline'])
 const batchZipLoading = ref<boolean>(false)
 const MAX_BATCH_ZIP_COUNT = 50
 
@@ -118,6 +119,7 @@ function handleSelectionChange(rows: TaskOut[]): void {
 
 async function handleBatchDownloadZip(): Promise<void> {
   if (selectedTaskIds.value.length === 0 || batchZipLoading.value) return
+  const chosenFormats = batchFormats.value.length > 0 ? batchFormats.value : ['docx']
   let targetIds = [...selectedTaskIds.value]
   if (targetIds.length > MAX_BATCH_ZIP_COUNT) {
     ElMessage.warning(`单次最多支持打包 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`)
@@ -125,8 +127,8 @@ async function handleBatchDownloadZip(): Promise<void> {
   }
   batchZipLoading.value = true
   try {
-    const fn = await reportsApi.downloadBatchZip(targetIds)
-    ElMessage.success(`已成功打包下载 ${targetIds.length} 份审查报告：${fn}`)
+    const fn = await reportsApi.downloadBatchZip(targetIds, chosenFormats)
+    ElMessage.success(`已成功打包下载 ${targetIds.length} 份合同报告资产：${fn}`)
   } catch (err: unknown) {
     ElMessage.error(err instanceof Error ? err.message : '批量打包下载审查报告失败')
   } finally {
@@ -179,6 +181,19 @@ onMounted(() => {
         clearable
         style="flex: 1; min-width: 240px"
       />
+
+      <el-select
+        v-model="batchFormats"
+        multiple
+        collapse-tags
+        collapse-tags-tooltip
+        placeholder="选择打包格式"
+        style="width: 210px"
+      >
+        <el-option label="审查报告 (.docx)" value="docx" />
+        <el-option label="风险明细 (.csv)" value="csv" />
+        <el-option label="批注副本 (Redline)" value="redline" />
+      </el-select>
 
       <el-button
         type="primary"

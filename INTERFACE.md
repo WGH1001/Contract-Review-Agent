@@ -293,7 +293,8 @@ create_knowledge_router(session_factory) -> APIRouter
     #   筛选复用 /logs 参数 + date_from/date_to（非法 422）；utf-8-sig BOM；
     #   公式注入防护（=+-@ 开头前置制表符）；文件名带时间戳
 # POST /api/reports/export-zip T56：报告批量打包 ZIP（登录）——
-    #   body={task_ids: list[int]}，上限 50（422）；逐个校验租户/存在性，
+    #   body={task_ids, formats?[docx|csv|redline]}，上限 50（422）；逐个校验
+    #   租户/存在性，
     #   缺失跳过；zipfile 标准库零依赖；全部无效 404
 # POST /api/qa/rewrite-clause  T55：风险卡片 AI 重写示范条款（登录）——
     #   body={clause_no,rule_name,suggestion,clause_text,our_side?,task_id?}

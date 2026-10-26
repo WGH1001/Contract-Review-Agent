@@ -41,8 +41,9 @@ _ZIP_MIME = 'application/zip'
 
 
 class BatchExportZipRequest(BaseModel):
-    """T56 批量打包下载审查报告请求体。"""
+    """T56 批量打包下载审查报告请求体（可选 formats：docx / csv / redline）。"""
     task_ids: list[int]
+    formats: Optional[list[str]] = None
 
 
 def _resolve_task_file_path(raw_path: str) -> Path:
@@ -304,6 +305,15 @@ def create_reports_router(session_factory) -> APIRouter:
 
         user_tenant_id = user_payload.get('tenant_id')
 
+        valid_fmt_set = {'docx', 'csv', 'redline'}
+        req_formats = (
+            [str(f).strip().lower() for f in body.formats if str(f).strip().lower() in valid_fmt_set]
+            if body.formats
+            else ['docx']
+        )
+        if not req_formats:
+            req_formats = ['docx']
+
         seen_ids: set[int] = set()
         ordered_ids: list[int] = []
         for tid in raw_ids:
@@ -313,6 +323,13 @@ def create_reports_router(session_factory) -> APIRouter:
 
         packed_entries: list[tuple[str, bytes]] = []
         used_arcnames: set[str] = set()
+
+        def _alloc_arcname(base_name: str, suffix_ext: str, tid_val: int) -> str:
+            cand = f"{base_name}{suffix_ext}"
+            if cand in used_arcnames:
+                cand = f"{base_name}_{tid_val}{suffix_ext}"
+            used_arcnames.add(cand)
+            return cand
 
         session = session_factory()
         try:
@@ -341,21 +358,74 @@ def create_reports_router(session_factory) -> APIRouter:
 
                 finding_rows = list(task.findings or [])
                 result = _rebuild_review_result(task, finding_rows)
-                try:
-                    docx_data = report_bytes(result)
-                except Exception:
-                    continue
-                if not docx_data:
-                    continue
-
                 raw_file_name = task.file_name or task.title or f"合同_{task.id}"
                 stem = Path(raw_file_name).stem or raw_file_name
-                base_arcname = f"审查报告_{stem}.docx"
-                arcname = base_arcname
-                if arcname in used_arcnames:
-                    arcname = f"审查报告_{stem}_{task.id}.docx"
-                used_arcnames.add(arcname)
-                packed_entries.append((arcname, docx_data))
+
+                if 'docx' in req_formats:
+                    try:
+                        docx_data = report_bytes(result)
+                        if docx_data:
+                            arc = _alloc_arcname(f"审查报告_{stem}", ".docx", task.id)
+                            packed_entries.append((arc, docx_data))
+                    except Exception:
+                        pass
+
+                if 'csv' in req_formats:
+                    try:
+                        sorted_rows = sorted(
+                            finding_rows,
+                            key=lambda r: (
+                                _SEVERITY_RANK.get(r.severity or 'low', 3),
+                                int(r.pos if r.pos is not None else -1),
+                                r.id or 0,
+                            ),
+                        )
+                        text_buf = io.StringIO()
+                        writer = csv.writer(text_buf, lineterminator='\r\n')
+                        writer.writerow([
+                            '序号', '等级', '条款', '规则ID', '规则名称',
+                            '风险点', '修改建议', '法律依据', '状态',
+                        ])
+                        for idx, r in enumerate(sorted_rows, start=1):
+                            writer.writerow([
+                                idx,
+                                r.severity or 'low',
+                                r.clause_no or '',
+                                r.rule_id or '',
+                                r.rule_name or '',
+                                r.message or '',
+                                r.suggestion or '',
+                                r.legal_basis or '',
+                                r.status or 'active',
+                            ])
+                        csv_bytes = text_buf.getvalue().encode('utf-8-sig')
+                        arc = _alloc_arcname(f"风险明细_{stem}", ".csv", task.id)
+                        packed_entries.append((arc, csv_bytes))
+                    except Exception:
+                        pass
+
+                if 'redline' in req_formats:
+                    ext = Path(raw_file_path or raw_file_name).suffix.lower()
+                    src_path = _resolve_task_file_path(raw_file_path)
+                    if ext in ('.docx', '.pdf') and src_path.is_file():
+                        try:
+                            if ext == '.docx':
+                                rl_bytes = inject_word_comments(
+                                    str(src_path),
+                                    result.findings,
+                                    author='AI法务初审员',
+                                )
+                            else:
+                                rl_bytes = inject_pdf_highlights(
+                                    str(src_path),
+                                    result.findings,
+                                    author='AI法务初审员',
+                                )
+                            if rl_bytes:
+                                arc = _alloc_arcname(f"Redline批注_{stem}", ext, task.id)
+                                packed_entries.append((arc, rl_bytes))
+                        except Exception:
+                            pass
         finally:
             session.close()
 

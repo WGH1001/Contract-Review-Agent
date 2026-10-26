@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.23 · 335 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
+**V2.0.24 · 336 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
 
 ---
 
@@ -85,7 +85,7 @@ python -m uvicorn backend.main:app --port 8000
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 335 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 336 项测试全绿
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 

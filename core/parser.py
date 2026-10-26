@@ -31,7 +31,8 @@ import threading
 
 from core.interfaces import ParsedDoc
 
-SUPPORTED = {'.docx', '.pdf', '.txt', '.md'}
+SUPPORTED = {'.docx', '.pdf', '.txt', '.md', '.png', '.jpg', '.jpeg'}
+_IMAGE_EXTS = {'.png', '.jpg', '.jpeg'}
 
 # ── T29 扫描件离线 OCR（RapidOCR + pymupdf 渲染）────────────────────────
 # 文本层不足该字数视为扫描件/图片型 PDF，触发 OCR 兜底
@@ -180,11 +181,43 @@ def get_pdf_ocr_data(pdf_path: str | Path) -> list[dict]:
     return []
 
 
+def _ocr_image_text(img_path: Path) -> str:
+    """图片格式合同（.png / .jpg / .jpeg）OCR 识别并写入伴生缓存 <路径>.ocr.txt。"""
+    cache = _ocr_cache_path(img_path)
+    if cache.exists():
+        cached = cache.read_text(encoding='utf-8')
+        if cached.strip():
+            return cached
+
+    engine = _get_ocr_engine()
+    ocr_parts = []
+    import pymupdf
+    with pymupdf.open(str(img_path)) as doc:
+        for page in doc:
+            img_bgr = _render_page_image(page)
+            result, _ = engine(img_bgr)
+            if result:
+                for line in result:
+                    if len(line) >= 2 and line[1]:
+                        txt = str(line[1]).strip()
+                        if txt:
+                            ocr_parts.append(txt)
+
+    text = '\n'.join(ocr_parts)
+    if len(text.strip()) < OCR_MIN_CHARS:
+        raise ValueError(
+            f'图片 OCR 识别后仅得 {len(text.strip())} 字：图片为空白或清晰度不足，'
+            '请上传字迹清晰的合同图片'
+        )
+    cache.write_text(text, encoding='utf-8')
+    return text
+
+
 def parse_document(file_path: str) -> ParsedDoc:
     """解析合同文件为纯文本。
 
     Args:
-        file_path: 合同文件路径（.docx / .pdf / .txt / .md）。
+        file_path: 合同文件路径（.docx / .pdf / .txt / .md / .png / .jpg / .jpeg）。
 
     Returns:
         ParsedDoc: text 为全文纯文本；source_type 为 'docx'|'pdf'|'txt'；pages 为页数。
@@ -202,10 +235,10 @@ def parse_document(file_path: str) -> ParsedDoc:
     ext = path.suffix.lower()
 
     if ext not in SUPPORTED:
-        raise ValueError(f"不支持的文件类型: {ext}，当前支持 docx/pdf/txt")
+        raise ValueError(f"不支持的文件类型: {ext}，当前支持 docx/pdf/txt/md/png/jpg")
 
     source_type = ext.replace('.', '')
-    if source_type == 'md':
+    if source_type == 'md' or ext in _IMAGE_EXTS:
         source_type = 'txt'
 
     try:
@@ -262,6 +295,10 @@ def parse_document(file_path: str) -> ParsedDoc:
             if text is None:
                 text = raw_bytes.decode('utf-8', errors='replace')
 
+            return ParsedDoc(text=text, source_type=source_type, pages=1)
+
+        elif ext in _IMAGE_EXTS:
+            text = _ocr_image_text(path)
             return ParsedDoc(text=text, source_type=source_type, pages=1)
 
     except ValueError:

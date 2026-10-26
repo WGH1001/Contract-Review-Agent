@@ -143,12 +143,16 @@ export const reportsApi = {
       throw new Error(detail)
     }
   },
-  /** T56 批量打包下载审查报告 ZIP */
-  async downloadBatchZip(taskIds: number[]): Promise<string> {
+  /** T56 批量打包下载审查报告 ZIP（可选 formats：docx / csv / redline） */
+  async downloadBatchZip(taskIds: number[], formats?: string[]): Promise<string> {
     try {
+      const payload =
+        formats && formats.length > 0
+          ? { task_ids: taskIds, formats }
+          : { task_ids: taskIds }
       const response = await http.post<Blob>(
         '/reports/export-zip',
-        { task_ids: taskIds },
+        payload,
         { responseType: 'blob' },
       )
       const cd = response.headers['content-disposition'] as string | undefined

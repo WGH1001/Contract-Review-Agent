@@ -15,6 +15,7 @@ const appStore = useAppStore()
 // 列表查询与分页状态
 const scopeMode = ref<'current' | 'all'>('current')
 const statusFilter = ref<string>('')
+const formatFilter = ref<string>('')
 const keyword = ref<string>('')
 const currentPage = ref<number>(1)
 const pageSize = ref<number>(10)
@@ -23,6 +24,35 @@ const total = ref<number>(0)
 const retryLoadingId = ref<number | null>(null)
 const tasks = ref<TaskOut[]>([])
 const loading = ref<boolean>(false)
+
+const ALLOWED_UPLOAD_EXTS = ['.docx', '.pdf', '.txt', '.md', '.png', '.jpg', '.jpeg']
+
+function getFileExt(fileName?: string | null): string {
+  const name = (fileName || '').trim().toLowerCase()
+  return name.includes('.') ? name.slice(name.lastIndexOf('.')) : ''
+}
+
+function getFileFormatBadge(fileName?: string | null): { label: string; cls: string } {
+  const ext = getFileExt(fileName)
+  if (ext === '.docx') return { label: 'DOCX', cls: 'fmt-docx' }
+  if (ext === '.pdf') return { label: 'PDF/OCR', cls: 'fmt-pdf' }
+  if (ext === '.md') return { label: 'MD', cls: 'fmt-txt' }
+  if (ext === '.txt') return { label: 'TXT', cls: 'fmt-txt' }
+  if (ext === '.png' || ext === '.jpg' || ext === '.jpeg') return { label: '图片OCR', cls: 'fmt-img' }
+  return { label: 'FILE', cls: 'fmt-txt' }
+}
+
+const displayedTasks = computed<TaskOut[]>(() => {
+  if (!formatFilter.value) return tasks.value
+  return tasks.value.filter((t) => {
+    const ext = getFileExt(t.file_name || t.title)
+    if (formatFilter.value === 'docx') return ext === '.docx'
+    if (formatFilter.value === 'pdf') return ext === '.pdf'
+    if (formatFilter.value === 'txt') return ext === '.txt' || ext === '.md'
+    if (formatFilter.value === 'image') return ext === '.png' || ext === '.jpg' || ext === '.jpeg'
+    return true
+  })
+})
 
 // 新建审查弹窗状态
 const createDialogVisible = ref<boolean>(false)
@@ -226,12 +256,14 @@ async function handleDeleteTask(row: TaskOut): Promise<void> {
   }
 }
 
-// 上传文件变更与扩展名拦截校验（仅允许 .docx / .pdf）
+// 上传文件变更与扩展名拦截校验（允许 .docx / .pdf / .txt / .md / .png / .jpg / .jpeg）
 function handleFileChange(uploadFile: UploadFile, uploadFiles: UploadFiles): void {
   const name = uploadFile.name || ''
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : ''
-  if (ext !== '.docx' && ext !== '.pdf') {
-    ElMessage.warning(`不支持的文件格式「${name}」，仅支持上传 .docx 或 .pdf 格式合同`)
+  if (!ALLOWED_UPLOAD_EXTS.includes(ext)) {
+    ElMessage.warning(
+      `不支持的文件格式「${name}」，仅支持上传 .docx / .pdf / .txt / .md / .png / .jpg 格式合同`,
+    )
     const idx = uploadFiles.indexOf(uploadFile)
     if (idx !== -1) {
       uploadFiles.splice(idx, 1)
@@ -252,7 +284,7 @@ function openCreateDialog(): void {
 
 async function submitNewTasks(): Promise<void> {
   if (selectedFiles.value.length === 0) {
-    ElMessage.warning('请先选择至少一份 .docx 或 .pdf 合同文件')
+    ElMessage.warning('请先选择至少一份待审合同文件')
     return
   }
 
@@ -349,6 +381,19 @@ onUnmounted(() => {
         <el-option label="失败 (failed)" value="failed" />
       </el-select>
 
+      <el-select
+        v-model="formatFilter"
+        placeholder="全部文档格式"
+        clearable
+        style="width: 175px"
+      >
+        <el-option label="全部文档格式" value="" />
+        <el-option label="Word 合同 (.docx)" value="docx" />
+        <el-option label="PDF / 扫描件 (.pdf)" value="pdf" />
+        <el-option label="纯文本 (.txt / .md)" value="txt" />
+        <el-option label="拍照图片 (.png / .jpg)" value="image" />
+      </el-select>
+
       <el-input
         v-model="keyword"
         placeholder="🔍 搜索任务标题或合同文件名（按回车搜索）…"
@@ -366,7 +411,7 @@ onUnmounted(() => {
     <div class="cra-card table-card">
       <el-table
         v-loading="loading"
-        :data="tasks"
+        :data="displayedTasks"
         stripe
         row-class-name="clickable-row"
         style="width: 100%"
@@ -399,7 +444,12 @@ onUnmounted(() => {
           <template #default="{ row }">
             <div class="task-title-cell">
               <span class="main-title">{{ row.title }}</span>
-              <span class="sub-filename">{{ row.file_name }}</span>
+              <span class="sub-filename">
+                <span class="fmt-badge" :class="getFileFormatBadge(row.file_name).cls">
+                  {{ getFileFormatBadge(row.file_name).label }}
+                </span>
+                {{ row.file_name }}
+              </span>
             </div>
           </template>
         </el-table-column>
@@ -522,21 +572,25 @@ onUnmounted(() => {
     >
       <div class="dialog-body">
         <div class="field-block">
-          <div class="field-label">1. 上传待审合同文件（支持单份或批量拖拽，仅限 .docx / .pdf）</div>
+          <div class="field-label">
+            1. 上传待审合同文件（支持 .docx / 文本与扫描件 .pdf / .txt / .md / 合同图片 .png·.jpg）
+          </div>
           <el-upload
             drag
             multiple
             :auto-upload="false"
             :file-list="selectedFiles"
-            accept=".docx,.pdf"
+            accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg"
             :on-change="handleFileChange"
             :on-remove="handleFileRemove"
           >
             <div class="upload-inner">
               <div class="upload-icon">📄</div>
-              <div class="upload-title">将 .docx / .pdf 合同文件拖到此处，或 <em>点击选择文件</em></div>
+              <div class="upload-title">
+                将 .docx / .pdf / .txt / .md / .png / .jpg 合同拖到此处，或 <em>点击选择文件</em>
+              </div>
               <div class="upload-tip">
-                自动启用上市公司公告头尾噪音剥离 (T14) · 单次可批量选多份合同并发入队
+                内置扫描件 PDF 与拍照图片离线 OCR 识别 (T29/T46) · 自动剥离公告头尾噪音 (T14) · 支持批量并发入队
               </div>
             </div>
           </el-upload>
@@ -667,6 +721,39 @@ onUnmounted(() => {
 .sub-filename {
   font-size: 11.5px;
   color: var(--mut);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fmt-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-family: Consolas, monospace;
+  line-height: 1.5;
+}
+
+.fmt-badge.fmt-docx {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.fmt-badge.fmt-pdf {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.fmt-badge.fmt-txt {
+  background: #f1f5f9;
+  color: var(--txt-sec);
+}
+
+.fmt-badge.fmt-img {
+  background: var(--amber-soft);
+  color: var(--amber);
 }
 
 .mode-tag {

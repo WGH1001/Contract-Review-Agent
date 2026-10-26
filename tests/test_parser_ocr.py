@@ -122,3 +122,26 @@ def test_text_layer_pdf_skips_ocr(tmp_path):
     doc = parse_document(str(pdf))
     assert len(doc.text.strip()) >= 100
     assert not Path(str(pdf) + ".ocr.txt").exists()
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_image_png_ocr_extracts_text(tmp_path):
+    """⑤ 直接上传合同拍照图片（.png）→ 自动 OCR 提取中文文本并写伴生缓存。"""
+    src = pymupdf.open()
+    page = src.new_page(width=595, height=842)
+    y = 80
+    for line in CONTRACT_LINES.splitlines():
+        page.insert_text(pymupdf.Point(50, y), line, fontsize=14, fontname="china-s")
+        y += 28
+    pix = page.get_pixmap(dpi=200)
+    png_path = tmp_path / "photo_contract.png"
+    pix.save(str(png_path))
+    src.close()
+
+    doc = parse_document(str(png_path))
+    assert doc.source_type == "txt"
+    assert doc.pages == 1
+    assert len(doc.text.strip()) >= 100
+    assert "合同" in doc.text
+    assert Path(str(png_path) + ".ocr.txt").exists()
+
