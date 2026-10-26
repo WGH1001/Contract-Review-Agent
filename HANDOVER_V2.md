@@ -206,7 +206,7 @@ docker compose up -d --force-recreate app
    `docker compose up -d --force-recreate app`（登录页无演示卡片、
    /roadmap 拦截、bundle 零明文密码）。
 
-## 8. 当前待办
+## 8. 任务卡存档（T40~T54 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
 
 ### T54 · 上线交付清理与演示/生产双模开关（✅ 已落地 2026-10-26，v2.0.21 发版，Gemini 实现）
 
