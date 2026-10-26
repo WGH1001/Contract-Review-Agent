@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { reportsApi, tasksApi } from '@/api'
+import { post } from '@/api/http'
 import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'
 import { useAppStore } from '@/stores/app'
 
@@ -38,6 +39,15 @@ const clauseViewerRef = ref<InstanceType<typeof ClauseViewer> | null>(null)
 // T30 失败任务补救：FlowStepper 重挂载 key + 重试 loading
 const flowKey = ref<number>(0)
 const retrying = ref<boolean>(false)
+
+// T55 风险卡片 AI 一键重写示范条款状态
+const rewriteDialogVisible = ref<boolean>(false)
+const rewritingLoading = ref<boolean>(false)
+const rewriteClauseNo = ref<string>('')
+const rewriteRuleName = ref<string>('')
+const rewriteOriginalText = ref<string>('')
+const rewriteResultText = ref<string>('')
+const rewriteExplanation = ref<string>('')
 
 const isRunningOrPending = computed<boolean>(() => {
   return task.value?.status === 'pending' || task.value?.status === 'running'
@@ -146,6 +156,102 @@ async function handleAskClause(payload: {
   await nextTick()
   const q = `针对本合同【${payload.clauseNo}】检出的「${payload.ruleName}」（${payload.message}），依据《民法典》该如何认定并修改？`
   qaDrawerRef.value?.handleSendQuestion(q)
+}
+
+// T55 点击风险卡片上的「✨ 生成修订条文」：组装 clause_text + our_side 调 /api/qa/rewrite-clause
+async function handleRewriteClause(payload: {
+  clause_no: string
+  rule_name: string
+  suggestion: string
+  quote: string
+}): Promise<void> {
+  if (rewritingLoading.value || !task.value) {
+    if (rewritingLoading.value) {
+      ElMessage.warning('生成中，约 10~20 秒，请勿重复点击')
+    }
+    return
+  }
+  const rawTask = task.value as TaskOut & {
+    our_side?: string
+    clauses?: Array<{ clause_no?: string; no?: string; text?: string }>
+  }
+  const targetClauseNo = (payload.clause_no || selectedClauseNo.value || '首部').trim()
+  const matchedClause = rawTask.clauses?.find(
+    (c) => (c.clause_no || c.no || '').trim() === targetClauseNo,
+  )
+  const clauseText =
+    (matchedClause?.text || '').trim() ||
+    (payload.quote || '').trim() ||
+    findings.value
+      .filter((f) => (f.clause_no || '首部').trim() === targetClauseNo && f.quote)
+      .map((f) => (f.quote || '').trim())
+      .join('；') ||
+    `【${targetClauseNo}】${payload.suggestion}`
+
+  rewriteClauseNo.value = targetClauseNo
+  rewriteRuleName.value = payload.rule_name
+  rewriteOriginalText.value = clauseText
+  rewriteResultText.value = ''
+  rewriteExplanation.value = ''
+  rewritingLoading.value = true
+  rewriteDialogVisible.value = true
+  ElMessage.info('生成中，约 10~20 秒')
+
+  const reqBody: Record<string, unknown> = {
+    clause_no: targetClauseNo,
+    rule_name: payload.rule_name,
+    suggestion: payload.suggestion,
+    clause_text: clauseText,
+    task_id: task.value.id,
+  }
+  if (rawTask.our_side && String(rawTask.our_side).trim()) {
+    reqBody.our_side = String(rawTask.our_side).trim()
+  }
+
+  try {
+    const res = await post<{ rewritten_clause: string; explanation: string }>(
+      '/qa/rewrite-clause',
+      reqBody,
+    )
+    rewriteResultText.value = res.rewritten_clause || ''
+    rewriteExplanation.value = res.explanation || ''
+  } catch (err: unknown) {
+    rewriteDialogVisible.value = false
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '生成修订条文失败，请稍后重试')
+    ElMessage.error(String(detail))
+  } finally {
+    rewritingLoading.value = false
+  }
+}
+
+async function handleCopyRewrittenClause(): Promise<void> {
+  const text = rewriteResultText.value
+  if (!text) return
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+    } else {
+      throw new Error('Clipboard API unavailable')
+    }
+    ElMessage.success('已复制修订条文到剪贴板，可直接粘贴替换')
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+      ElMessage.success('已复制修订条文到剪贴板，可直接粘贴替换')
+    } catch {
+      ElMessage.error('复制失败，请手动选中文本复制')
+    }
+  }
 }
 
 async function handleExportDocx(): Promise<void> {
@@ -382,6 +488,7 @@ onMounted(() => {
             @finding-updated="handleFindingUpdated"
             @select-clause="handleSelectClause"
             @ask-clause="handleAskClause"
+            @rewrite-clause="handleRewriteClause"
           />
         </div>
       </div>
@@ -393,6 +500,54 @@ onMounted(() => {
         :task-id="task.id"
         :contract-title="task.title || task.file_name"
       />
+
+      <!-- ★ T55 AI 一键重写示范条款红绿对照弹窗 -->
+      <el-dialog
+        v-model="rewriteDialogVisible"
+        title="✨ AI 示范修订条文（红绿对照）"
+        width="680px"
+        :close-on-click-modal="!rewritingLoading"
+      >
+        <div class="rewrite-meta-bar">
+          <span class="rewrite-pill">📍 {{ rewriteClauseNo || '目标条款' }}</span>
+          <span class="rewrite-rule-name">{{ rewriteRuleName }}</span>
+        </div>
+
+        <div v-if="rewritingLoading" class="rewrite-loading-box">
+          <div class="rewrite-loading-tip">⏳ 生成中，约 10~20 秒，请稍候…</div>
+          <el-skeleton :rows="4" animated />
+        </div>
+
+        <div v-else class="rewrite-diff-container">
+          <div class="diff-block diff-del">
+            <div class="diff-label">− 原条款内容：</div>
+            <div class="diff-content del-text">{{ rewriteOriginalText }}</div>
+          </div>
+
+          <div class="diff-block diff-ins">
+            <div class="diff-label">+ 建议修订条文：</div>
+            <div class="diff-content ins-text">{{ rewriteResultText }}</div>
+          </div>
+
+          <div v-if="rewriteExplanation" class="rewrite-explanation">
+            💡 <b>修订说明：</b>{{ rewriteExplanation }}
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button :disabled="rewritingLoading" @click="rewriteDialogVisible = false">
+            关闭
+          </el-button>
+          <el-button
+            type="success"
+            :loading="rewritingLoading"
+            :disabled="rewritingLoading || !rewriteResultText"
+            @click="handleCopyRewrittenClause"
+          >
+            {{ rewritingLoading ? '生成中，约 10~20 秒' : '📋 一键复制修订条文' }}
+          </el-button>
+        </template>
+      </el-dialog>
     </template>
   </div>
 </template>
@@ -500,5 +655,92 @@ onMounted(() => {
   .workbench-split {
     grid-template-columns: 1fr;
   }
+}
+
+/* T55 AI 示范修订条文红绿对照弹窗样式 */
+.rewrite-meta-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.rewrite-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding: 2px 10px;
+  border-radius: 99px;
+}
+
+.rewrite-rule-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.rewrite-loading-box {
+  padding: 12px 4px;
+}
+
+.rewrite-loading-tip {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+  margin-bottom: 12px;
+}
+
+.rewrite-diff-container {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.diff-block {
+  border-radius: 8px;
+  padding: 10px 14px;
+  line-height: 1.65;
+  font-size: 13px;
+}
+
+.diff-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+.diff-del {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.diff-del .del-text {
+  text-decoration: line-through;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-ins {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.diff-ins .ins-text {
+  font-weight: 600;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rewrite-explanation {
+  font-size: 12.5px;
+  color: var(--txt-sec);
+  background: #f8fafc;
+  border-left: 3px solid var(--blue);
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+  line-height: 1.55;
 }
 </style>

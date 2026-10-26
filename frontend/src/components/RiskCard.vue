@@ -13,6 +13,10 @@ const emit = defineEmits<{
   (e: 'finding-updated', updated: FindingOut): void
   (e: 'select-clause', clauseNo: string | null): void
   (e: 'ask-clause', payload: { clauseNo: string; ruleName: string; message: string }): void
+  (
+    e: 'rewrite-clause',
+    payload: { clause_no: string; rule_name: string; suggestion: string; quote: string },
+  ): void
 }>()
 
 const activeTab = ref<'all' | 'high' | 'medium' | 'low' | 'suppressed'>('all')
@@ -196,8 +200,23 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
         </div>
 
         <!-- 修改建议 suggestion -->
-        <div v-if="f.suggestion" class="rc-suggestion">
-          💡 <b>修改建议：</b>{{ f.suggestion }}
+        <div v-if="f.suggestion" class="rc-suggestion" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
+          <span>💡 <b>修改建议：</b>{{ f.suggestion }}</span>
+          <el-button
+            size="small"
+            type="success"
+            plain
+            @click.stop="
+              emit('rewrite-clause', {
+                clause_no: f.clause_no || '首部',
+                rule_name: f.rule_name,
+                suggestion: f.suggestion,
+                quote: f.quote || '',
+              })
+            "
+          >
+            ✨ 生成修订条文
+          </el-button>
         </div>
 
         <!-- 法律依据 legal_basis -->

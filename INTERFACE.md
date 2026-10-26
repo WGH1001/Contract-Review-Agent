@@ -289,6 +289,11 @@ create_knowledge_router(session_factory) -> APIRouter
     #   reload_statutes_cache() 同步热刷新 + AuditLog(action='knowledge_update')
 # GET /api/agent/manifest  T50：能力名片与健康探针（静态 JSON，零敏感
     #   信息——应用名/版本/status/capabilities/integration_modes/公开端点）
+# POST /api/qa/rewrite-clause  T55：风险卡片 AI 重写示范条款（登录）——
+    #   body={clause_no,rule_name,suggestion,clause_text,our_side?,task_id?}
+    #   clause_text<=8000/suggestion<=1000 超限 422；get_llm_client 与问答
+    #   同链路（model_tier=flash，空答案重试一次）；响应={rewritten_clause,
+    #   explanation}；LLM 失败 502；审计 action='rewrite_clause'
 # GET /api/config/ui       T54：公开运行期 UI 双模开关（无需登录）——
     #   {show_demo_login, show_roadmap, demo_accounts}；SHOW_DEMO_LOGIN /
     #   SHOW_ROADMAP 环境变量缺省 true；关闭时 demo_accounts=[]（前端

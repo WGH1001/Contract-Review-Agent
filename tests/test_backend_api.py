@@ -771,3 +771,124 @@ def test_28_t50_agent_manifest_probe_and_no_sensitive_leak(e2e_env):
     raw_json = json.dumps(data, ensure_ascii=False)
     for forbidden in ("enterprise.db", "dev-secret", "admin123", "123456", "C:\\", "/app/data"):
         assert forbidden not in raw_json
+
+
+# ── T55 风险卡片 AI 一键重写示范条款（POST /api/qa/rewrite-clause）──
+
+
+def test_29_t55_rewrite_clause_unauthenticated_returns_401(e2e_env):
+    """㉙ T55(a)：未携带登录凭据调用 POST /api/qa/rewrite-clause 返回 401。"""
+    client = e2e_env["client"]
+    resp = client.post(
+        "/api/qa/rewrite-clause",
+        json={
+            "clause_no": "第五条",
+            "rule_name": "违约金比例过高",
+            "suggestion": "建议将违约金调至20%以内",
+            "clause_text": "第五条 违约责任：任何一方违约应支付合同总额50%的违约金。",
+        },
+    )
+    assert resp.status_code == 401
+
+
+def test_30_t55_rewrite_clause_success_with_fake_llm(e2e_env, monkeypatch):
+    """㉚ T55(b)：登录状态下 mock LLM 返回合法 JSON -> 200 且 rewritten_clause/explanation 字段正确，并记录审计日志。"""
+    client = e2e_env["client"]
+    SessionLocal = e2e_env["SessionLocal"]
+    token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    fake_llm = FakeLLMClient([
+        {
+            "rewritten_clause": "第五条 违约责任：任何一方违约，应向守约方支付合同总额20%的违约金。",
+            "explanation": "将违约金比例由50%下调至20%法定合理范围内。",
+        }
+    ])
+    monkeypatch.setattr(llm_gateway_mod, "get_llm_client", lambda env=None: fake_llm)
+
+    resp = client.post(
+        "/api/qa/rewrite-clause",
+        json={
+            "clause_no": "第五条",
+            "rule_name": "违约金比例过高",
+            "suggestion": "建议将违约金调至20%以内",
+            "clause_text": "第五条 违约责任：任何一方违约应支付合同总额50%的违约金。",
+            "our_side": "乙方",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["rewritten_clause"] == "第五条 违约责任：任何一方违约，应向守约方支付合同总额20%的违约金。"
+    assert "20%" in data["explanation"]
+    assert len(fake_llm.calls) == 1
+
+    with SessionLocal() as session:
+        logs = (
+            session.query(AuditLog)
+            .filter_by(user_name="specialist", action="rewrite_clause")
+            .all()
+        )
+        assert len(logs) >= 1
+        assert logs[-1].target == "rule:违约金比例过高"
+
+
+def test_31_t55_rewrite_clause_exceeds_length_limit_returns_422(e2e_env):
+    """㉛ T55(c)：clause_text 超过 8000 字符或 suggestion 超过 1000 字符时返回 422。"""
+    client = e2e_env["client"]
+    token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r_long_clause = client.post(
+        "/api/qa/rewrite-clause",
+        json={
+            "clause_no": "第一条",
+            "rule_name": "违约金比例过高",
+            "suggestion": "建议调低违约金",
+            "clause_text": "甲" * 8001,
+        },
+        headers=headers,
+    )
+    assert r_long_clause.status_code == 422
+
+    r_long_sugg = client.post(
+        "/api/qa/rewrite-clause",
+        json={
+            "clause_no": "第一条",
+            "rule_name": "违约金比例过高",
+            "suggestion": "改" * 1001,
+            "clause_text": "第一条 违约金为50%。",
+        },
+        headers=headers,
+    )
+    assert r_long_sugg.status_code == 422
+
+
+def test_32_t55_rewrite_clause_empty_content_retries_and_succeeds(e2e_env, monkeypatch):
+    """㉜ T55(d)：首次 LLM 返回空 content 时自动重试一次并成功返回 200。"""
+    client = e2e_env["client"]
+    token = _login_and_get_token(client, "specialist")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    fake_llm = FakeLLMClient([
+        "",
+        {
+            "rewritten_clause": "第二条 付款账期：甲方应于验收合格后60日内支付尾款。",
+            "explanation": "将原180日超长账期缩短至60日。",
+        },
+    ])
+    monkeypatch.setattr(llm_gateway_mod, "get_llm_client", lambda env=None: fake_llm)
+
+    resp = client.post(
+        "/api/qa/rewrite-clause",
+        json={
+            "clause_no": "第二条",
+            "rule_name": "付款周期过长",
+            "suggestion": "建议将付款账期缩短至60日以内",
+            "clause_text": "第二条 付款账期：尾款于验收后180日内支付。",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert len(fake_llm.calls) == 2
+    assert "60日" in resp.json()["rewritten_clause"]
