@@ -189,6 +189,9 @@ python scripts/reset_ledger.py
 
 # SSO 测试 URL
 python scripts/gen_sso_url.py
+
+# 切换演示/生产双模开关（改 .env 后执行，严禁仅 restart）
+docker compose up -d --force-recreate app
 ```
 
 生产环境必须：
@@ -198,7 +201,10 @@ python scripts/gen_sso_url.py
 3. 按需设置 `SSO_SECRET`；
 4. 使用 PostgreSQL；
 5. Redis 队列与缓存按并发需要启用；
-6. 反向代理关闭 SSE 缓冲。
+6. 反向代理关闭 SSE 缓冲；
+7. 关闭演示态：`.env` 设 `SHOW_DEMO_LOGIN=0` 与 `SHOW_ROADMAP=0` 后
+   `docker compose up -d --force-recreate app`（登录页无演示卡片、
+   /roadmap 拦截、bundle 零明文密码）。
 
 ## 8. 当前待办
 
