@@ -17,11 +17,16 @@
 
 ## 文档阅读清单（按需深入）
 
-1. `HANDOVER_V2.md` —— 当前交接主文档（版本、基线、当前待办、工程红线）；
-   V1 历史见 `HANDOVER_V1_ARCHIVE.md`，V2 发版档案见 `HANDOVER_V2_ARCHIVE.md`；
+1. `HANDOVER_V2.md` —— **必读**：当前版本、基线、架构、运行入口、
+   生产清单、工程红线与当前待办；
 2. `INTERFACE.md` —— 函数签名与数据类契约（**严禁修改既有签名**）；
 3. `FRONTEND.md` —— 前端工程约定（Element Plus 深路径按需引入规范）；
-4. `docs/客户演示脚本.md` / `docs/冷启动口令.md` —— 演示动线与双 AI 协作细节。
+4. `HANDOVER_V2_TASK_ARCHIVE.md` —— 按需读：修改 T52~T58 已落地功能前，
+   先查对应任务卡的目标、关键改动与验收结论；
+5. `HANDOVER_V1_ARCHIVE.md` —— 按需读：查 V1 历史、实测数据与架构决策；
+6. `HANDOVER_V2_ARCHIVE.md` —— 按需读：查 v2.0.1~v2.0.18 发版过程、
+   旧任务卡与踩坑档案；
+7. `docs/客户演示脚本.md` / `docs/冷启动口令.md` —— 演示动线与双 AI 协作细节。
 
 ## 目录速记
 

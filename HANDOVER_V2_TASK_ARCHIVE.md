@@ -1,0 +1,101 @@
+# HANDOVER_V2 · 任务卡归档（T52~T58）
+
+> 本文件只存已落地任务卡的核心信息与验收结论，详细原始规格见 Git 历史。
+
+## T52 · 标准合同模板自定义上传与动态类型扩展
+
+- 版本：v2.0.19，2026-10-23
+- 状态：已落地
+- 目标：管理员上传 `.docx/.pdf/.md/.txt` 范本，自动解析、切分并生成标准模板 Markdown；动态发现自定义模板类型；自定义模板可编辑、预览、删除，内置采购、销售、NDA 可覆盖但不可删除。
+- 关键改动：
+  - `core/rag.py` 动态扫描 `data/knowledge/templates/*.md`
+  - `backend/routers/knowledge.py` 新增模板上传与删除端点
+  - `frontend/src/api/types.ts` 增加 `is_builtin`
+  - `frontend/src/views/KnowledgeView.vue` 上传弹窗与删除按钮
+  - `tests/test_knowledge_t52.py`
+- 验收：315 项 pytest 全绿，前端 build 零错误
+
+## T53 · 生产级安全加固、平台探针与运维基础
+
+- 版本：v2.0.20，2026-10-23
+- 状态：已落地
+- 目标：补齐生产级安全、运维与平台接入基础。
+- 关键改动：
+  - `backend/version.py` 统一版本源
+  - `/api/health/ready` 深度就绪探针
+  - `X-Request-ID` 与安全响应头
+  - `ENABLE_API_DOCS` 文档开关
+  - PostgreSQL 回环绑定与账密变量化
+  - 登录防爆破锁定
+  - `scripts/maintenance.py`
+- 验收：321 项 pytest 全绿，compose config 通过
+
+## T54 · 上线交付清理与演示/生产双模开关
+
+- 版本：v2.0.21，2026-10-26
+- 状态：已落地
+- 目标：上线前清理演示态泄漏，支持演示/生产双模切换。
+- 关键改动：
+  - `GET /api/config/ui` 运行期下发 UI 配置
+  - 登录页演示账号卡片由后端下发，关闭时前端 bundle 无明文密码
+  - `SHOW_DEMO_LOGIN` / `SHOW_ROADMAP` 环境变量
+  - `ClauseViewer` 摘录截断观感修复
+- 验收：327 项 pytest 全绿，前端 build 零错误
+
+## T55 · 风险卡片 AI 一键重写示范条款
+
+- 版本：v2.0.22，2026-10-26
+- 状态：已落地
+- 目标：在风险卡片上生成可复制替换的完整示范条款。
+- 关键改动：
+  - `POST /api/qa/rewrite-clause`
+  - `RiskCard.vue` 新增生成按钮
+  - `ReviewDetailView.vue` 红绿对照弹窗与一键复制
+- 验收：331 项 pytest 全绿，前端 build 零错误
+
+## T56 · 审计日志 CSV 导出 + 报告中心批量打包 ZIP
+
+- 版本：v2.0.23，2026-10-26
+- 状态：已落地
+- 目标：审计日志可导出 CSV，报告中心支持批量 ZIP 打包。
+- 关键改动：
+  - `GET /api/audit/export.csv`
+  - `POST /api/reports/export-zip`
+  - `AuditLogView.vue` 导出按钮
+  - `ReportsView.vue` 勾选与打包按钮
+- 验收：335 项 pytest 全绿，前端 build 零错误
+
+## v2.0.24 · 全格式上传与交付增强
+
+- 版本：v2.0.24，2026-10-26
+- 状态：已落地
+- 目标：支持图片合同 OCR 上传，增强 ZIP 交付。
+- 关键改动：
+  - 图片格式 `.png/.jpg` 上传与 OCR
+  - ZIP 三格式多选
+  - 界面适配
+- 验收：已随版本发布，详细记录见 Git 历史与 Release Notes
+
+## T57 · 双版本合同比对审查与谈判轮次防暗改引擎
+
+- 版本：v2.0.25，2026-10-26
+- 状态：已落地
+- 目标：比对双版本合同，识别条款级变更与暗改风险。
+- 关键改动：
+  - `core/contract_diff.py`
+  - `POST /api/diff/compare`
+  - `POST /api/diff/assess`
+  - `ContractDiffView.vue`
+- 验收：345 项 pytest 全绿，前端 build 零错误，真实语料冒烟通过
+
+## T58 · 审查详情合同快速切换与深度工具预算
+
+- 版本：v2.0.26，2026-10-27
+- 状态：已落地
+- 目标：审查详情页快速切换已完成合同；深度档支持四大工具全部接力。
+- 关键改动：
+  - `core/react_agent.py` 深度档步数 3→4
+  - `QaChatView.vue` 页头文案同步
+  - `ReviewDetailView.vue` 新增合同切换下拉
+  - `tests/test_t58_tool_budget.py`
+- 验收：348 项 pytest 全绿，前端 build 零错误
