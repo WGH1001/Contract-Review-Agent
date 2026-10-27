@@ -1,0 +1,2486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>企业级 AI 合同风险审查与法务问答智能体 · 产品原型 v1.0</title>
+<style>
+/* ================= 全局设计变量与重置（对标 Element Plus + Contract-Review-Agent v2.0.25） ================= */
+:root {
+  --navy: #0f172a;
+  --navy-light: #1e293b;
+  --navy-hover: #334155;
+  --blue: #2563eb;
+  --blue-hover: #1d4ed8;
+  --blue-soft: #eff6ff;
+  --indigo: #4f46e5;
+  --purple: #7c3aed;
+  --purple-soft: #f3e8ff;
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --line: #e2e8f0;
+  --line-light: #f8fafc;
+  --txt: #0f172a;
+  --txt-sec: #475569;
+  --mut: #64748b;
+  --red: #dc2626;
+  --red-soft: #fef2f2;
+  --orange: #ea580c;
+  --orange-soft: #fff7ed;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --green: #16a34a;
+  --green-soft: #f0fdf4;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--txt);
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--blue); text-decoration: none; cursor: pointer; }
+a:hover { text-decoration: underline; }
+.hidden { display: none !important; }
+
+/* 图标与通用工具 */
+.ic { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; flex-shrink: 0; }
+.ic.lg { width: 22px; height: 22px; vertical-align: -5px; }
+.ic.xl { width: 32px; height: 32px; vertical-align: -8px; stroke-width: 1.5; }
+.flex { display: flex; }
+.items-center { align-items: center; }
+.justify-between { justify-content: space-between; }
+.gap-2 { gap: 8px; }
+.gap-3 { gap: 12px; }
+.gap-4 { gap: 16px; }
+
+/* 按钮规范 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--txt);
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.btn:hover { border-color: #cbd5e1; background: #f8fafc; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #ffffff; font-weight: 600; }
+.btn.primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
+.btn.purple { background: var(--purple); border-color: var(--purple); color: #ffffff; font-weight: 600; }
+.btn.purple:hover { background: #6d28d9; border-color: #6d28d9; }
+.btn.warning { background: var(--amber); border-color: var(--amber); color: #ffffff; font-weight: 600; }
+.btn.warning:hover { background: #b45309; border-color: #b45309; }
+.btn.danger { background: var(--red); border-color: var(--red); color: #ffffff; font-weight: 600; }
+.btn.danger:hover { background: #b91c1c; border-color: #b91c1c; }
+.btn.sm { padding: 3px 10px; font-size: 12px; border-radius: 4px; }
+.btn.plain-primary { background: var(--blue-soft); border-color: #bfdbfe; color: var(--blue); }
+.btn.plain-primary:hover { background: #dbeafe; }
+.btn.plain-warning { background: var(--amber-soft); border-color: #fde68a; color: var(--amber); }
+.btn.plain-warning:hover { background: #fef3c7; }
+.btn.plain-danger { background: var(--red-soft); border-color: #fecaca; color: var(--red); }
+.btn.plain-danger:hover { background: #fee2e2; }
+.btn.text { border-color: transparent; background: transparent; padding: 4px 8px; color: var(--txt-sec); }
+.btn.text:hover { background: #f1f5f9; color: var(--txt); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 徽标 Tag 规范 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.tag.high { background: var(--red-soft); color: var(--red); border-color: #fecaca; }
+.tag.medium { background: var(--amber-soft); color: var(--amber); border-color: #fde68a; }
+.tag.low { background: #f0f9ff; color: #0284c7; border-color: #bae6fd; }
+.tag.info { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+.tag.success { background: var(--green-soft); color: var(--green); border-color: #bbf7d0; }
+.tag.purple { background: var(--purple-soft); color: var(--purple); border-color: #e9d5ff; }
+.tag.doc-type { font-size: 11px; font-weight: 700; border-radius: 3px; padding: 1px 6px; }
+.tag.doc-docx { background: #e0f2fe; color: #0369a1; border-color: #bae6fd; }
+.tag.doc-pdf { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.tag.doc-ocr { background: #fef3c7; color: #b45309; border-color: #fde68a; }
+.tag.doc-txt { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+
+/* ================= 登录门视图 ================= */
+.login-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 20%, #1e293b 0%, #0f172a 100%);
+  padding: 24px;
+}
+.login-card {
+  width: 440px;
+  max-width: 100%;
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 36px 36px 28px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4);
+}
+.login-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.login-logo-box {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--blue), var(--indigo));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+.login-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--navy);
+  letter-spacing: -0.3px;
+}
+.login-sub {
+  font-size: 12.5px;
+  color: var(--mut);
+  margin-bottom: 22px;
+}
+.demo-accounts {
+  background: #f8fafc;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-bottom: 20px;
+}
+.demo-accounts-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.demo-chips {
+  display: flex;
+  gap: 8px;
+}
+.demo-chip {
+  flex: 1;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: left;
+}
+.demo-chip:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.demo-chip-role {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--navy);
+}
+.demo-chip-cred {
+  font-size: 11px;
+  color: var(--mut);
+}
+
+/* 表单输入控件 */
+.form-group {
+  margin-bottom: 16px;
+}
+.form-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--txt-sec);
+  margin-bottom: 6px;
+}
+.form-input, .form-select {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 13.5px;
+  background: #ffffff;
+  color: var(--txt);
+  transition: border-color 0.15s;
+  outline: none;
+}
+.form-input:focus, .form-select:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+.login-footer-info {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--mut);
+  line-height: 1.65;
+}
+
+/* ================= 主应用外壳 (App Shell) ================= */
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.app-header {
+  height: 58px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  gap: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  box-shadow: var(--shadow-sm);
+}
+.brand-area {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+.brand-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--blue), var(--indigo));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  color: #fff;
+}
+.brand-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--navy);
+  letter-spacing: -0.2px;
+}
+.env-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1px solid #bfdbfe;
+  padding: 2px 10px;
+  border-radius: 99px;
+}
+.header-spacer { flex: 1; }
+
+.header-dropdown-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--txt);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+  user-select: none;
+}
+.header-dropdown-pill:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.user-name-label { font-weight: 700; color: var(--navy); }
+.role-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-weight: 700;
+}
+.role-badge.admin { background: var(--red-soft); color: var(--red); }
+.role-badge.spec { background: var(--blue-soft); color: var(--blue); }
+
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: calc(100vh - 58px);
+}
+.app-sidebar {
+  width: 224px;
+  background: var(--navy);
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  padding: 14px 10px;
+  user-select: none;
+}
+.menu-group-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+  padding: 14px 12px 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.menu-item:hover { background: var(--navy-light); color: #ffffff; }
+.menu-item.active {
+  background: var(--blue) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+.menu-item .menu-icon { font-size: 15px; }
+.sidebar-footer {
+  margin-top: auto;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.7;
+}
+.sidebar-footer b { color: #e2e8f0; }
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 22px 28px;
+  overflow-x: hidden;
+}
+
+/* 页面切换动画与容器 */
+.view-panel {
+  display: none;
+  animation: craFadeIn 0.2s ease-out;
+}
+.view-panel.active { display: block; }
+@keyframes craFadeIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.page-hd {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 18px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.page-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--navy);
+  letter-spacing: -0.2px;
+}
+.page-subtitle {
+  color: var(--mut);
+  font-size: 12.5px;
+  margin-top: 3px;
+}
+.card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 统计指标卡网格 */
+.stat-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stat-card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.stat-label { font-size: 12px; font-weight: 600; color: var(--mut); }
+.stat-num { font-size: 28px; font-weight: 800; color: var(--navy); line-height: 1.2; margin: 6px 0; }
+.stat-num.danger { color: var(--red); }
+.stat-num.warning { color: var(--amber); }
+.stat-num.primary { color: var(--blue); }
+.stat-sub { font-size: 11.5px; color: var(--mut); }
+
+/* 表格样式 */
+.data-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+  font-size: 13px;
+}
+.data-table th {
+  background: #f8fafc;
+  color: var(--txt-sec);
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  color: var(--txt);
+  vertical-align: middle;
+}
+.data-table tr:last-child td { border-bottom: none; }
+.data-table tbody tr:hover td { background: #f8fafc; }
+
+/* ================= 审查详情与批注页 (ReviewDetailView) ================= */
+.stepper-bar {
+  display: flex;
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 18px;
+  margin-bottom: 18px;
+  overflow-x: auto;
+  gap: 12px;
+}
+.step-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--mut);
+  white-space: nowrap;
+}
+.step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: var(--txt-sec);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.step-item.done { color: var(--navy); font-weight: 600; }
+.step-item.done .step-dot { background: #dcfce7; color: var(--green); }
+.step-item.active { color: var(--blue); font-weight: 700; }
+.step-item.active .step-dot { background: var(--blue); color: #ffffff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2); }
+.step-sep { height: 1px; flex: 1; min-width: 20px; background: #e2e8f0; }
+
+.workbench-split {
+  display: grid;
+  grid-template-columns: 4fr 6fr;
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .workbench-split { grid-template-columns: 1fr; }
+}
+
+/* 风险卡片列表 */
+.risk-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.risk-card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--mut);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+.risk-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+.risk-card.active-card {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}
+.risk-card.level-high { border-left-color: var(--red); }
+.risk-card.level-medium { border-left-color: var(--amber); }
+.risk-card.level-low { border-left-color: #0284c7; }
+
+.rc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  gap: 8px;
+}
+.rc-title { font-weight: 700; font-size: 13.5px; color: var(--navy); }
+.rc-quote-box {
+  background: #fffbeb;
+  border-left: 3px solid #f59e0b;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #92400e;
+  margin: 6px 0 8px;
+}
+.rc-desc { font-size: 12.5px; color: var(--txt-sec); line-height: 1.6; }
+.rc-sugg {
+  background: #f0fdf4;
+  border: 1px dashed #86efac;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #166534;
+  margin-top: 8px;
+}
+.rc-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  flex-wrap: wrap;
+}
+
+/* 右侧合同正文查看器 (ClauseViewer) */
+.clause-viewer {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  max-height: 720px;
+  overflow-y: auto;
+}
+.clause-block {
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  line-height: 1.8;
+  font-size: 13px;
+  transition: background 0.15s;
+}
+.clause-block:hover { background: #f8fafc; }
+.clause-block.highlight-target {
+  background: #fffbeb !important;
+  border: 1px solid #fde68a;
+  animation: pulseBg 1.5s infinite alternate;
+}
+@keyframes pulseBg {
+  from { background: #fffbeb; }
+  to { background: #fef3c7; }
+}
+.clause-no-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding: 1px 7px;
+  border-radius: 4px;
+  margin-right: 6px;
+}
+.quote-highlight {
+  background: #fde047;
+  color: #713f12;
+  font-weight: 600;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+/* ================= 双版本合同比对防暗改 (ContractDiffView) ================= */
+.diff-card-row {
+  display: grid;
+  grid-template-columns: 1fr 40px 1fr;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.diff-source-panel {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.vs-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 12px;
+  color: var(--mut);
+  margin: 0 auto;
+}
+
+.diff-pills-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+.pill-btn {
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--txt-sec);
+  border-radius: 99px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.pill-btn:hover { border-color: var(--blue); color: var(--blue); }
+.pill-btn.active { background: var(--navy); border-color: var(--navy); color: #ffffff; }
+.pill-btn.danger-pill { background: #fef2f2; border-color: #fca5a5; color: #b91c1c; }
+.pill-btn.danger-pill.active { background: var(--red); border-color: var(--red); color: #ffffff; }
+
+.diff-dual-table {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.diff-row-card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.diff-row-card.is-crit {
+  border: 1.5px solid #f87171;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.08);
+}
+.diff-row-top {
+  background: #f8fafc;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.diff-row-card.is-crit .diff-row-top {
+  background: #fef2f2;
+  border-bottom-color: #fee2e2;
+}
+.diff-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  divide-x: 1px solid var(--line);
+}
+.diff-pane {
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.75;
+}
+.diff-del {
+  background: #fee2e2;
+  color: #991b1b;
+  text-decoration: line-through;
+  padding: 1px 3px;
+  border-radius: 2px;
+}
+.diff-ins {
+  background: #dcfce7;
+  color: #166534;
+  text-decoration: none;
+  font-weight: 600;
+  padding: 1px 3px;
+  border-radius: 2px;
+  border-bottom: 1.5px solid #22c55e;
+}
+
+/* ================= 法务问答 ReAct 对话页 (QaChatView) ================= */
+.qa-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 16px;
+  height: calc(100vh - 120px);
+}
+@media (max-width: 900px) {
+  .qa-layout { grid-template-columns: 1fr; height: auto; }
+}
+.qa-sessions {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+}
+.qa-session-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--txt-sec);
+  transition: all 0.15s;
+}
+.qa-session-item:hover { background: #f1f5f9; color: var(--txt); }
+.qa-session-item.active { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+
+.qa-chat-box {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.qa-chat-header {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #f8fafc;
+}
+.qa-messages {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.msg-bubble {
+  max-width: 82%;
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+.msg-user {
+  align-self: flex-end;
+  background: var(--blue);
+  color: #ffffff;
+  border-bottom-right-radius: 2px;
+}
+.msg-assistant {
+  align-self: flex-start;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  color: var(--txt);
+  border-bottom-left-radius: 2px;
+}
+.react-chain-card {
+  background: #faf5ff;
+  border: 1px solid #e9d5ff;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #6b21a8;
+}
+.react-step-title {
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.qa-input-bar {
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+  background: #ffffff;
+  display: flex;
+  gap: 10px;
+}
+
+/* ================= 弹窗 Mask & Modal ================= */
+.mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+}
+.mask.open { display: flex; animation: craFadeIn 0.15s ease-out; }
+.modal {
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+  width: 580px;
+  max-width: 100%;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--line);
+}
+.modal.wide { width: 780px; }
+.modal-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.modal-title { font-size: 15px; font-weight: 700; color: var(--navy); }
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  color: var(--mut);
+  line-height: 1;
+}
+.modal-close:hover { color: var(--navy); }
+.modal-body {
+  padding: 20px;
+  overflow-y: auto;
+  line-height: 1.6;
+}
+.modal-footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  background: #f8fafc;
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+
+/* 消息 Toast */
+.toast-box {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--navy);
+  color: #ffffff;
+  padding: 10px 22px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--shadow-md);
+  z-index: 2000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.toast-box.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(5px);
+}
+</style>
+</head>
+<body>
+
+<!-- ======================= 1. 登录门视图 (#v-login) ======================= -->
+<div id="v-login" class="login-wrap">
+  <div class="login-card">
+    <div class="login-header">
+      <div class="login-logo-box">⚖️</div>
+      <div>
+        <div class="login-title">合同风险审查智能体</div>
+        <div class="login-sub">企业级风控与法务问答系统 · v2.0.25</div>
+      </div>
+    </div>
+
+    <!-- 演示账号快捷卡片 -->
+    <div class="demo-accounts">
+      <div class="demo-accounts-title">
+        <span>🚀 演示账号快速登录（点击一键带入凭据）：</span>
+      </div>
+      <div class="demo-chips">
+        <div class="demo-chip" onclick="fillLogin('specialist', '123456', 'dept_legal')">
+          <div class="demo-chip-role">🧑‍💼 法务专员</div>
+          <div class="demo-chip-cred">specialist / 123456</div>
+        </div>
+        <div class="demo-chip" onclick="fillLogin('admin', 'admin123', 'dept_legal')">
+          <div class="demo-chip-role">🛡️ 系统管理员</div>
+          <div class="demo-chip-cred">admin / admin123</div>
+        </div>
+      </div>
+    </div>
+
+    <form onsubmit="handleLoginSubmit(event)">
+      <div class="form-group">
+        <label class="form-label">登录账号</label>
+        <input type="text" id="login-username" class="form-input" value="specialist" required placeholder="请输入用户名" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">密码</label>
+        <input type="password" id="login-password" class="form-input" value="123456" required placeholder="请输入登录密码" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">登录所属业务部门 / 租户</label>
+        <select id="login-tenant" class="form-select">
+          <option value="dept_legal">法务合规部 (dept_legal)</option>
+          <option value="dept_purchase">采购管理部 (dept_purchase)</option>
+          <option value="dept_sales">商务销售部 (dept_sales)</option>
+        </select>
+      </div>
+      <div style="margin-top: 22px;">
+        <button type="submit" class="btn primary" style="width: 100%; padding: 10px; font-size: 14px;">
+          登 录 工 作 台
+        </button>
+      </div>
+    </form>
+
+    <div class="login-footer-info">
+      <div>🔒 生产级 bcrypt 密码加密 · 支持 OAuth2 与企业 SSO 单点登录</div>
+      <div>🏛️ 多租户数据与红线配置物理隔离 · 345 项 pytest 自动化测试全绿保证</div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= 2. 主应用外壳 (#v-app) ======================= -->
+<div id="v-app" class="app-shell hidden">
+  <!-- 顶栏 Header -->
+  <header class="app-header">
+    <div class="brand-area" onclick="switchNav('dashboard')">
+      <span class="brand-logo">⚖️</span>
+      <span class="brand-title">合同风险审查 Agent</span>
+      <span class="env-badge">v2.0.25 生产基线</span>
+    </div>
+
+    <div class="header-spacer"></div>
+
+    <!-- 租户切换下拉 -->
+    <div class="header-dropdown-pill" onclick="showToast('已切换至采购管理部租户，红线与台账自动隔离')">
+      <span>🏢 当前部门：<b id="header-tenant-name">法务合规部</b></span>
+      <span style="font-size: 10px; color: var(--mut)">▾</span>
+    </div>
+
+    <!-- 用户信息下拉 -->
+    <div class="header-dropdown-pill" onclick="handleUserMenuClick()">
+      <span id="header-user-icon">🧑‍💼</span>
+      <span class="user-name-label" id="header-user-name">法务专员 (specialist)</span>
+      <span class="role-badge spec" id="header-role-badge">法务专员</span>
+      <span style="font-size: 10px; color: var(--mut)">▾</span>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <!-- 左侧深色侧栏 -->
+    <aside class="app-sidebar">
+      <div class="menu-group-label">核心审查工作流</div>
+      <div class="menu-item active" data-nav="dashboard" onclick="switchNav('dashboard')">
+        <span class="menu-icon">🏠</span>
+        <span>工作台大盘</span>
+      </div>
+      <div class="menu-item" data-nav="tasks" onclick="switchNav('tasks')">
+        <span class="menu-icon">📋</span>
+        <span>审查任务中心</span>
+      </div>
+      <div class="menu-item" data-nav="review-detail" onclick="switchNav('review-detail')">
+        <span class="menu-icon">🔍</span>
+        <span>审查详情与批注</span>
+      </div>
+      <div class="menu-item" data-nav="diff" onclick="switchNav('diff')">
+        <span class="menu-icon">⚖️</span>
+        <span>双版本比对 (T57)</span>
+      </div>
+      <div class="menu-item" data-nav="qa" onclick="switchNav('qa')">
+        <span class="menu-icon">💬</span>
+        <span>法务问答 (ReAct)</span>
+      </div>
+
+      <div class="menu-group-label">配置与交付资产</div>
+      <div class="menu-item" data-nav="rules" onclick="switchNav('rules')">
+        <span class="menu-icon">🛠</span>
+        <span>红线规则配置</span>
+      </div>
+      <div class="menu-item" data-nav="knowledge" onclick="switchNav('knowledge')">
+        <span class="menu-icon">📚</span>
+        <span>知识库热管理</span>
+      </div>
+      <div class="menu-item" data-nav="reports" onclick="switchNav('reports')">
+        <span class="menu-icon">📑</span>
+        <span>报告中心</span>
+      </div>
+
+      <div class="menu-group-label">架构与合规治理</div>
+      <div class="menu-item" data-nav="roadmap" onclick="switchNav('roadmap')">
+        <span class="menu-icon">🚀</span>
+        <span>能力路线与架构</span>
+      </div>
+      <div class="menu-item" data-nav="audit" onclick="switchNav('audit')">
+        <span class="menu-icon">🧾</span>
+        <span>审计日志 (Admin)</span>
+      </div>
+      <div class="menu-item" data-nav="change-password" onclick="switchNav('change-password')">
+        <span class="menu-icon">🔑</span>
+        <span>修改密码</span>
+      </div>
+
+      <div class="sidebar-footer">
+        <div><b>内核基线：</b>345 passed 全绿</div>
+        <div><b>双路 RAG：</b>民法典 65 条 + 动态模板</div>
+        <div><b>Redline：</b>Word 批注 / 扫描件 OCR 夹心</div>
+        <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="app-main">
+
+      <!-- ================= 视图 1：工作台大盘 ================= -->
+      <section id="p-dashboard" class="view-panel active">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">工作台大盘</h1>
+            <p class="page-subtitle">实时监控全合同审查流转负荷、高危红线阻断态势与多部门审查效率</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn" onclick="switchNav('diff')">⚖️ 双版本比对</button>
+            <button class="btn primary" onclick="openNewTaskModal()">+ 新建审查任务</button>
+          </div>
+        </div>
+
+        <div class="stat-grid-4">
+          <div class="stat-card">
+            <div class="stat-label">待人工复核合同</div>
+            <div class="stat-num warning">3 <span style="font-size: 13px; font-weight: normal">份</span></div>
+            <div class="stat-sub">需法务专员签字确认或驳回</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">后台队列正在审查</div>
+            <div class="stat-num primary">2 <span style="font-size: 13px; font-weight: normal">份</span></div>
+            <div class="stat-sub">Redis 任务队列并发处理中</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">今日检出高危红线风险</div>
+            <div class="stat-num danger">7 <span style="font-size: 13px; font-weight: normal">处</span></div>
+            <div class="stat-sub">触发违约金过高/定金超限强规则</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">历史累计完成审查</div>
+            <div class="stat-num">142 <span style="font-size: 13px; font-weight: normal">份</span></div>
+            <div class="stat-sub">平均审查耗时约 1.5 秒 / 份</div>
+          </div>
+        </div>
+
+        <!-- 中部图表与分布卡片 -->
+        <div class="card">
+          <div class="flex justify-between items-center" style="margin-bottom: 14px;">
+            <div style="font-weight: 700; font-size: 14px;">📊 风险严重度分布与审查耗时表现</div>
+            <span class="tag success">实时统计</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 14px;">
+              <div style="font-size: 12.5px; font-weight: 600; margin-bottom: 8px;">风险等级构成</div>
+              <div style="display: flex; height: 18px; border-radius: 4px; overflow: hidden; margin-bottom: 8px;">
+                <div style="width: 25%; background: var(--red);" title="高危 25%"></div>
+                <div style="width: 45%; background: var(--amber);" title="中危 45%"></div>
+                <div style="width: 30%; background: #0284c7;" title="提示 30%"></div>
+              </div>
+              <div style="display: flex; justify-content: space-between; font-size: 11.5px; color: var(--mut);">
+                <span>🔴 高危红线 (25%)</span>
+                <span>🟡 中危偏差 (45%)</span>
+                <span>🔵 提示性条款 (30%)</span>
+              </div>
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 14px;">
+              <div style="font-size: 12.5px; font-weight: 600; margin-bottom: 8px;">审查模式性能对比（秒/份）</div>
+              <div style="font-size: 12px; color: var(--txt-sec); line-height: 1.8;">
+                <div>⚡ 纯规则引擎：<b>0.08s</b>（0 Token，毫秒级快速拦截）</div>
+                <div>⚖️ 规则 + AI 语义：<b>1.45s</b>（智谱 GLM / MaaS 双通道并发）</div>
+                <div>🧠 ReAct 深度追问：<b>3.20s</b>（4 工具挂载受控思维链）</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 任务列表简表 -->
+        <div class="card">
+          <div class="flex justify-between items-center" style="margin-bottom: 12px;">
+            <div style="font-weight: 700; font-size: 14px;">📑 近期合同审查台账</div>
+            <button class="btn sm" onclick="switchNav('tasks')">查看全部任务 →</button>
+          </div>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>合同名称</th>
+                  <th>格式</th>
+                  <th>所属租户</th>
+                  <th>审查模式</th>
+                  <th>状态</th>
+                  <th>检出风险</th>
+                  <th>耗时</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>#142</td>
+                  <td><b>北京市某智慧政务大数据平台技术开发合同.docx</b></td>
+                  <td><span class="tag doc-type doc-docx">DOCX</span></td>
+                  <td>法务合规部</td>
+                  <td>规则+AI语义</td>
+                  <td><span class="tag success">已完成</span></td>
+                  <td><span class="tag high">高 2</span> <span class="tag medium">中 3</span></td>
+                  <td>1.4s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情批注</button>
+                    <button class="btn sm" onclick="switchNav('diff')">比对修订稿</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td>#141</td>
+                  <td><b>上海供应链传感器成套设备采购框架协议_2026.pdf</b></td>
+                  <td><span class="tag doc-type doc-pdf">PDF</span></td>
+                  <td>采购管理部</td>
+                  <td>纯规则审查</td>
+                  <td><span class="tag success">已完成</span></td>
+                  <td><span class="tag high">高 1</span> <span class="tag low">提示 2</span></td>
+                  <td>0.1s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情批注</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td>#140</td>
+                  <td><b>保密协议NDA_盖章扫描件.png</b></td>
+                  <td><span class="tag doc-type doc-ocr">图片OCR</span></td>
+                  <td>商务销售部</td>
+                  <td>规则+AI语义</td>
+                  <td><span class="tag success">已完成</span></td>
+                  <td><span class="tag medium">中 2</span></td>
+                  <td>2.8s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情批注</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 2：审查任务中心 ================= -->
+      <section id="p-tasks" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">审查任务中心</h1>
+            <p class="page-subtitle">支持 Word、PDF、Markdown、TXT 及拍照图片全格式离线 OCR 解析与审查全生命周期管理</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn primary" onclick="openNewTaskModal()">+ 新建审查任务</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <!-- 筛选工具栏 -->
+          <div class="flex justify-between items-center gap-2" style="margin-bottom: 14px; flex-wrap: wrap;">
+            <div class="flex gap-2 items-center">
+              <input type="text" class="form-input" style="width: 220px;" placeholder="搜索合同名称..." />
+              <select class="form-select" style="width: 150px;">
+                <option value="">全部文档格式</option>
+                <option value="docx">Word (.docx)</option>
+                <option value="pdf">PDF 与扫描件 (.pdf)</option>
+                <option value="txt">纯文本 (.txt / .md)</option>
+                <option value="img">拍照图片 (.png / .jpg)</option>
+              </select>
+              <select class="form-select" style="width: 130px;">
+                <option value="">全部状态</option>
+                <option value="done">审查完成</option>
+                <option value="running">审查中</option>
+                <option value="failed">审查失败</option>
+              </select>
+            </div>
+            <div>
+              <button class="btn" onclick="showToast('台账已刷新')">🔄 刷新</button>
+            </div>
+          </div>
+
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 40px;"><input type="checkbox" /></th>
+                  <th>任务ID</th>
+                  <th>合同文件名称</th>
+                  <th>格式</th>
+                  <th>审查模式</th>
+                  <th>状态</th>
+                  <th>页数/字符</th>
+                  <th>红线风险统计</th>
+                  <th>耗时</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><input type="checkbox" checked /></td>
+                  <td>#142</td>
+                  <td><b>北京市某智慧政务大数据平台技术开发合同.docx</b></td>
+                  <td><span class="tag doc-type doc-docx">DOCX</span></td>
+                  <td>规则 + AI语义</td>
+                  <td><span class="tag success">审查完成</span></td>
+                  <td>12页 / 18,420字</td>
+                  <td><span class="tag high">高危 2</span> <span class="tag medium">中危 3</span></td>
+                  <td>1.4s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情</button>
+                    <button class="btn sm" onclick="showToast('正在导出报告...')">⬇ 报告</button>
+                    <button class="btn sm" onclick="switchNav('diff')">比对</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td><input type="checkbox" /></td>
+                  <td>#141</td>
+                  <td><b>上海供应链传感器成套设备采购框架协议_2026.pdf</b></td>
+                  <td><span class="tag doc-type doc-pdf">PDF</span></td>
+                  <td>纯规则审查</td>
+                  <td><span class="tag success">审查完成</span></td>
+                  <td>8页 / 11,200字</td>
+                  <td><span class="tag high">高危 1</span> <span class="tag low">提示 2</span></td>
+                  <td>0.1s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情</button>
+                    <button class="btn sm" onclick="showToast('正在导出报告...')">⬇ 报告</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td><input type="checkbox" /></td>
+                  <td>#140</td>
+                  <td><b>保密协议NDA_盖章扫描件.png</b></td>
+                  <td><span class="tag doc-type doc-ocr">图片OCR</span></td>
+                  <td>规则 + AI语义</td>
+                  <td><span class="tag success">审查完成</span></td>
+                  <td>3页 / 3,450字</td>
+                  <td><span class="tag medium">中危 2</span></td>
+                  <td>2.8s</td>
+                  <td>
+                    <button class="btn sm plain-primary" onclick="switchNav('review-detail')">详情</button>
+                    <button class="btn sm" onclick="showToast('正在导出报告...')">⬇ 报告</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 3：审查详情与批注工作台 ================= -->
+      <section id="p-review-detail" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="tag doc-type doc-docx">DOCX</span>
+              <h1 class="page-title" style="font-size: 18px;">北京市某智慧政务大数据平台技术开发合同.docx</h1>
+              <span class="tag success">审查通过 (需复核)</span>
+            </div>
+            <p class="page-subtitle">任务 #142 · 软件开发服务类 · 审查耗时 1.4s · 检出高危风险 2 处、中危偏差 3 处</p>
+          </div>
+          <div class="flex gap-2" style="flex-wrap: wrap;">
+            <button class="btn sm" onclick="showToast('审查报告 .docx 已生成并开始下载')">⬇ 审查报告 docx</button>
+            <button class="btn sm plain-primary" onclick="showToast('Redline 批注副本已生成（含 Word 原生气泡批注）')">📝 Redline 批注副本</button>
+            <button class="btn sm" onclick="showToast('CSV 明细已下载')">⬇ CSV 明细</button>
+            <button class="btn sm plain-warning" onclick="switchNav('diff')">⚖️ 比对修订稿</button>
+            <button class="btn sm purple" onclick="openQaDrawer()">🤖 针对本合同追问 AI 法务</button>
+          </div>
+        </div>
+
+        <!-- 7 阶段流式状态机进度条 (FlowStepper) -->
+        <div class="stepper-bar">
+          <div class="step-item done"><div class="step-dot">✓</div><span>1. 噪音剥离</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>2. 全文解析</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>3. 条款切分</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>4. 要素抽取</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>5. 红线审查</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>6. 语义深审</span></div>
+          <div class="step-sep"></div>
+          <div class="step-item done"><div class="step-dot">✓</div><span>7. 报告生成</span></div>
+        </div>
+
+        <!-- 40% / 60% 主体分屏 -->
+        <div class="workbench-split">
+          <!-- 左侧 40%：风险卡片列表 -->
+          <div class="risk-card-list">
+            <div class="flex justify-between items-center" style="margin-bottom: 4px;">
+              <div style="font-weight: 700; font-size: 13.5px;">审查检出风险项 (共 5 项)</div>
+              <div class="flex gap-1">
+                <span class="tag high" style="cursor: pointer;">高危 2</span>
+                <span class="tag medium" style="cursor: pointer;">中危 3</span>
+              </div>
+            </div>
+
+            <!-- 卡片 1 (高危) -->
+            <div class="risk-card level-high active-card" onclick="selectRiskCard(1, 'clause-5')">
+              <div class="rc-head">
+                <div class="flex items-center gap-2">
+                  <span class="tag high">高危</span>
+                  <span class="rc-title">[R02] 违约金比例过高超法律合理上限</span>
+                </div>
+                <span class="tag info">第五条</span>
+              </div>
+              <div class="rc-quote-box">
+                <b>原文逐字摘录：</b>“任何一方违约的，应向守约方支付合同总额50%的违约金。”
+              </div>
+              <div class="rc-desc">
+                根据《民法典》第 585 条及相关司法解释，约定的违约金超过造成损失的 30% 的，一般可以认定为“过分高于造成的损失”。本条约定 50% 违约金极易在发生轻微违约时引发巨额赔偿风险。
+              </div>
+              <div class="rc-sugg">
+                💡 <b>修改建议：</b>建议将违约金上限明确调整为不超过合同总金额的 20%，并追加按实际直接损失赔付的限额兜底条款。
+              </div>
+              <div class="rc-actions">
+                <button class="btn sm primary" onclick="openRewriteModal('第五条', '违约金过高', '将违约金调至20%以内并封顶', '任何一方违约的，应向守约方支付合同总额50%的违约金。')">✨ 生成修订条文 (T55)</button>
+                <button class="btn sm" onclick="showToast('已录入部门误报抑制自学习记忆库')">🚫 误报抑制</button>
+                <button class="btn sm" onclick="showToast('已确认风险')">✅ 确认风险</button>
+              </div>
+            </div>
+
+            <!-- 卡片 2 (高危) -->
+            <div class="risk-card level-high" onclick="selectRiskCard(2, 'clause-2')">
+              <div class="rc-head">
+                <div class="flex items-center gap-2">
+                  <span class="tag high">高危</span>
+                  <span class="rc-title">[R01] 定金约定比例超过法定 20% 限额</span>
+                </div>
+                <span class="tag info">第二条</span>
+              </div>
+              <div class="rc-quote-box">
+                <b>原文逐字摘录：</b>“甲方于签订后支付合同总额35%的定金”
+              </div>
+              <div class="rc-desc">
+                违反《民法典》第 586 条第 2 款之强制性规定：定金数额不得超过主合同标的额的 20%，超过部分不产生定金效力。
+              </div>
+              <div class="rc-sugg">
+                💡 <b>修改建议：</b>将定金比例调整为合同总金额的 20% 以内，超出部分转为预付款或首期进度款。
+              </div>
+              <div class="rc-actions">
+                <button class="btn sm primary" onclick="openRewriteModal('第二条', '定金超限', '将定金下调至20%以内', '甲方于签订后支付合同总额35%的定金')">✨ 生成修订条文</button>
+                <button class="btn sm" onclick="showToast('已确认风险')">✅ 确认风险</button>
+              </div>
+            </div>
+
+            <!-- 卡片 3 (中危) -->
+            <div class="risk-card level-medium" onclick="selectRiskCard(3, 'clause-3')">
+              <div class="rc-head">
+                <div class="flex items-center gap-2">
+                  <span class="tag medium">中危</span>
+                  <span class="rc-title">[R07] 单方无条件随时任意解除权</span>
+                </div>
+                <span class="tag info">第三条</span>
+              </div>
+              <div class="rc-quote-box">
+                <b>原文逐字摘录：</b>“甲方有权随时解除合同，且对间接损失概不负责。”
+              </div>
+              <div class="rc-desc">
+                赋予单一主体不受限制的任意解除权，且单方免除自身间接损失赔偿责任，显失公平。
+              </div>
+              <div class="rc-actions">
+                <button class="btn sm primary" onclick="openRewriteModal('第三条', '任意解除权不对等', '限制解除条件需提前30天书面通知并赔偿已发生成本', '甲方有权随时解除合同，且对间接损失概不负责。')">✨ 生成修订条文</button>
+                <button class="btn sm" onclick="showToast('已确认风险')">✅ 确认风险</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧 60%：ClauseViewer 合同正文查看器 -->
+          <div class="clause-viewer">
+            <div class="flex justify-between items-center" style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line);">
+              <div style="font-weight: 700; font-size: 13.5px;">📖 合同原文对照 (支持双向联动定位高亮)</div>
+              <div class="flex gap-2">
+                <button class="btn sm" onclick="showToast('全文模式')">全文展开</button>
+                <button class="btn sm plain-primary" onclick="showToast('仅高亮风险条款')">🔍 仅看风险条款</button>
+              </div>
+            </div>
+
+            <!-- 首部 -->
+            <div class="clause-block" id="clause-header">
+              <span class="clause-no-badge">首部</span>
+              <strong>北京市某智慧政务大数据平台技术开发与运维服务合同</strong><br>
+              甲方：北京市政务云大数据发展管理委员会（以下简称“甲方”）<br>
+              乙方：北京华星高科信息技术产业股份有限公司（以下简称“乙方”）
+            </div>
+
+            <!-- 第一条 -->
+            <div class="clause-block" id="clause-1">
+              <span class="clause-no-badge">第一条</span>
+              <strong>合同标的与服务范围</strong><br>
+              乙方负责按照招标文件及响应技术方案要求，为甲方搭建智慧政务数据交换湖仓及可视化大屏系统，并提供自系统初验通过之日起为期两年的驻场运维与技术保障服务。
+            </div>
+
+            <!-- 第二条 -->
+            <div class="clause-block" id="clause-2">
+              <span class="clause-no-badge">第二条</span>
+              <strong>价款支付与定金条款</strong><br>
+              本合同技术开发总价为人民币肆佰捌拾万元整（¥4,800,000.00）。<span class="quote-highlight">甲方于签订后支付合同总额35%的定金</span>，首期系统联调上线验收后支付45%，终验合格后支付剩余20%尾款。
+            </div>
+
+            <!-- 第三条 -->
+            <div class="clause-block" id="clause-3">
+              <span class="clause-no-badge">第三条</span>
+              <strong>知识产权与合同解除</strong><br>
+              定制开发软件著作权归甲方所有。<span class="quote-highlight">甲方有权随时解除合同，且对间接损失概不负责。</span>乙方如欲解除合同，须提前六十日提出申请并征得甲方书面批准。
+            </div>
+
+            <!-- 第四条 -->
+            <div class="clause-block" id="clause-4">
+              <span class="clause-no-badge">第四条</span>
+              <strong>保密与数据安全</strong><br>
+              任何一方因签署及履行本合同知悉的对方政府政务数据及商业秘密，均应承担严格保密义务，不得泄露给任何第三方，保密期限不受本合同终止影响。
+            </div>
+
+            <!-- 第五条 -->
+            <div class="clause-block highlight-target" id="clause-5">
+              <span class="clause-no-badge">第五条</span>
+              <strong>违约责任与争议管辖</strong><br>
+              任何一方迟延履行超过十五日的，守约方有权催告。<span class="quote-highlight">任何一方违约的，应向守约方支付合同总额50%的违约金。</span>因本合同引起的争议，由北京市海淀区人民法院诉讼管辖。
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 4：双版本合同比对审查与防暗改工作台 (T57) ================= -->
+      <section id="p-diff" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">⚖️ 双版本合同比对审查与谈判防暗改工作台</h1>
+            <p class="page-subtitle">四阶段确定性条款对齐（消解增删条款致全文编号顺延错位） · 5 类关键要素暗改雷达 · 红线风险消长闭环</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn warning" onclick="handleBatchAssessDemo()">🧠 批量 AI 评估变更 (≤15条)</button>
+            <button class="btn" onclick="exportDiffCsvDemo()">⬇ 导出差异 CSV</button>
+          </div>
+        </div>
+
+        <!-- 双源配置卡片 -->
+        <div class="card">
+          <div class="diff-card-row">
+            <!-- V1 -->
+            <div class="diff-source-panel">
+              <div class="flex justify-between items-center" style="margin-bottom: 8px;">
+                <span class="tag doc-docx" style="font-size: 12px; font-weight: 700;">📘 V1 基准稿 (我方初审稿)</span>
+                <span class="tag success">已锁定</span>
+              </div>
+              <div style="font-weight: 700; font-size: 13.5px;">#142 北京市某智慧政务大数据平台技术开发合同.docx</div>
+              <div style="font-size: 11.5px; color: var(--mut); margin-top: 4px;">来源：审查详情页带入 · 包含 5 处基准条款与既有红线</div>
+            </div>
+
+            <!-- VS -->
+            <div class="vs-badge">VS</div>
+
+            <!-- V2 -->
+            <div class="diff-source-panel" style="background: #fffbeb; border-color: #fde68a;">
+              <div class="flex justify-between items-center" style="margin-bottom: 8px;">
+                <span class="tag" style="background: #fef3c7; color: #b45309; font-weight: 700;">📙 V2 对方修订稿 (对方返回版本)</span>
+                <span class="tag info">最新上传</span>
+              </div>
+              <div style="font-weight: 700; font-size: 13.5px;">对方抹除修订痕迹返回稿_20261026_修改稿.docx</div>
+              <div style="font-size: 11.5px; color: #b45309; margin-top: 4px;">系统已自动对齐并在 0.1 秒内完成 5 类暗改雷达扫描</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 顶部 4 指标卡 -->
+        <div class="stat-grid-4">
+          <div class="stat-card">
+            <div class="stat-label">整体文本重合度</div>
+            <div class="stat-num primary">87.5%</div>
+            <div class="stat-sub">V1 共 6 条 · V2 共 7 条 · 顺延 4 条零误报</div>
+          </div>
+
+          <div class="stat-card" style="border-color: #fca5a5; background: #fff5f5; cursor: pointer;" onclick="filterDiff('critical')">
+            <div class="stat-label" style="display: flex; justify-content: space-between;">
+              <span>🚨 关键要素暗改预警</span>
+              <span style="color: var(--blue); font-size: 11px;">点击过滤 →</span>
+            </div>
+            <div class="stat-num danger">3 <span style="font-size: 13px; font-weight: normal">处</span></div>
+            <div class="stat-sub">检出“表面让步违约金、暗改仲裁管辖与主体”</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-label">红线风险消长三态 (V1 → V2)</div>
+            <div style="display: flex; gap: 6px; margin: 8px 0;">
+              <div style="flex: 1; text-align: center; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 4px;">
+                <div style="font-weight: 800; color: var(--green); font-size: 15px;">1</div>
+                <div style="font-size: 10.5px; color: var(--green);">✅ 已消除</div>
+              </div>
+              <div style="flex: 1; text-align: center; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 4px;">
+                <div style="font-weight: 800; color: var(--amber); font-size: 15px;">2</div>
+                <div style="font-size: 10.5px; color: var(--amber);">⚠️ 仍存留</div>
+              </div>
+              <div style="flex: 1; text-align: center; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 4px;">
+                <div style="font-weight: 800; color: var(--red); font-size: 15px;">1</div>
+                <div style="font-size: 10.5px; color: var(--red);">🔥 新引入</div>
+              </div>
+            </div>
+            <div class="stat-sub">定金风险下调已消除 · 新增免责新风险</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-label">谈判回击操作区</div>
+            <div style="margin: 8px 0;">
+              <button class="btn sm warning" style="width: 100%; justify-content: center; margin-bottom: 6px;" onclick="handleBatchAssessDemo()">🧠 AI 评估全部变更</button>
+              <button class="btn sm" style="width: 100%; justify-content: center;" onclick="exportDiffCsvDemo()">⬇ 导出差异 CSV</button>
+            </div>
+            <div class="stat-sub">对齐核心 100% 纯 Python · 0 Token 毫秒级</div>
+          </div>
+        </div>
+
+        <!-- 过滤胶囊工具栏 -->
+        <div class="diff-pills-bar">
+          <button class="pill-btn active" data-filter="all" onclick="filterDiff('all')">全部变更 (4)</button>
+          <button class="pill-btn danger-pill" data-filter="critical" onclick="filterDiff('critical')">🚨 暗改预警 (3)</button>
+          <button class="pill-btn" data-filter="modified" onclick="filterDiff('modified')">✏️ 修改 (2)</button>
+          <button class="pill-btn" data-filter="added" onclick="filterDiff('added')">➕ 新增 (1)</button>
+          <button class="pill-btn" data-filter="deleted" onclick="filterDiff('deleted')">➖ 删除 (1)</button>
+          <button class="pill-btn" data-filter="renumbered" onclick="filterDiff('renumbered')">🔢 仅条款号顺延 (3 · 默认折叠)</button>
+        </div>
+
+        <!-- 比对双栏列表 -->
+        <div class="diff-dual-table">
+          <!-- 差异条目 1：首部主体暗改 (首部一等公民) -->
+          <div class="diff-row-card is-crit" data-type="critical modified">
+            <div class="diff-row-top">
+              <div class="flex items-center gap-2">
+                <span class="tag" style="background: #dbeafe; color: #1d4ed8;">✏️ 内容修改</span>
+                <span class="tag purple">📌 合同首部（签约主体核心区）</span>
+                <span class="tag high" style="font-weight: 800;">🚨 暗改预警</span>
+                <span class="tag" style="background: #fee2e2; color: #991b1b; border-color: #fca5a5;">主体反转</span>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm warning" onclick="showAiAssessSingle('首部主体', 'trap', '对方悄悄将签署主体更换为其关联的空壳劳务公司，存在主体履行能力缺失风险！', '坚持要求由北京华星高科产业股份有限公司直接签约并承担连带履约担保。')">🧠 AI 评估</button>
+                <button class="btn sm primary" onclick="openRewriteModal('首部', '主体偷换暗改', '恢复我方指定的原总公司主体', '乙方：北京华星高科劳务分包有限公司')">✨ 重写回击</button>
+              </div>
+            </div>
+            <div class="diff-panes">
+              <div class="diff-pane">
+                <div style="font-weight: 700; color: #0369a1; margin-bottom: 4px;">V1 基准稿 · 首部</div>
+                乙方：北京华星高科信息技术产业股份有限公司（以下简称“乙方”）
+              </div>
+              <div class="diff-pane" style="background: #fffdf5;">
+                <div style="font-weight: 700; color: #b45309; margin-bottom: 4px;">V2 对方修订稿 · 首部</div>
+                乙方：<del class="diff-del">北京华星高科信息技术产业股份有限公司</del> <ins class="diff-ins">北京华星高科劳务分包有限公司</ins>（以下简称“乙方”）
+              </div>
+            </div>
+          </div>
+
+          <!-- 差异条目 2：违约责任暗改管辖法院 -->
+          <div class="diff-row-card is-crit" data-type="critical modified">
+            <div class="diff-row-top">
+              <div class="flex items-center gap-2">
+                <span class="tag" style="background: #dbeafe; color: #1d4ed8;">✏️ 内容修改</span>
+                <span class="tag high" style="font-weight: 800;">🚨 暗改预警</span>
+                <span class="tag" style="background: #fee2e2; color: #991b1b; border-color: #fca5a5;">金额/比例异动</span>
+                <span class="tag" style="background: #fee2e2; color: #991b1b; border-color: #fca5a5;">管辖与争议方式</span>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm warning" onclick="showAiAssessSingle('第五条', 'trap', '对方表面将违约金从 50% 让步下调为 20%，但暗中将诉讼管辖法院由原告所在地悄悄篡改为乙方住所地仲裁委员会，极具隐蔽性！', '同意违约金降至 20%，但坚决恢复争议提交甲方所在地有管辖权的人民法院诉讼解决。')">🧠 AI 评估</button>
+                <button class="btn sm primary" onclick="openRewriteModal('第五条', '管辖偷改防守', '接受违约金20%但恢复甲方属地法院管辖', '任何一方违约的，应向守约方支付合同总额20%的违约金。争议提交乙方所在地仲裁委。')">✨ 重写回击</button>
+              </div>
+            </div>
+            <div class="diff-panes">
+              <div class="diff-pane">
+                <div style="font-weight: 700; color: #0369a1; margin-bottom: 4px;">V1 基准稿 · 第五条 违约责任</div>
+                任何一方违约的，应向守约方支付合同总额50%的违约金。因本合同引起的争议，由北京市海淀区人民法院诉讼管辖。
+              </div>
+              <div class="diff-pane" style="background: #fffdf5;">
+                <div style="font-weight: 700; color: #b45309; margin-bottom: 4px;">V2 对方修订稿 · 第六条 (顺延对应)</div>
+                任何一方违约的，应向守约方支付合同总额<del class="diff-del">50%</del> <ins class="diff-ins">20%</ins>的违约金。因本合同引起的争议，<del class="diff-del">由北京市海淀区人民法院诉讼管辖</del> <ins class="diff-ins">由乙方所在地仲裁委员会申请仲裁解决</ins>。
+              </div>
+            </div>
+          </div>
+
+          <!-- 差异条目 3：新插入条款致全文条款号顺延 -->
+          <div class="diff-row-card" data-type="added">
+            <div class="diff-row-top">
+              <div class="flex items-center gap-2">
+                <span class="tag" style="background: #dcfce7; color: #15803d;">➕ 新增条款</span>
+                <span class="tag" style="background: #f1f5f9; color: var(--mut);">导致后方原第2~5条全局顺延为第3~6条</span>
+              </div>
+              <div class="flex gap-2">
+                <button class="btn sm warning" onclick="showAiAssessSingle('新增第二条', 'neutral', '对方插入项目经理资质要求，属于正常技术补充约定，无实质不利条款。', '认可该新增要求。')">🧠 AI 评估</button>
+              </div>
+            </div>
+            <div class="diff-panes">
+              <div class="diff-pane" style="color: var(--mut); font-style: italic;">
+                — V1 基准稿无此条款 —
+              </div>
+              <div class="diff-pane" style="background: #f0fdf4;">
+                <div style="font-weight: 700; color: var(--green); margin-bottom: 4px;">V2 对方修订稿 · 第二条 驻场项目经理人员要求</div>
+                <ins class="diff-ins">乙方应派遣不少于两名具备PMP认证及八年以上政务大数据研发经验的高级工程师常驻甲方机房。</ins>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 5：法务问答 ReAct 对话中心 ================= -->
+      <section id="p-qa" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">💬 ReAct 流式法务问答中心</h1>
+            <p class="page-subtitle">挂载民法典 65 条 RAG、标准模板 Diff、财务敞口精算及历史误报记忆四大确定性工具</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn sm" onclick="showToast('已新建问答会话')">+ 新建会话</button>
+          </div>
+        </div>
+
+        <div class="qa-layout">
+          <!-- 会话历史侧栏 -->
+          <div class="qa-sessions">
+            <div style="font-size: 11.5px; font-weight: 700; color: var(--mut); margin-bottom: 10px;">历史会话记录</div>
+            <div class="qa-session-item active">
+              <div style="font-weight: 700;">#142 违约金与定金双罚效力</div>
+              <div style="font-size: 11px; color: var(--mut);">5 条对话 · 刚刚</div>
+            </div>
+            <div class="qa-session-item">
+              <div style="font-weight: 700;">仲裁与法院管辖优劣对比</div>
+              <div style="font-size: 11px; color: var(--mut);">3 条对话 · 昨天</div>
+            </div>
+            <div class="qa-session-item">
+              <div style="font-weight: 700;">政务大数据知识产权独占归属</div>
+              <div style="font-size: 11px; color: var(--mut);">8 条对话 · 10-24</div>
+            </div>
+          </div>
+
+          <!-- 主对话区 -->
+          <div class="qa-chat-box">
+            <div class="qa-chat-header">
+              <div class="flex items-center gap-2">
+                <span>关联审查合同：<b>#142 北京市某智慧政务大数据平台技术开发合同.docx</b></span>
+                <span class="tag doc-type doc-docx">DOCX</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span style="font-size: 12px; color: var(--txt-sec);">推理深度：</span>
+                <span class="tag purple" style="cursor: pointer;">🧠 深度思考 (Deep)</span>
+              </div>
+            </div>
+
+            <div class="qa-messages">
+              <!-- 用户消息 -->
+              <div class="msg-bubble msg-user">
+                这份合同中既约定了 35% 定金，又约定了 50% 违约金。如果乙方严重迟延交付，我方能否同时要求没收定金并全额主张 50% 的违约金？法律上有什么限制？
+              </div>
+
+              <!-- AI 回复 (含紫色 ReAct 思维链) -->
+              <div class="msg-bubble msg-assistant">
+                <!-- 思维链折叠卡片 -->
+                <div class="react-chain-card">
+                  <div class="react-step-title" onclick="toggleReactDetail()">
+                    <span>🧠 ReAct 推理过程 (已调用 2 项工具，耗时 0.8s)</span>
+                    <span style="margin-left: auto;">▼</span>
+                  </div>
+                  <div id="react-detail-content" style="margin-top: 6px; line-height: 1.6; border-top: 1px dashed #d8b4fe; padding-top: 6px;">
+                    <div><b>Thought:</b> 用户询问定金与违约金能否并用及上限限制，需要检索《民法典》关于定金与违约金选择适用的法条。</div>
+                    <div><b>Action:</b> <code>search_statutes(query="定金 违约金 并用")</code></div>
+                    <div><b>Observation:</b> 命中《民法典》第 588 条（定金与违约金选择适用）及第 586 条（定金 20% 上限）。</div>
+                  </div>
+                </div>
+
+                <p><strong>结论：不可以同时全额主张，且定金与违约金均存在法定调整空间。</strong>具体分析如下：</p>
+                <ol style="margin-left: 20px; margin-top: 6px; line-height: 1.8;">
+                  <li><strong>定金与违约金二者只能择一主张（禁止双重获利惩罚）：</strong><br>
+                    根据《民法典》第 588 条规定：“当事人既约定违约金，又约定定金的，一方违约时，对方可以选择适用违约金或者定金条款。”因此在诉讼或仲裁中，我方<strong>只能选择适用其一</strong>，无法“既没收全部定金、又另外要求支付合同总额50%违约金”。
+                  </li>
+                  <li><strong>定金约定超过 20% 的部分无效：</strong><br>
+                    本合同第二条约定定金比例为 35%（¥1,680,000），违反了《民法典》第 586 条“定金数额不得超过主合同标的额的百分之二十”的规定。超过 20%（即超过 ¥960,000）的部分不具有定金性质，法院会认定为预付款，若选择定金罚则，最多只能主张没收 ¥960,000。
+                  </li>
+                  <li><strong>50% 违约金极易被裁判机构依申请大幅调低：</strong><br>
+                    根据《民法典》第 585 条及司法解释，违约金超过实际损失 30% 即属过分高于损失，对方抗辩后大概率会被调整至我方法际损失的 1.3 倍以内。
+                  </li>
+                </ol>
+
+                <!-- 推荐追问气泡 -->
+                <div style="margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--line);">
+                  <div style="font-size: 11.5px; font-weight: 700; color: var(--mut); margin-bottom: 6px;">💡 AI 猜你想问（点击一键追问）：</div>
+                  <div class="flex gap-2" style="flex-wrap: wrap;">
+                    <button class="btn sm plain-primary" onclick="quickAsk('如果选择适用定金罚则，不足以弥补我方实际损失怎么办？')">如果定金不足以弥补损失怎么办？</button>
+                    <button class="btn sm plain-primary" onclick="quickAsk('请帮我起草一份既保护损失又能合并赔偿的补充协议条款')">起草定金损失合并条款</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 输入栏 -->
+            <div class="qa-input-bar">
+              <input type="text" id="qa-user-input" class="form-input" placeholder="针对本合同条款、法条依据或履约策略继续追问..." />
+              <button class="btn primary" onclick="sendQaMsg()">发送 (Enter)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 6：红线规则配置中心 ================= -->
+      <section id="p-rules" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">红线规则配置中心</h1>
+            <p class="page-subtitle">量化阈值滑块定制 · 内置 15 条核心法定规则独立启停 · 部门自定义双模红线（模式A/B）管理</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn primary" onclick="openNewRuleModal()">+ 添加自定义红线</button>
+          </div>
+        </div>
+
+        <!-- 量化滑块卡片 -->
+        <div class="card">
+          <div style="font-weight: 700; font-size: 14px; margin-bottom: 12px;">🎛️ 本部门量化审查阈值定制（即时生效，0 Token）</div>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;">
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;">
+              <div style="font-size: 12px; color: var(--txt-sec);">违约金比例上限</div>
+              <div style="font-size: 20px; font-weight: 800; color: var(--navy); margin: 4px 0;">20%</div>
+              <input type="range" min="5" max="50" value="20" style="width: 100%;" onchange="showToast('阈值已保存并热同步')" />
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;">
+              <div style="font-size: 12px; color: var(--txt-sec);">定金最高比例</div>
+              <div style="font-size: 20px; font-weight: 800; color: var(--navy); margin: 4px 0;">20%</div>
+              <input type="range" min="5" max="30" value="20" style="width: 100%;" onchange="showToast('阈值已保存并热同步')" />
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;">
+              <div style="font-size: 12px; color: var(--txt-sec);">最长付款账期</div>
+              <div style="font-size: 20px; font-weight: 800; color: var(--navy); margin: 4px 0;">60 天</div>
+              <input type="range" min="15" max="180" value="60" style="width: 100%;" onchange="showToast('阈值已保存并热同步')" />
+            </div>
+            <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;">
+              <div style="font-size: 12px; color: var(--txt-sec);">质保金留存上限</div>
+              <div style="font-size: 20px; font-weight: 800; color: var(--navy); margin: 4px 0;">5%</div>
+              <input type="range" min="1" max="15" value="5" style="width: 100%;" onchange="showToast('阈值已保存并热同步')" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 规则清单 -->
+        <div class="card">
+          <div style="font-weight: 700; font-size: 14px; margin-bottom: 12px;">📋 内置红线与部门自定义规则清单 (15 条内置 + 2 条自定义)</div>
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>规则编号</th>
+                  <th>规则名称</th>
+                  <th>风险等级</th>
+                  <th>适用范围</th>
+                  <th>审查机制</th>
+                  <th>启用状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>R01</b></td>
+                  <td>定金约定比例超过法定 20% 限额</td>
+                  <td><span class="tag high">高危</span></td>
+                  <td>全类型合同</td>
+                  <td>确定性数值运算 (0 Token)</td>
+                  <td><input type="checkbox" checked onchange="showToast('R01 状态已切换')" /></td>
+                  <td><button class="btn sm" onclick="showToast('查看规则详细逻辑')">详情</button></td>
+                </tr>
+                <tr>
+                  <td><b>R02</b></td>
+                  <td>违约金比例过高超法律合理上限</td>
+                  <td><span class="tag high">高危</span></td>
+                  <td>采购/服务合同</td>
+                  <td>确定性数值运算 (0 Token)</td>
+                  <td><input type="checkbox" checked onchange="showToast('R02 状态已切换')" /></td>
+                  <td><button class="btn sm" onclick="showToast('查看规则详细逻辑')">详情</button></td>
+                </tr>
+                <tr>
+                  <td><b>R07</b></td>
+                  <td>单方无条件随时任意解除权</td>
+                  <td><span class="tag medium">中危</span></td>
+                  <td>销售/技术合同</td>
+                  <td>关键词 + 句法模式 (0 Token)</td>
+                  <td><input type="checkbox" checked onchange="showToast('R07 状态已切换')" /></td>
+                  <td><button class="btn sm" onclick="showToast('查看规则详细逻辑')">详情</button></td>
+                </tr>
+                <tr>
+                  <td><b>CUST-01</b></td>
+                  <td>开源协议传染性审计 (GPL/AGPL 限制)</td>
+                  <td><span class="tag high">高危</span></td>
+                  <td>技术开发合同</td>
+                  <td>模式A 关键词正则匹配</td>
+                  <td><input type="checkbox" checked onchange="showToast('自定义规则状态已切换')" /></td>
+                  <td><button class="btn sm plain-danger" onclick="showToast('已删除自定义规则')">删除</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 7：知识库热管理 ================= -->
+      <section id="p-knowledge" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">📚 知识库热管理</h1>
+            <p class="page-subtitle">中华人民共和国民法典合同编 65 条法定条文库 + 企业采购/销售/NDA 标准范本原子写与毫秒级热刷新</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn primary" onclick="showToast('已打开新增法规条文弹窗')">+ 新增法条</button>
+            <button class="btn" onclick="showToast('已打开上传标准范本弹窗')">📤 上传范本 (.docx/.pdf/.md)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="flex justify-between items-center" style="margin-bottom: 12px;">
+            <div style="font-weight: 700; font-size: 14px;">📖 民法典法规条文库 (BM25 毫秒级热检索)</div>
+            <input type="text" class="form-input" style="width: 240px;" placeholder="检索法条关键字 (如: 违约金、定金)..." />
+          </div>
+
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>条文索引</th>
+                  <th>法条名称</th>
+                  <th>核心法律内容摘录</th>
+                  <th>更新时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><b>第585条</b></td>
+                  <td>违约金及其实际损失调整规则</td>
+                  <td>当事人可以约定一方违约时应当根据违约情况向对方支付一定数额的违约金，也可以约定因违约产生的损失赔偿额的计算方法...</td>
+                  <td>2026-10-23</td>
+                  <td><button class="btn sm" onclick="showToast('查看法条全文')">查看</button></td>
+                </tr>
+                <tr>
+                  <td><b>第586条</b></td>
+                  <td>定金成立要件及 20% 限额</td>
+                  <td>当事人可以约定一方向对方给付定金作为债权的担保。定金合同自实际交付定金时成立。定金的数额由当事人约定；但是，不得超过主合同标的额的百分之二十...</td>
+                  <td>2026-10-23</td>
+                  <td><button class="btn sm" onclick="showToast('查看法条全文')">查看</button></td>
+                </tr>
+                <tr>
+                  <td><b>第588条</b></td>
+                  <td>定金与违约金选择适用规则</td>
+                  <td>当事人既约定违约金，又约定定金的，一方违约时，对方可以选择适用违约金或者定金条款。定金不足以弥补一方违约造成的损失的，对方可以请求赔偿超过定金数额的损失...</td>
+                  <td>2026-10-23</td>
+                  <td><button class="btn sm" onclick="showToast('查看法条全文')">查看</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 8：报告中心 ================= -->
+      <section id="p-reports" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">📑 报告中心</h1>
+            <p class="page-subtitle">一键批量导出审查报告 (.docx)、结构化风险明细 (UTF-8 BOM .csv) 与原生修订批注副本 (Redline)</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn primary" onclick="openBatchZipModal()">📦 打包下载 ZIP</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 40px;"><input type="checkbox" checked /></th>
+                  <th>任务ID</th>
+                  <th>合同报告名称</th>
+                  <th>生成时间</th>
+                  <th>审查模式</th>
+                  <th>高危风险</th>
+                  <th>可用格式</th>
+                  <th>单份下载</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><input type="checkbox" checked /></td>
+                  <td>#142</td>
+                  <td><b>北京市某智慧政务大数据平台技术开发合同_审查报告</b></td>
+                  <td>2026-10-26 14:30</td>
+                  <td>规则+AI语义</td>
+                  <td><span class="tag high">2 处高危</span></td>
+                  <td>
+                    <span class="tag doc-docx">DOCX</span>
+                    <span class="tag" style="background: #f0fdf4; color: var(--green);">CSV</span>
+                    <span class="tag purple">Redline批注</span>
+                  </td>
+                  <td>
+                    <button class="btn sm" onclick="showToast('正在下载 .docx 报告')">DOCX</button>
+                    <button class="btn sm" onclick="showToast('正在下载 .csv 风险明细')">CSV</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td><input type="checkbox" checked /></td>
+                  <td>#141</td>
+                  <td><b>上海供应链传感器成套设备采购框架协议_审查报告</b></td>
+                  <td>2026-10-26 11:15</td>
+                  <td>纯规则审查</td>
+                  <td><span class="tag high">1 处高危</span></td>
+                  <td>
+                    <span class="tag doc-docx">DOCX</span>
+                    <span class="tag" style="background: #f0fdf4; color: var(--green);">CSV</span>
+                  </td>
+                  <td>
+                    <button class="btn sm" onclick="showToast('正在下载 .docx 报告')">DOCX</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 9：能力路线与架构 ================= -->
+      <section id="p-roadmap" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">🚀 能力路线与系统架构</h1>
+            <p class="page-subtitle">企业级分层架构与 v1.0 至 v2.0.25 演化全景记录（345 项 pytest 零回归守护）</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight: 700; font-size: 14px; margin-bottom: 12px;">🏛️ 系统四层解耦架构图</div>
+          <div style="background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 18px; font-family: monospace; font-size: 13px; line-height: 1.8;">
+            <div style="color: var(--blue); font-weight: 700;">【表现层】Vue3 (TS) + Vite + Element Plus + 左右分屏联动 + 双版本比对 (T57)</div>
+            <div style="color: var(--mut); margin-left: 20px;">↑ 统一 HTTP 鉴权 (Bearer Token) / SSE 流式推送 (EventSource)</div>
+            <div style="color: var(--purple); font-weight: 700;">【服务层】FastAPI 8组路由 + 多租户 + bcrypt 密码 + 审计中台 + PostgreSQL 16 / Redis</div>
+            <div style="color: var(--mut); margin-left: 20px;">↑ 任务队列解耦 (TaskWorker) + 内存/Redis 幂等去重</div>
+            <div style="color: var(--green); font-weight: 700;">【审查内核】Parser (含 RapidOCR 离线扫描件) → Splitter → RuleEngine → LLM Review (智谱/MaaS)</div>
+            <div style="color: var(--mut); margin-left: 20px;">↑ 100% 连续逐字校验 (QuoteVerifier) + ReAct 受控循环</div>
+            <div style="color: var(--navy); font-weight: 700;">【交付层】Word OOXML / PDF 坐标原生批注 / Sandwich 夹心层 / UTF-8-SIG CSV 导出</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight: 700; font-size: 14px; margin-bottom: 12px;">📈 版本迭代里程碑 (v1.0 ~ v2.0.25)</div>
+          <div style="font-size: 13px; line-height: 2;">
+            <div>🏁 <b>v1.0</b> (2026-10-14)：CLI、规则+语义双引擎、Quote 溯源、Word 报告、Streamlit 工作台</div>
+            <div>⚡ <b>v2.0.0</b> (2026-10-18)：FastAPI、Vue3 重构、多租户隔离、审计日志、Redline 批注回写、容器化</div>
+            <div>🛡️ <b>v2.0.10 ~ v2.0.12</b> (2026-10-21)：bcrypt 生产级密码体系、PostgreSQL 16、Redis 队列与缓存</div>
+            <div>📄 <b>v2.0.13</b> (2026-10-21)：扫描件 PDF 原生批注（RapidOCR 坐标夹心层回写）</div>
+            <div>📚 <b>v2.0.16 ~ v2.0.19</b> (2026-10-23)：知识库网页端热管理、自定义范本切分标准模板 (T52)</div>
+            <div>✨ <b>v2.0.22 ~ v2.0.24</b> (2026-10-26)：风险卡片 AI 一键示范重写 (T55)、审计 CSV 导出与报告批量 ZIP (T56)、全格式图片上传支持</div>
+            <div>⚖️ <b>v2.0.25</b> (2026-10-26)：双版本合同比对审查与谈判轮次防暗改引擎 (T57，345 项 pytest 全绿封板)</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 10：审计日志 ================= -->
+      <section id="p-audit" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">🧾 审计日志 (Admin)</h1>
+            <p class="page-subtitle">全系统写操作留痕追溯 · 符合数据安全与合规审计规范 · Excel 直开防公式注入</p>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn" onclick="showToast('审计日志 CSV 已导出（带 UTF-8 BOM）')">⬇ 导出 CSV (T56)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>时间戳</th>
+                  <th>操作账号</th>
+                  <th>角色</th>
+                  <th>所属租户</th>
+                  <th>执行动作</th>
+                  <th>操作目标</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>#854</td>
+                  <td>2026-10-26 16:30:12</td>
+                  <td>specialist</td>
+                  <td>法务专员</td>
+                  <td>法务合规部</td>
+                  <td><span class="tag purple">contract_diff</span></td>
+                  <td>#142 vs 对方修改稿.docx</td>
+                  <td>sim=0.875, crit=3, renum=3</td>
+                </tr>
+                <tr>
+                  <td>#853</td>
+                  <td>2026-10-26 16:28:45</td>
+                  <td>specialist</td>
+                  <td>法务专员</td>
+                  <td>法务合规部</td>
+                  <td><span class="tag info">rewrite_clause</span></td>
+                  <td>rule:违约金过高</td>
+                  <td>clause_no:第五条</td>
+                </tr>
+                <tr>
+                  <td>#852</td>
+                  <td>2026-10-26 16:15:02</td>
+                  <td>admin</td>
+                  <td>管理员</td>
+                  <td>系统全局</td>
+                  <td><span class="tag success">audit_export_csv</span></td>
+                  <td>export.csv</td>
+                  <td>导出成功，行数=52</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 视图 11：修改密码 ================= -->
+      <section id="p-change-password" class="view-panel">
+        <div class="page-hd">
+          <div>
+            <h1 class="page-title">🔑 修改账号密码</h1>
+            <p class="page-subtitle">生产级安全凭据更新（bcrypt 加盐哈希 · 杜绝明文泄露）</p>
+          </div>
+        </div>
+
+        <div class="card" style="max-width: 520px;">
+          <form onsubmit="handleChangePasswordSubmit(event)">
+            <div class="form-group">
+              <label class="form-label">当前原密码</label>
+              <input type="password" class="form-input" required placeholder="请输入原密码" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">设置新密码 (8~32 位，需包含字母与数字)</label>
+              <input type="password" class="form-input" required placeholder="请输入符合强度的新密码" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">确认新密码</label>
+              <input type="password" class="form-input" required placeholder="请再次输入新密码" />
+            </div>
+            <div style="margin-top: 20px;">
+              <button type="submit" class="btn primary">保存并更新密码</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- ======================= 弹窗组件集合 ======================= -->
+
+<!-- 1. 新建审查任务弹窗 -->
+<div class="mask" id="m-new-task">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">📄 新建合同审查任务</div>
+      <button class="modal-close" onclick="closeModal('m-new-task')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">上传合同文件 (支持 .docx / .pdf / .txt / .md / 扫描件及图片)</label>
+        <div style="border: 2px dashed var(--line); border-radius: var(--radius); padding: 24px 16px; text-align: center; background: #f8fafc; cursor: pointer;" onclick="showToast('已模拟选中《技术服务补充协议.docx》')">
+          <div style="font-size: 28px; margin-bottom: 6px;">📑</div>
+          <div style="font-weight: 700; color: var(--navy);">点击或拖拽合同文件至此处</div>
+          <div style="font-size: 11.5px; color: var(--mut); margin-top: 4px;">支持手机拍照图与扫描件 PDF 自动 RapidOCR 文字识别</div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">审查模式选择</label>
+        <select class="form-select">
+          <option value="both">⚖️ 规则 + AI 语义双审查 (深度识别模糊陷阱与表述变形)</option>
+          <option value="rules">⚡ 纯规则审查 (0 Token 毫秒级，仅红线强规则)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">归属业务部门</label>
+        <select class="form-select">
+          <option value="dept_legal">法务合规部</option>
+          <option value="dept_purchase">采购管理部</option>
+          <option value="dept_sales">商务销售部</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('m-new-task')">取消</button>
+      <button class="btn primary" onclick="submitNewTaskDemo()">立即启动审查</button>
+    </div>
+  </div>
+</div>
+
+<!-- 2. T55 AI 一键重写示范条款弹窗 -->
+<div class="mask" id="m-rewrite">
+  <div class="modal wide">
+    <div class="modal-header">
+      <div class="modal-title">✨ AI 示范修订条文生成 (红绿对照)</div>
+      <button class="modal-close" onclick="closeModal('m-rewrite')">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="margin-bottom: 12px; font-size: 12.5px;">
+        <span>条款：<b id="rw-cno">第五条</b></span> ·
+        <span>所属规则：<b id="rw-rule">违约金比例过高</b></span>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+        <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius-sm); padding: 12px;">
+          <div style="font-size: 11.5px; font-weight: 700; color: #991b1b; margin-bottom: 6px;">原条款文本：</div>
+          <div id="rw-orig-text" style="font-size: 13px; line-height: 1.7; color: #991b1b; text-decoration: line-through;">
+            任何一方违约的，应向守约方支付合同总额50%的违约金。
+          </div>
+        </div>
+        <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius-sm); padding: 12px;">
+          <div style="font-size: 11.5px; font-weight: 700; color: #166534; margin-bottom: 6px;">✨ AI 示范修订条文（保持原体例）：</div>
+          <div id="rw-new-text" style="font-size: 13px; line-height: 1.7; color: #166534; font-weight: 600;">
+            任何一方发生重大违约的，违约方应向守约方支付合同总额不超过 20% 的违约金；违约金不足以弥补守约方直接经济损失的，违约方应按实际直接损失予以补足赔偿。
+          </div>
+        </div>
+      </div>
+      <div style="background: #f8fafc; border: 1px dashed var(--line); border-radius: var(--radius-sm); padding: 10px; font-size: 12px; color: var(--txt-sec);">
+        💡 <b>修订说明：</b>已将原 50% 显著过高比例调整为符合司法裁判尺度的 20% 封顶，并追加实际直接损失兜底补足条款，有效防范违约金落空与过度索赔风险。
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('m-rewrite')">关闭</button>
+      <button class="btn primary" onclick="copyRewriteClause()">📋 一键复制示范条款</button>
+    </div>
+  </div>
+</div>
+
+<!-- 3. T56 报告中心批量打包 ZIP 弹窗 -->
+<div class="mask" id="m-batch-zip">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">📦 批量打包下载审查报告 (ZIP)</div>
+      <button class="modal-close" onclick="closeModal('m-batch-zip')">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="margin-bottom: 12px; font-size: 13px;">已勾选 <b>2</b> 份合同任务，请选择打包格式：</div>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <label class="flex items-center gap-2" style="cursor: pointer;">
+          <input type="checkbox" checked />
+          <span><b>审查报告 (.docx)</b> —— 包含合规意见书、法律依据与修改方案</span>
+        </label>
+        <label class="flex items-center gap-2" style="cursor: pointer;">
+          <input type="checkbox" checked />
+          <span><b>风险明细表 (.csv)</b> —— 带 UTF-8 BOM，Excel 直接打开无乱码</span>
+        </label>
+        <label class="flex items-center gap-2" style="cursor: pointer;">
+          <input type="checkbox" checked />
+          <span><b>Redline 批注副本</b> —— Word OOXML 原生气泡批注 / 坐标高亮</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('m-batch-zip')">取消</button>
+      <button class="btn primary" onclick="closeModal('m-batch-zip'); showToast('ZIP 打包完成，正在下载 Contract_Reports_20261026.zip...')">立即打包下载</button>
+    </div>
+  </div>
+</div>
+
+<!-- 全局轻量 Toast 提示 -->
+<div id="toast" class="toast-box">操作成功</div>
+
+<!-- ======================= JavaScript 交互逻辑 ======================= -->
+<script>
+// 1. 登录表单填入与提交
+function fillLogin(user, pwd, tenant) {
+  document.getElementById('login-username').value = user;
+  document.getElementById('login-password').value = pwd;
+  document.getElementById('login-tenant').value = tenant;
+  showToast('已带入 ' + (user === 'admin' ? '管理员' : '法务专员') + ' 登录凭据');
+}
+
+function handleLoginSubmit(e) {
+  e.preventDefault();
+  const user = document.getElementById('login-username').value;
+  const tenant = document.getElementById('login-tenant').value;
+  const isAdmin = user === 'admin';
+
+  document.getElementById('header-user-name').innerText = (isAdmin ? '系统管理员 (admin)' : '法务专员 (specialist)');
+  document.getElementById('header-user-icon').innerText = (isAdmin ? '🛡️' : '🧑‍💼');
+  const roleBadge = document.getElementById('header-role-badge');
+  roleBadge.innerText = (isAdmin ? '管理员' : '法务专员');
+  roleBadge.className = 'role-badge ' + (isAdmin ? 'admin' : 'spec');
+
+  const tenantNameMap = {
+    'dept_legal': '法务合规部',
+    'dept_purchase': '采购管理部',
+    'dept_sales': '商务销售部'
+  };
+  document.getElementById('header-tenant-name').innerText = tenantNameMap[tenant] || '法务合规部';
+
+  document.getElementById('v-login').classList.add('hidden');
+  document.getElementById('v-app').classList.remove('hidden');
+  switchNav('dashboard');
+  showToast('登录成功，欢迎使用合同风险审查智能体');
+}
+
+function handleUserMenuClick() {
+  if (confirm('确认退出登录并返回登录页面？')) {
+    document.getElementById('v-app').classList.add('hidden');
+    document.getElementById('v-login').classList.remove('hidden');
+  }
+}
+
+// 2. 侧栏导航切换
+function switchNav(navKey) {
+  document.querySelectorAll('.menu-item').forEach(el => {
+    if (el.getAttribute('data-nav') === navKey) {
+      el.classList.add('active');
+    } else {
+      el.classList.remove('active');
+    }
+  });
+
+  document.querySelectorAll('.view-panel').forEach(panel => {
+    panel.classList.remove('active');
+  });
+
+  const target = document.getElementById('p-' + navKey);
+  if (target) {
+    target.classList.add('active');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+// 3. 弹窗打开与关闭
+function openModal(modalId) {
+  const m = document.getElementById(modalId);
+  if (m) m.classList.add('open');
+}
+function closeModal(modalId) {
+  const m = document.getElementById(modalId);
+  if (m) m.classList.remove('open');
+}
+function openNewTaskModal() { openModal('m-new-task'); }
+function openBatchZipModal() { openModal('m-batch-zip'); }
+
+function submitNewTaskDemo() {
+  closeModal('m-new-task');
+  showToast('任务已提交并进入队列，后台 7 节点审查已启动');
+  setTimeout(() => {
+    switchNav('review-detail');
+  }, 400);
+}
+
+// 4. 详情页风险卡片双向联动
+function selectRiskCard(cardIdx, clauseId) {
+  document.querySelectorAll('.risk-card').forEach(el => el.classList.remove('active-card'));
+  event.currentTarget.classList.add('active-card');
+
+  document.querySelectorAll('.clause-block').forEach(el => el.classList.remove('highlight-target'));
+  const target = document.getElementById(clauseId);
+  if (target) {
+    target.classList.add('highlight-target');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+// 5. T55 示范重写弹窗
+function openRewriteModal(cno, rule, sugg, orig) {
+  document.getElementById('rw-cno').innerText = cno;
+  document.getElementById('rw-rule').innerText = rule;
+  document.getElementById('rw-orig-text').innerText = orig;
+  openModal('m-rewrite');
+}
+function copyRewriteClause() {
+  const text = document.getElementById('rw-new-text').innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    showToast('✨ 示范修改条文已复制到剪贴板！');
+    closeModal('m-rewrite');
+  }).catch(() => {
+    showToast('条文已复制');
+    closeModal('m-rewrite');
+  });
+}
+
+// 6. 双版本比对过滤与 AI 评估 Demo
+function filterDiff(type) {
+  document.querySelectorAll('.diff-pills-bar .pill-btn').forEach(btn => {
+    if (btn.getAttribute('data-filter') === type) {
+      btn.classList.add('active');
+    } else {
+      btn.classList.remove('active');
+    }
+  });
+
+  document.querySelectorAll('.diff-row-card').forEach(row => {
+    const rowTypes = row.getAttribute('data-type') || '';
+    if (type === 'all') {
+      row.style.display = 'block';
+    } else if (type === 'critical') {
+      row.style.display = rowTypes.includes('critical') ? 'block' : 'none';
+    } else if (type === 'modified') {
+      row.style.display = rowTypes.includes('modified') ? 'block' : 'none';
+    } else if (type === 'added') {
+      row.style.display = rowTypes.includes('added') ? 'block' : 'none';
+    } else if (type === 'deleted') {
+      row.style.display = rowTypes.includes('deleted') ? 'block' : 'none';
+    } else if (type === 'renumbered') {
+      row.style.display = 'block';
+      showToast('已展开展示 3 处纯编号顺延条款（正文一字未改）');
+    }
+  });
+}
+
+function showAiAssessSingle(cname, rating, analysis, counter) {
+  alert(
+    '【🧠 AI 变更利弊评估 · ' + cname + '】\n\n' +
+    '利弊评级：' + (rating === 'trap' ? '🚨 暗改/不利陷阱' : '⚖️ 中性调整') + '\n\n' +
+    '深度分析：\n' + analysis + '\n\n' +
+    '💡 建议谈判回击方案：\n' + counter
+  );
+}
+
+function handleBatchAssessDemo() {
+  showToast('正在按需调用 LLM flash 档并发评估变更条款...');
+  setTimeout(() => {
+    alert('【🧠 批量 AI 评估完成】\n已对检测出的 3 处变更条款全部完成利弊评级，检出 2 处潜在暗改陷阱与 1 处中性调整，建议重点复核争议管辖与主体条款！');
+  }, 700);
+}
+
+function exportDiffCsvDemo() {
+  const csv = "\uFEFF序号,变更类型,是否暗改,标签,V1条款,V2条款,原文,修改后\n" +
+              "1,内容修改,是,主体反转,首部,首部,北京华星高科信息技术产业股份有限公司,北京华星高科劳务分包有限公司\n" +
+              "2,内容修改,是,金额比例|管辖争议,第五条,第六条,违约金50% 海淀法院管辖,违约金20% 对方仲裁管辖\n" +
+              "3,新增条款,否,驻场要求,-,第二条,-,派遣两名PMP高级工程师驻场";
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '合同双版本比对差异报告_20261026.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('差异比对 CSV 已成功导出！');
+}
+
+// 7. 法务问答互动 Demo
+function toggleReactDetail() {
+  const el = document.getElementById('react-detail-content');
+  if (el) el.style.display = (el.style.display === 'none' ? 'block' : 'none');
+}
+
+function openQaDrawer() {
+  switchNav('qa');
+}
+
+function quickAsk(qText) {
+  document.getElementById('qa-user-input').value = qText;
+  sendQaMsg();
+}
+
+function sendQaMsg() {
+  const ipt = document.getElementById('qa-user-input');
+  const txt = ipt.value.trim();
+  if (!txt) return;
+
+  const msgContainer = document.querySelector('.qa-messages');
+  const userBubble = document.createElement('div');
+  userBubble.className = 'msg-bubble msg-user';
+  userBubble.innerText = txt;
+  msgContainer.appendChild(userBubble);
+  ipt.value = '';
+  msgContainer.scrollTop = msgContainer.scrollHeight;
+
+  // 模拟 AI 回答
+  setTimeout(() => {
+    const aiBubble = document.createElement('div');
+    aiBubble.className = 'msg-bubble msg-assistant';
+    aiBubble.innerHTML =
+      '<div class="react-chain-card">' +
+      '  <div class="react-step-title">🧠 ReAct 推理过程 (调用 search_statutes 检索《民法典》第588条第2款)...</div>' +
+      '</div>' +
+      '<p><strong>针对您提问的补充法律意见：</strong></p>' +
+      '<p>根据《民法典》第 588 条第 2 款明确规定：“定金不足以弥补一方违约造成的损失的，对方可以请求赔偿超过定金数额的损失。”</p>' +
+      '<p>因此在实务操作中，如果我方选择适用定金罚则（没收定金），对于超出定金数额的实际直接损失，仍可向裁判机构请求违约方予以赔偿，建议在补充协议中明确约定赔偿范围包含“直接经济损失、维权律师费及公证费用”。</p>';
+    msgContainer.appendChild(aiBubble);
+    msgContainer.scrollTop = msgContainer.scrollHeight;
+  }, 600);
+}
+
+// 8. 全局 Toast 提示
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.innerText = msg;
+  t.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    t.classList.remove('show');
+  }, 2200);
+}
+</script>
+
+</body>
+</html>
