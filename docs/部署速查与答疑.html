@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contract-Review-Agent · 部署速查与答疑</title>
+  <style>
+    :root {
+      --blue: #2563eb;
+      --blue-soft: #eff6ff;
+      --navy: #0f172a;
+      --text: #1e293b;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --bg: #f8fafc;
+      --warn-bg: #fffbeb;
+      --warn-border: #f59e0b;
+      --ok-bg: #f0fdf4;
+      --ok-border: #10b981;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 32px 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.72;
+    }
+
+    .page {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+
+    header {
+      background: linear-gradient(135deg, #1e3a8a, #2563eb);
+      color: #fff;
+      border-radius: 16px;
+      padding: 32px;
+      margin-bottom: 28px;
+    }
+
+    header h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+    }
+
+    header p {
+      margin: 0;
+      font-size: 14px;
+      opacity: .92;
+    }
+
+    section {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 28px;
+      margin-bottom: 24px;
+    }
+
+    h2 {
+      margin: 0 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--line);
+      color: var(--navy);
+      font-size: 21px;
+    }
+
+    h3 {
+      margin: 22px 0 8px;
+      color: var(--navy);
+      font-size: 17px;
+    }
+
+    p { margin: 0 0 12px; }
+
+    ul, ol { margin: 0 0 14px 22px; }
+    li { margin-bottom: 7px; }
+
+    code {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #f1f5f9;
+      color: #be185d;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+    }
+
+    pre {
+      padding: 16px;
+      border-radius: 10px;
+      background: #0f172a;
+      color: #e2e8f0;
+      overflow-x: auto;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    pre code { padding: 0; background: transparent; color: inherit; }
+
+    .notice {
+      padding: 14px 16px;
+      border-left: 4px solid var(--blue);
+      background: var(--blue-soft);
+      border-radius: 8px;
+      margin: 14px 0;
+    }
+
+    .warning {
+      border-left-color: var(--warn-border);
+      background: var(--warn-bg);
+    }
+
+    .ok {
+      border-left-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 20px;
+      font-size: 14px;
+    }
+
+    th, td {
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th { background: #f8fafc; color: var(--navy); }
+
+    .answer {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      margin-bottom: 14px;
+    }
+
+    footer {
+      color: var(--muted);
+      text-align: center;
+      font-size: 13px;
+      padding: 12px 0 32px;
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Contract-Review-Agent · 部署速查与答疑</h1>
+    <p>适用版本：v2.0.26 · 348 项 pytest · 私有 GitHub 仓库 · FastAPI + Vue3 + PostgreSQL + Redis</p>
+  </header>
+
+  <section>
+    <h2>1. 三个核心问题先回答</h2>
+
+    <div class="answer">
+      <h3>① 本地打包好，或者从仓库直接下载 ZIP，行不行？</h3>
+      <p><strong>可以，但取决于 ZIP 里有没有 <code>frontend/dist</code>。</strong></p>
+      <ul>
+        <li>如果 ZIP 是你本地打包好的，并且已经执行过 <code>npm run build</code>，把 <code>frontend/dist/</code> 一起打进去：<strong>可以</strong>。</li>
+        <li>如果 ZIP 是从 GitHub 的 <code>Code → Download ZIP</code> 直接下载的源码包：<strong>不能直接当“开箱即用包”用</strong>，因为 <code>frontend/dist/</code> 被 <code>.gitignore</code> 忽略，不会包含在仓库 ZIP 里。</li>
+        <li>不过，如果目标服务器有 Docker 并且能联网构建，源码 ZIP 也可以用：<code>docker compose up --build -d</code> 会在镜像构建阶段自动编译前端。</li>
+      </ul>
+      <div class="notice">
+        <strong>结论：</strong>普通源码 ZIP 适合“有 Docker、能联网构建”的场景；真正要给没有 Node.js 的机器用，必须提供带 <code>frontend/dist</code> 的预编译包。
+      </div>
+    </div>
+
+    <div class="answer">
+      <h3>② 服务器上能不能直接拷贝我的项目，让它自己 Docker 构建镜像？</h3>
+      <p><strong>可以，前提是目标服务器有 Docker，并且能拉取基础镜像、安装依赖。</strong></p>
+      <ul>
+        <li>把项目源码整个拷贝到服务器，保留 <code>Dockerfile</code> 和 <code>docker-compose.yml</code>。</li>
+        <li>在服务器上执行：
+          <pre><code>docker compose up --build -d</code></pre>
+        </li>
+        <li>这会自动执行多阶段构建：Node 阶段编译前端，Python 阶段安装后端依赖并启动服务。</li>
+      </ul>
+      <div class="warning notice">
+        <strong>注意：</strong>如果服务器完全不能联网，直接拷贝源码后自己 build 通常会失败，因为 Docker 构建过程中需要：
+        <ul>
+          <li>拉取 <code>python</code> / <code>node</code> 基础镜像</li>
+          <li>执行 <code>apt-get</code> 安装系统库</li>
+          <li>执行 <code>pip install</code></li>
+          <li>执行 <code>npm ci</code> / <code>npm run build</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="answer">
+      <h3>③ 不能联网的话，是不是只能我自己打包好镜像，服务器再导入？</h3>
+      <p><strong>不是唯一方式，但如果走 Docker 路线，最稳妥。</strong></p>
+      <ul>
+        <li>最推荐：在一台能联网的机器上构建并导出三个镜像：<code>app</code>、<code>postgres</code>、<code>redis</code>，再拷贝到目标服务器 <code>docker load</code>。</li>
+        <li>替代方案：公司有内网 Docker Registry，可以把镜像推到内网仓库，服务器直接 <code>docker compose pull</code>。</li>
+        <li>非 Docker 方案：预编译前端 + 离线 Python wheels，也可以在完全断网环境部署。</li>
+      </ul>
+      <div class="ok notice">
+        <strong>结论：</strong>“不能联网 + 想用 Docker”时，最稳的是离线镜像包；“不能联网 + 不用 Docker”时，用离线 wheels + 预编译前端。
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 先判断自己属于哪种部署场景</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>目标服务器条件</th>
+          <th>推荐方案</th>
+          <th>关键命令</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>有 Docker，能联网</td>
+          <td>源码 + Docker Compose 在线构建</td>
+          <td><code>docker compose up --build -d</code></td>
+        </tr>
+        <tr>
+          <td>有 Docker，不能联网</td>
+          <td>离线镜像 tar 包</td>
+          <td><code>docker load -i</code> + <code>docker compose up -d --no-build</code></td>
+        </tr>
+        <tr>
+          <td>Windows，无 Node.js</td>
+          <td>预编译前端 ZIP</td>
+          <td><code>scripts\deploy_windows.bat</code></td>
+        </tr>
+        <tr>
+          <td>无 Docker，只有 Python，且断网</td>
+          <td>离线 wheels + 预编译前端</td>
+          <td><code>pip install --no-index --find-links</code></td>
+        </tr>
+        <tr>
+          <td>私有 GitHub，对方有权限</td>
+          <td>clone / Download ZIP</td>
+          <td>需先授权，否则无法访问</td>
+        </tr>
+        <tr>
+          <td>私有 GitHub，对方无权限</td>
+          <td>发 Release ZIP 或离线包</td>
+          <td>不要让对方直接 clone</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>3. 生产环境 <code>.env</code> 重点</h2>
+    <pre><code># 基础配置
+AUTH_SECRET=...
+DATABASE_URL=postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review
+REDIS_URL=redis://redis:6379/0
+
+# API Key 按 config/models.yaml 的 default_env 填对应变量
+# demo = ZHIPU_API_KEY
+# prod = PRIVATE_API_KEY
+
+# 生产建议关闭 API 文档
+ENABLE_API_DOCS=0
+
+# 生产建议关闭演示登录卡片与路线图
+SHOW_DEMO_LOGIN=0
+SHOW_ROADMAP=0
+
+# PostgreSQL 账密
+POSTGRES_USER=cra_user
+POSTGRES_PASSWORD=cra_pass
+    </code></pre>
+
+    <div class="warning notice">
+      <strong>注意：</strong><code>POSTGRES_PASSWORD</code> 只在 PostgreSQL 数据卷第一次初始化时生效。已有数据卷后再改 <code>.env</code>，不会自动修改数据库内账号密码。
+    </div>
+
+    <pre><code># 修改 .env 后，不要只 restart
+# 正确做法：重建 app 容器，让新环境变量生效
+docker compose up -d --force-recreate app
+    </code></pre>
+  </section>
+
+  <section>
+    <h2>4. 方案 A：源码 + Docker 在线构建</h2>
+    <p>适合：目标服务器有 Docker，并且可以联网。</p>
+
+    <pre><code># 1. 克隆私有仓库，前提是对方已有访问权限
+git clone https://github.com/OWNER/REPO.git
+cd Contract-Review-Agent
+
+# 2. 复制环境变量模板
+cp .env.example .env
+# Windows 可用：copy .env.example .env
+
+# 3. 编辑 .env，填入 AUTH_SECRET、数据库、Redis、模型 Key 等
+
+# 4. 构建并后台启动
+docker compose up --build -d
+
+# 5. 查看三个容器是否 healthy
+docker compose ps
+
+# 6. 查看 app 日志
+docker compose logs -f app
+    </code></pre>
+
+    <div class="notice">
+      <strong>为什么这样不需要装 Node.js？</strong>
+      因为 <code>Dockerfile</code> 是多阶段构建，Node 阶段会自动编译前端，再把 <code>frontend/dist</code> 拷进 Python 运行镜像。
+    </div>
+  </section>
+
+  <section>
+    <h2>5. 方案 B：Docker 离线镜像包</h2>
+    <p>适合：目标服务器有 Docker，但不能联网。</p>
+
+    <h3>开发机上导出镜像</h3>
+    <pre><code># 1. 构建 app 镜像
+docker compose build app
+
+# 2. 拉取 PostgreSQL 和 Redis 镜像
+docker compose pull postgres redis
+
+# 3. 查看实际镜像名
+docker compose images
+
+# 4. 导出三个镜像到一个 tar 文件
+# 注意：app 镜像名以 docker compose images 显示为准
+docker save -o contract-agent-images.tar \
+  contract-review-agent-app:latest \
+  postgres:16-alpine \
+  redis:7-alpine
+    </code></pre>
+
+    <h3>需要拷贝到目标服务器的内容</h3>
+    <ul>
+      <li><code>contract-agent-images.tar</code></li>
+      <li><code>docker-compose.yml</code></li>
+      <li><code>.env</code>，建议通过安全渠道单独传</li>
+    </ul>
+
+    <h3>目标服务器上导入并启动</h3>
+    <pre><code># 1. 导入镜像
+docker load -i contract-agent-images.tar
+
+# 2. 启动，不重新构建
+docker compose up -d --no-build
+
+# 3. 检查健康状态
+docker compose ps
+    </code></pre>
+
+    <div class="warning notice">
+      <strong>坑：</strong>不要只导出 app 镜像。这个项目还需要 <code>postgres:16-alpine</code> 和 <code>redis:7-alpine</code>，否则 compose 启动时仍会尝试联网拉镜像。
+    </div>
+  </section>
+
+  <section>
+    <h2>6. 方案 C：预编译前端 ZIP</h2>
+    <p>适合：普通 Windows 电脑，没装 Node.js，但可以安装 Python 依赖。</p>
+
+    <h3>开发机上打包</h3>
+    <pre><code># 1. 编译前端
+cd frontend
+npm ci
+npm run build
+cd ..
+
+# 2. 确认产物存在
+# frontend/dist/index.html
+    </code></pre>
+
+    <h3>ZIP 必须包含</h3>
+    <ul>
+      <li><code>backend/</code></li>
+      <li><code>core/</code></li>
+      <li><code>config/</code></li>
+      <li><code>scripts/</code></li>
+      <li><code>requirements.txt</code></li>
+      <li><code>frontend/dist/</code></li>
+      <li><code>data/knowledge/</code></li>
+      <li><code>.env.example</code></li>
+    </ul>
+
+    <h3>ZIP 严禁包含</h3>
+    <ul>
+      <li><code>.venv/</code></li>
+      <li><code>frontend/node_modules/</code></li>
+      <li><code>data/enterprise.db</code></li>
+      <li><code>data/pgdata/</code></li>
+      <li><code>data/uploads/</code></li>
+      <li><code>logs/</code></li>
+      <li><code>.env</code></li>
+      <li><code>__pycache__/</code></li>
+    </ul>
+
+    <h3>目标电脑上运行</h3>
+    <pre><code># 1. 解压 ZIP
+# 2. 复制 .env.example 为 .env，并填写配置
+# 3. 执行一键脚本
+scripts\deploy_windows.bat
+    </code></pre>
+  </section>
+
+  <section>
+    <h2>7. 方案 D：完全离线、无 Docker，只有 Python</h2>
+    <p>适合：纯内网服务器，不能联网，也没有 Docker。</p>
+
+    <h3>开发机准备离线依赖</h3>
+    <pre><code># 在与目标机器相同系统和 Python 版本的机器上执行
+pip download -r requirements.txt -d ./offline_wheels
+    </code></pre>
+
+    <h3>目标服务器部署</h3>
+    <pre><code># 1. 解压源码 + frontend/dist + offline_wheels
+
+# 2. 创建虚拟环境
+python -m venv .venv
+
+# 3. 离线安装依赖
+.venv/bin/pip install --no-index --find-links=./offline_wheels -r requirements.txt
+
+# 4. 启动服务
+.venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    </code></pre>
+
+    <p>Windows 下路径改为：</p>
+    <pre><code>.venv\Scripts\pip install --no-index --find-links=.\offline_wheels -r requirements.txt
+.venv\Scripts\python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    </code></pre>
+  </section>
+
+  <section>
+    <h2>8. 私有 GitHub 交付</h2>
+    <h3>对方有仓库权限</h3>
+    <pre><code># 必须先在 GitHub 上给对方授权
+git clone https://github.com/OWNER/REPO.git
+cd Contract-Review-Agent
+
+cp .env.example .env
+docker compose up --build -d
+    </code></pre>
+
+    <h3>对方没有仓库权限</h3>
+    <ul>
+      <li>不要让对方直接 clone</li>
+      <li>可以发一个带 <code>frontend/dist</code> 的 Release ZIP</li>
+      <li>也可以发 Docker 离线镜像 tar</li>
+      <li>或通过公司内网传输部署包</li>
+    </ul>
+
+    <div class="notice">
+      <strong>注意：</strong>私有仓库的 Releases 也只有协作者能下载。没权限的人既不能 clone，也不能下载附件。
+    </div>
+  </section>
+
+  <section>
+    <h2>9. 常用排障命令</h2>
+    <pre><code># 查看容器状态
+docker compose ps
+
+# 查看 app 日志
+docker compose logs -f app
+
+# 重启单个服务
+docker compose restart app
+
+# 修改 .env 后让环境变量生效
+docker compose up -d --force-recreate app
+
+# 校验 compose 配置是否合法
+docker compose config
+
+# 深度健康检查
+curl http://127.0.0.1:8000/api/health/ready
+    </code></pre>
+
+    <p>浏览器访问：</p>
+    <pre><code>http://服务器IP:8000
+    </code></pre>
+  </section>
+
+  <section>
+    <h2>10. 最容易踩的坑</h2>
+    <ol>
+      <li><strong>只 clone 不 build 前端</strong>：接口能通，页面打不开。原因是 <code>frontend/dist</code> 不在 Git 里。</li>
+      <li><strong>改 <code>.env</code> 后只 <code>restart</code></strong>：新环境变量不生效，要用 <code>--force-recreate</code>。</li>
+      <li><strong>离线 Docker 只导出 app 镜像</strong>：目标机缺 PostgreSQL / Redis，仍会尝试联网拉镜像。</li>
+      <li><strong>把 <code>.venv</code> 或 <code>node_modules</code> 打进包</strong>：包巨大且换机器容易出错。</li>
+      <li><strong>把 <code>.env</code> 打进交付包</strong>：密钥泄漏。</li>
+      <li><strong>私有仓库忘记授权</strong>：对方 clone 或下载 Release 都失败。</li>
+      <li><strong>以为源码 ZIP 就能直接跑</strong>：没有 <code>frontend/dist</code> 时，必须能 Docker build 或本地有 Node.js。</li>
+    </ol>
+  </section>
+
+  <footer>
+    <p>Contract-Review-Agent · 部署速查与答疑 · v2.0.26</p>
+  </footer>
+</div>
+</body>
+</html>
