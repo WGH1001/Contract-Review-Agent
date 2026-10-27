@@ -166,8 +166,8 @@ def _salvage_answer_from_json(raw: str) -> str:
 # v2.0.6 思考档位 → 输出 token 预算联动表（防高思考量烧穿上限致空答案）
 # 上游 glm-5.3-flash 合法档位实测仅 low/high/max（无 medium，400-1210 拒绝）
 _TIER_TOKEN_BUDGET = {'low': 4000, 'high': 6000, 'max': 12000}
-# v2.0.6 档位 → 工具轮次联动表（深度档可自主调用更多工具轮次）
-_TIER_STEPS = {'low': 2, 'high': 3, 'max': 3}
+# T58 档位 → 工具轮次联动表：极速 2 / 均衡 3 / 深度 4（四大工具可全部接力）
+_TIER_STEPS = {'low': 2, 'high': 3, 'max': 4}
 _VALID_EFFORTS = tuple(_TIER_TOKEN_BUDGET)
 
 # T45 追问推荐规格常量：每轮最多 3 条、每条 <= 20 字
@@ -407,7 +407,7 @@ def run_legal_qa_stream(
 
     v2.0.6 新增 reasoning_effort 思考档位（'low'|'high'|'max'，默认 low）：
     - 档位联动输出预算（low 4000 / high 6000 / max 12000）与工具轮次
-      （low 2 / high 3 / max 3）——显式传 max_steps / max_answer_tokens 时
+      （low 2 / high 3 / max 4）——显式传 max_steps / max_answer_tokens 时
       以显式值优先；
     - 档位透传至模型网关覆盖 yaml 默认；high 档系统提示词解锁 1500 字详尽
       作答口径。
@@ -754,8 +754,8 @@ def run_legal_qa(question: str, review_result: ReviewResult, contract_text: str,
                  reasoning_effort: str = 'low') -> QAResponse:
     """基于当前合同审查结果与原文上下文，执行受控 ReAct 循环回答用户法务追问（流式引擎聚合包装）。
 
-    v2.0.6：reasoning_effort 思考档位（'low'|'high'|'max'）透传流式引擎，
-    联动输出预算、工具轮次与提示词口径；max_steps=None 时按档位取 2/3/3。
+    reasoning_effort 思考档位（'low'|'high'|'max'）透传流式引擎，
+    联动输出预算、工具轮次与提示词口径；max_steps=None 时按档位取 2/3/4。
     """
     if client is None:
         client = get_llm_client()

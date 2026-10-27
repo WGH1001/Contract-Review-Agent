@@ -154,7 +154,7 @@ def create_qa_router(session_factory) -> APIRouter:
         question_clean = (req.question or '').strip()
         if not question_clean:
             raise HTTPException(status_code=422, detail="追问问题不能为空白字符串")
-        # v2.0.6：max_steps=None 时由引擎按推理档位取工具轮次（low 2 / high 3 / max 3）
+        # T58：max_steps=None 时由引擎按推理档位取工具轮次（low 2 / high 3 / max 4）
 
         session = session_factory()
         try:

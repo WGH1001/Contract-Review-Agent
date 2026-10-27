@@ -6,8 +6,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.25**
-- 后端：**345 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.26**
+- 后端：**348 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
@@ -206,7 +206,15 @@ docker compose up -d --force-recreate app
    `docker compose up -d --force-recreate app`（登录页无演示卡片、
    /roadmap 拦截、bundle 零明文密码）。
 
-## 8. 任务卡存档（T40~T56 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
+## 8. 任务卡存档（T40~T58 已全部落地 · 无在途开发卡，仅余 T43 等外部条件）
+
+### T58 · 审查详情合同快速切换与深度工具预算（✅ 已落地 2026-10-27，v2.0.26 发版，Codex 实现）
+
+> 背景：max 档此前工具步数为 3，四大工具无法在一次回答中全部接力；审查详情页换合同必须返回任务中心，批量复核动线较长。
+
+> 改动：① `core/react_agent.py` 深度档步数 max 3→4，low/high 保持 2/3，并同步注释；② `QaChatView.vue` 页头文案改为“工具步数随档位 ⚡2/⚖️3/🧠4”；③ `ReviewDetailView.vue` 顶部新增已完成合同快速切换下拉：非管理员按当前租户过滤，admin 可见全部门，切换后 `router.replace('/tasks/:id')` 并复用既有详情加载 watch；④ `backend/version.py` 与 `frontend/package.json` 对齐 2.0.26；⑤ 新增 `tests/test_t58_tool_budget.py` 覆盖四工具接力、档位映射、租户过滤与详情 404。
+
+> 验收：348 项 pytest（345+3 T58）+ 前端 build 零错误。
 
 ### T57 · 双版本合同比对审查与谈判轮次防暗改引擎（✅ 已落地 2026-10-26，v2.0.25 发版；规划=Gemini，实现=Antigravity）
 
@@ -475,7 +483,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ### 9.2 V2 当前基线
 
-- 后端 345 项 pytest；
+- 后端 348 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 三容器端到端约 1.5s；
@@ -487,7 +495,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**345 项 pytest 零回归**；
+1. 后端第一验收线：**348 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
@@ -526,6 +534,7 @@ config/ui；开启时 demo_accounts 非空对齐既有演示账号）+ build 零
 | v2.0.23 | 2026-10-26 | 审计 CSV 导出 + 报告批量 ZIP（T56） |
 | v2.0.24 | 2026-10-26 | 全格式上传（图片 OCR）+ ZIP 三格式多选 + 界面适配 |
 | v2.0.25 | 2026-10-26 | 双版本合同比对与防暗改引擎（T57） |
+| v2.0.26 | 2026-10-27 | 审查详情合同快速切换 + 深度档四工具预算（T58） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 

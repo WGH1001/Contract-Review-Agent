@@ -590,7 +590,7 @@ onUnmounted(() => {
       <div>
         <h1>💬 受控 ReAct 法务多轮问答中心</h1>
         <div class="sub">
-          有界（Bounded max_steps=2）Thought-Action-Observation 推理循环 · 四大确定性工具调用 ·
+          有界（Bounded）ReAct 推理循环（工具步数随档位 ⚡2/⚖️3/🧠4）· 四大确定性工具调用 ·
           法条与条款引用 100% 防幻觉校验
         </div>
       </div>

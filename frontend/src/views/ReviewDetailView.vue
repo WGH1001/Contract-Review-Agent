@@ -6,6 +6,7 @@ import { reportsApi, tasksApi } from '@/api'
 import { post } from '@/api/http'
 import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 
 import FlowStepper from '@/components/FlowStepper.vue'
 import ClauseViewer from '@/components/ClauseViewer.vue'
@@ -15,6 +16,7 @@ import QaDrawer from '@/components/QaDrawer.vue'
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
+const authStore = useAuthStore()
 
 const taskId = computed<number>(() => Number(route.params.id) || 1)
 
@@ -25,6 +27,10 @@ const notFoundDetail = ref<string>('')
 const task = ref<TaskOut | null>(null)
 const findings = ref<FindingOut[]>([])
 const selectedClauseNo = ref<string | null>(null)
+
+// T58 审查详情合同快速切换：仅展示已完成任务，复用既有详情加载 watch
+const switchableTasks = ref<TaskOut[]>([])
+const switchingTasksLoading = ref<boolean>(false)
 
 // 导出按钮独立 loading 状态
 const downloadingDocx = ref<boolean>(false)
@@ -115,6 +121,44 @@ async function loadTaskDetail(showSkeleton = true): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+async function loadSwitchableTasks(): Promise<void> {
+  if (switchingTasksLoading.value) return
+  switchingTasksLoading.value = true
+  try {
+    const res = await tasksApi.list({
+      status: 'done',
+      page: 1,
+      page_size: 20,
+      tenant_id: authStore.isAdmin ? undefined : authStore.tenantId,
+    })
+    switchableTasks.value = res.items || []
+    if (task.value && !switchableTasks.value.some(item => item.id === task.value?.id)) {
+      switchableTasks.value = [task.value, ...switchableTasks.value]
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '加载可切换合同失败')
+  } finally {
+    switchingTasksLoading.value = false
+  }
+}
+
+function handleSwitchTask(newTaskId: number): void {
+  if (!newTaskId || newTaskId === taskId.value) return
+  router.replace(`/tasks/${newTaskId}`)
+}
+
+function formatTaskTime(value?: string | null): string {
+  if (!value) return '-'
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value.slice(5, 16).replace('T', ' ')
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0')
+  const dd = String(parsed.getDate()).padStart(2, '0')
+  const hh = String(parsed.getHours()).padStart(2, '0')
+  const mi = String(parsed.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
 }
 
 // FlowStepper 收到 SSE done/failed 终态帧后回调重拉完整详情
@@ -349,6 +393,7 @@ watch(
 
 onMounted(() => {
   loadTaskDetail(true)
+  loadSwitchableTasks()
 })
 </script>
 
@@ -395,6 +440,36 @@ onMounted(() => {
             {{ task.elapsed_sec != null ? `${task.elapsed_sec}s` : '-' }} · 成本 ¥{{
               Number(task.cost || 0).toFixed(4)
             }}
+          </div>
+
+          <div class="switch-contract-bar">
+            <span class="switch-label">📄 切换合同：</span>
+            <el-select
+              :model-value="task.id"
+              class="switch-select"
+              :loading="switchingTasksLoading"
+              filterable
+              placeholder="选择要复核的已完成合同"
+              @change="handleSwitchTask"
+            >
+              <el-option
+                v-for="item in switchableTasks"
+                :key="item.id"
+                :value="item.id"
+                :label="`#${item.id} ${item.title || item.file_name}`"
+              >
+                <div class="switch-option">
+                  <span class="switch-option-title">
+                    #{{ item.id }} {{ item.title || item.file_name }}
+                  </span>
+                  <span class="switch-option-meta">
+                    {{ item.contract_type || '未分类' }} ·
+                    {{ item.high_count }}高/{{ item.medium_count }}中/{{ item.low_count }}低 ·
+                    {{ formatTaskTime(item.created_at) }}
+                  </span>
+                </div>
+              </el-option>
+            </el-select>
           </div>
         </div>
 
@@ -598,6 +673,44 @@ onMounted(() => {
 .type-pill {
   background: #f1f5f9;
   color: var(--txt-sec);
+}
+
+.switch-contract-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.switch-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  white-space: nowrap;
+}
+
+.switch-select {
+  width: 420px;
+  max-width: 100%;
+}
+
+.switch-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+}
+
+.switch-option-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.switch-option-meta {
+  font-size: 11.5px;
+  color: var(--mut);
 }
 
 .action-btn-group {

@@ -494,8 +494,8 @@ def test_11_gateway_reasoning_effort_override():
     )
     assert captured_kwargs["extra_body"] == {"reasoning_effort": "high"}
 
-def test_13_tier_linked_tool_steps(qa_test_env, monkeypatch):
-    """⑬ v2.0.6 档位联动工具轮次：low 2 / high 3 / max 3（Fake 永不主动 finish，步数打满）。"""
+def test_13_tier_linked_tool_steps_low_high_max(qa_test_env, monkeypatch):
+    """⑬ 档位联动工具轮次：low 2 / high 3 / max 4（Fake 永不主动 finish，步数打满）。"""
     client, task_id = qa_test_env
 
     class FakeAlwaysToolClient:
@@ -524,48 +524,7 @@ def test_13_tier_linked_tool_steps(qa_test_env, monkeypatch):
 
             return gen()
 
-    for effort, expected in (('low', 2), ('high', 3), ('max', 3)):
-        fake = FakeAlwaysToolClient()
-        monkeypatch.setattr(react_agent_mod, 'get_llm_client', lambda _f=fake: _f)
-        resp = client.post(
-            '/api/qa/ask/stream',
-            json={'task_id': task_id, 'question': '违约金条款有什么风险？', 'reasoning_effort': effort},
-        )
-        assert resp.status_code == 200, f'effort={effort}'
-        assert fake.chat_calls == expected, f'effort={effort} 应调用 {expected} 次工具轮次'
-
-
-def test_13_tier_linked_tool_steps(qa_test_env, monkeypatch):
-    """⑬ v2.0.6 档位联动工具轮次：low 2 / high 3 / max 3（Fake 永不主动 finish，步数打满）。"""
-    client, task_id = qa_test_env
-
-    class FakeAlwaysToolClient:
-        """chat 永远返回工具调用 JSON（从不主动 finish），chat_stream 提供强制收敛作答。"""
-
-        def __init__(self):
-            self.chat_calls = 0
-            self.last_stream_max_tokens = None
-
-        def chat(self, messages, model_tier='flash', max_tokens=None, reasoning_effort=None):
-            self.chat_calls += 1
-            return LLMResponse(
-                content='{"thought": "先检索法条", "action": "search_statutes", '
-                        '"action_input": {"query": "违约金 调减"}}',
-                model='fake', prompt_tokens=10, completion_tokens=10, cost_estimate=0.001,
-            )
-
-        def chat_stream(self, messages, model_tier='flash', max_tokens=None, reasoning_effort=None):
-            self.last_stream_max_tokens = max_tokens
-
-            def gen():
-                yield {'type': 'delta', 'text': '基于已检索的法条，结论如下。'}
-                yield {'type': 'final', 'response': LLMResponse(
-                    content='基于已检索的法条，结论如下。', model='fake',
-                    prompt_tokens=10, completion_tokens=10, cost_estimate=0.001)}
-
-            return gen()
-
-    for effort, expected in (('low', 2), ('high', 3), ('max', 3)):
+    for effort, expected in (('low', 2), ('high', 3), ('max', 4)):
         fake = FakeAlwaysToolClient()
         monkeypatch.setattr(react_agent_mod, 'get_llm_client', lambda _f=fake: _f)
         resp = client.post(

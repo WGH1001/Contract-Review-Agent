@@ -161,7 +161,7 @@ class QARequest(BaseModel):
     """POST /api/qa/ask 请求体。"""
     question: str = Field(min_length=1)
     task_id: int
-    # v2.0.6：None 时按推理档位取工具轮次（low 2 / high 3 / max 3）
+    # T58：None 时按推理档位取工具轮次（low 2 / high 3 / max 4）
     max_steps: Optional[int] = Field(default=None, ge=1, le=5)
     # v2.0.6 思考档位：联动输出预算（low 4000 / high 6000 / max 12000）与提示词字数口径
     # （上游合法值实测仅 low/high/max，无 medium）
