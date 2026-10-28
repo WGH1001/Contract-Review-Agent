@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""T5 模型网关 [Gemini-Flash] —— 业务代码与模型/部署形态之间的唯一隔断层
+"""T5 / T60 模型网关 [Gemini-Flash] —— 业务代码与模型/部署形态之间的唯一隔断层
 
 实现规格（签名不得修改）：
     get_llm_client(env=None) -> LLMClient
+    build_client_from_user_config(base_url, api_key, model_flash, model_flagship=None, supports_reasoning_effort=False) -> LLMClient
     LLMClient.chat(messages, model_tier='flagship', max_tokens=None) -> LLMResponse
     LLMClient.chat_stream(messages, model_tier='flagship', max_tokens=None) -> Iterator[dict]
     LLMClient.total_usage() -> dict   # 累计用量
@@ -38,6 +39,48 @@ def get_llm_client(env=None) -> 'LLMClient':
         raise RuntimeError(f'未配置环境变量 {api_key_env}，禁止将 Key 硬编码进代码')
 
     return LLMClient(env_config, api_key)
+
+
+def build_client_from_user_config(
+    base_url: str,
+    api_key: str,
+    model_flash: str,
+    model_flagship: Optional[str] = None,
+    supports_reasoning_effort: bool = False,
+) -> 'LLMClient':
+    """T60 根据用户级自定义配置构造 LLMClient 实例（不改既有 get_llm_client 签名）。
+
+    Args:
+        base_url: OpenAI 兼容接口地址（如 https://api.deepseek.com/v1）。
+        api_key: 解密后的明文 API Key（仅驻留内存，绝不落盘或打印）。
+        model_flash: 快速模型名（用于问答、摘要提取、轻量评估）。
+        model_flagship: 旗舰模型名（用于语义审查；缺省与 model_flash 相同）。
+        supports_reasoning_effort: 是否支持 reasoning_effort 参数透传。
+    """
+    if not base_url or not str(base_url).strip():
+        raise ValueError("base_url 不能为空")
+    if not api_key or not str(api_key).strip():
+        raise ValueError("api_key 不能为空")
+    if not model_flash or not str(model_flash).strip():
+        raise ValueError("model_flash 不能为空")
+
+    flash_clean = str(model_flash).strip()
+    flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
+    chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
+
+    env_config = {
+        'provider': 'user_custom',
+        'base_url': str(base_url).strip().rstrip('/'),
+        'models': {
+            'flash': flash_clean,
+            'flagship': flagship_clean,
+        },
+        'chat_options': chat_options,
+        'pricing': {},
+    }
+    client = LLMClient(env_config, str(api_key).strip())
+    client.supports_reasoning_effort = bool(supports_reasoning_effort)
+    return client
 
 
 def _is_thinking_reject(e: Exception) -> bool:
@@ -137,7 +180,7 @@ class LLMClient:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
         extra_body = self._build_extra_body()
-        if reasoning_effort:
+        if reasoning_effort and getattr(self, 'supports_reasoning_effort', True):
             extra_body['reasoning_effort'] = reasoning_effort
         resolved_max_tokens = self._resolve_max_tokens(max_tokens)
 
@@ -224,7 +267,7 @@ class LLMClient:
             raise ValueError(f"未找到 model_tier '{model_tier}' 对应的模型名")
 
         extra_body = self._build_extra_body()
-        if reasoning_effort:
+        if reasoning_effort and getattr(self, 'supports_reasoning_effort', True):
             extra_body['reasoning_effort'] = reasoning_effort
         resolved_max_tokens = self._resolve_max_tokens(max_tokens)
         temperature = 0.2

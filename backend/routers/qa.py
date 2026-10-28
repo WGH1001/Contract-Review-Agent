@@ -1,7 +1,16 @@
 # -*- coding: utf-8 -*-
-"""T22 / T32 · ReAct 法务问答路由：
-- POST /api/qa/ask        （同步端点，兼容既有单测与降级兜底）
-- POST /api/qa/ask/stream （SSE 流式端点：step -> answer_delta -> done）
+"""T22 / T32 / T55 / T60 · ReAct 法务问答与条款重写路由：
+- POST /api/qa/ask            （同步端点，兼容既有单测与降级兜底）
+- POST /api/qa/ask/stream     （SSE 流式端点：step -> answer_delta -> done）
+- POST /api/qa/rewrite-clause （T55 风险卡片 AI 一键重写示范条款）
+
+T60 增量：
+- 自动读取当前登录用户（由 Bearer token sub 反查 users.id）enabled=True 的
+  user_model_configs，通过 LLMClient(env_config, api_key) 构造专属客户端注入问答与重写；
+- 未配置 / enabled=False / Key 解密失败 / 客户端构造异常 四种情况全部静默回退系统默认
+  get_llm_client() 链路，绝不阻断主流程；
+- 当用户配置 supports_reasoning_effort=False 时，后端忽略请求中的 reasoning_effort，
+  且构造的客户端不向模型附加 reasoning_effort 参数。
 """
 import json
 from pathlib import Path
@@ -14,13 +23,15 @@ from pydantic import BaseModel
 
 from backend.auth import get_optional_user, record_audit
 from backend.database import get_session_factory
-from backend.models import ReviewFinding, ReviewTask
+from backend.models import ReviewFinding, ReviewTask, User, UserModelConfig
 from backend.pathing import resolve_task_file_path
 from backend.schemas import QARequest, QAResponseOut
+from backend.utils.crypto import decrypt_api_key
 from core import parser
 from core.interfaces import Finding, ReviewResult
 import core.llm_gateway as _llm_gateway_mod
-from core.llm_gateway import get_llm_client
+from core.llm_gateway import LLMClient, get_llm_client
+import core.react_agent as _react_agent_mod
 from core.react_agent import run_legal_qa, run_legal_qa_stream
 
 _ROUTER_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -50,10 +61,131 @@ class RewriteClauseRequest(BaseModel):
 
 
 def _resolve_llm_client():
-    """获取 LLM 客户端（兼容测试对 core.llm_gateway.get_llm_client 或本模块 get_llm_client 的 monkeypatch）。"""
+    """获取默认 LLM 客户端（兼容测试对本模块、core.llm_gateway 或 core.react_agent 的 monkeypatch）。"""
     if get_llm_client is not _ORIG_GET_LLM_CLIENT:
         return get_llm_client()
+    if _llm_gateway_mod.get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return _llm_gateway_mod.get_llm_client()
+    if _react_agent_mod.get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return _react_agent_mod.get_llm_client()
     return _llm_gateway_mod.get_llm_client()
+
+
+def _resolve_default_qa_client():
+    """为 /ask 与 /ask/stream 解析回退默认客户端：
+    - 若测试 monkeypatch 了 qa.get_llm_client 或 llm_gateway.get_llm_client，直接调用并返回；
+    - 否则返回 None，交由 run_legal_qa / run_legal_qa_stream 内部调用 react_agent.get_llm_client()。
+    """
+    if get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return get_llm_client()
+    if _llm_gateway_mod.get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return _llm_gateway_mod.get_llm_client()
+    return None
+
+
+def _build_user_llm_client(
+    base_url: str,
+    api_key: str,
+    model_flash: str,
+    model_flagship: Optional[str] = None,
+    supports_reasoning_effort: bool = False,
+) -> LLMClient:
+    """用 LLMClient(env_config, api_key) 构造用户专属客户端；
+    当 supports_reasoning_effort=False 时屏蔽 extra_body 中的 reasoning_effort。
+    """
+    builder = getattr(_llm_gateway_mod, 'build_client_from_user_config', None)
+    if callable(builder):
+        client = builder(
+            base_url=base_url,
+            api_key=api_key,
+            model_flash=model_flash,
+            model_flagship=model_flagship,
+            supports_reasoning_effort=supports_reasoning_effort,
+        )
+    else:
+        flash_clean = str(model_flash).strip()
+        flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
+        chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
+        env_config = {
+            'provider': 'user_custom',
+            'base_url': str(base_url).strip().rstrip('/'),
+            'models': {
+                'flash': flash_clean,
+                'flagship': flagship_clean,
+            },
+            'chat_options': chat_options,
+            'pricing': {},
+        }
+        client = _llm_gateway_mod.LLMClient(env_config, str(api_key).strip())
+
+    client.supports_reasoning_effort = bool(supports_reasoning_effort)
+    if not supports_reasoning_effort:
+        orig_chat = client.chat
+        orig_chat_stream = client.chat_stream
+
+        def _chat_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        def _chat_stream_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat_stream(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        client.chat = _chat_no_effort
+        client.chat_stream = _chat_stream_no_effort
+
+    return client
+
+
+def _resolve_user_custom_client(
+    session_factory,
+    user_payload: Optional[dict],
+) -> tuple[Optional[LLMClient], bool]:
+    """根据当前 Bearer token 用户解析 enabled 的个人模型配置：
+    返回 (user_client, supports_reasoning_effort)。
+    未登录 / 未配置 / enabled=False / Key 解密失败 / 构造异常 一律静默返回 (None, True)。
+    """
+    if not user_payload or not isinstance(user_payload, dict):
+        return None, True
+    username = str(user_payload.get('sub') or user_payload.get('username') or '').strip()
+    if not username:
+        return None, True
+
+    session = session_factory()
+    try:
+        db_user = session.query(User).filter_by(username=username).first()
+        if db_user is None:
+            return None, True
+        cfg = (
+            session.query(UserModelConfig)
+            .filter_by(user_id=db_user.id)
+            .first()
+        )
+        if cfg is None or not bool(cfg.enabled):
+            return None, True
+        base_url = str(cfg.base_url or '').strip()
+        cipher_text = str(cfg.api_key_cipher or '').strip()
+        model_flash = str(cfg.model_flash or '').strip()
+        model_flagship = str(cfg.model_flagship or model_flash).strip() or model_flash
+        supports_effort = bool(cfg.supports_reasoning_effort)
+    except Exception:
+        return None, True
+    finally:
+        session.close()
+
+    if not base_url or not cipher_text or not model_flash:
+        return None, True
+
+    try:
+        plain_key = decrypt_api_key(cipher_text)
+        client = _build_user_llm_client(
+            base_url=base_url,
+            api_key=plain_key,
+            model_flash=model_flash,
+            model_flagship=model_flagship,
+            supports_reasoning_effort=supports_effort,
+        )
+        return client, supports_effort
+    except Exception:
+        return None, True
 
 
 def _parse_rewrite_json(raw_text: str) -> dict:
@@ -200,19 +332,25 @@ def create_qa_router(session_factory) -> APIRouter:
         return question_clean, review_result, contract_text, tenant_code
 
     @router.post('/ask', response_model=QAResponseOut)
-    def ask_legal_question(req: QARequest):
-        """基于合同上下文的 ReAct 法务问答（同步端点，零改动保留）。"""
+    def ask_legal_question(
+        req: QARequest,
+        user: Optional[dict] = Depends(get_optional_user),
+    ):
+        """基于合同上下文的 ReAct 法务问答（同步端点；优先采用用户级启用模型，否则回退默认链路）。"""
         question_clean, review_result, contract_text, tenant_code = _preflight_validate_and_load(req)
+        user_client, supports_effort = _resolve_user_custom_client(session_factory, user)
+        effective_effort = req.reasoning_effort if supports_effort else 'low'
 
         try:
+            active_client = user_client if user_client is not None else _resolve_default_qa_client()
             qa_resp = run_legal_qa(
                 question=question_clean,
                 review_result=review_result,
                 contract_text=contract_text,
-                client=None,
+                client=active_client,
                 max_steps=req.max_steps,
                 tenant_id=tenant_code,
-                reasoning_effort=req.reasoning_effort,
+                reasoning_effort=effective_effort,
             )
         except (ValueError, TypeError) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
@@ -241,17 +379,20 @@ def create_qa_router(session_factory) -> APIRouter:
     def ask_legal_question_stream(body: QARequest, user=Depends(get_optional_user)):
         """基于合同上下文的 ReAct 法务问答 SSE 流式端点（step -> answer_delta -> done）。"""
         question_clean, review_result, contract_text, tenant_code = _preflight_validate_and_load(body)
+        user_client, supports_effort = _resolve_user_custom_client(session_factory, user)
+        effective_effort = body.reasoning_effort if supports_effort else 'low'
 
         def _event_generator():
             try:
+                active_client = user_client if user_client is not None else _resolve_default_qa_client()
                 for frame in run_legal_qa_stream(
                     question=question_clean,
                     review_result=review_result,
                     contract_text=contract_text,
-                    client=None,
+                    client=active_client,
                     max_steps=body.max_steps,
                     tenant_id=tenant_code,
-                    reasoning_effort=body.reasoning_effort,
+                    reasoning_effort=effective_effort,
                 ):
                     payload_str = json.dumps(frame, ensure_ascii=False)
                     yield f"data: {payload_str}\n\n"
@@ -280,7 +421,7 @@ def create_qa_router(session_factory) -> APIRouter:
         body: RewriteClauseRequest,
         user: Optional[dict] = Depends(get_optional_user),
     ):
-        """T55 风险卡片 AI 一键重写示范条款端点。"""
+        """T55 风险卡片 AI 一键重写示范条款端点（T60 同步支持用户级模型优先路由）。"""
         if user is None:
             raise HTTPException(
                 status_code=401,
@@ -341,8 +482,10 @@ def create_qa_router(session_factory) -> APIRouter:
             {'role': 'user', 'content': user_prompt},
         ]
 
+        user_client, _ = _resolve_user_custom_client(session_factory, user)
+
         try:
-            llm_client = _resolve_llm_client()
+            llm_client = user_client if user_client is not None else _resolve_llm_client()
             rsp = llm_client.chat(messages, model_tier='flash')
             raw_content = (getattr(rsp, 'content', None) or '').strip()
             if not raw_content:

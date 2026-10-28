@@ -321,3 +321,38 @@ create_knowledge_router(session_factory) -> APIRouter
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
 # 以 HANDOVER_V2.md 第四节为准。
 ~~~
+
+## T60 · 用户级模型配置（v2.0.28 追加，既有签名零改动）
+
+```python
+# core/llm_gateway.py —— 新增（get_llm_client 既有签名不变）
+def build_client_from_user_config(
+    base_url: str,
+    api_key: str,
+    model_flash: str,
+    model_flagship: Optional[str] = None,
+    supports_reasoning_effort: bool = False,
+) -> 'LLMClient'
+    """按用户页面配置构造 LLMClient；supports_reasoning_effort=False 时
+    该 client 的 chat/chat_stream 拒绝附加 reasoning_effort 参数。"""
+
+# backend/utils/crypto.py —— 新增
+def encrypt_api_key(plain_key: str, secret: Optional[str] = None) -> str
+    """明文 Key → 'v1:' 前缀密文串（AUTH_SECRET 派生主密钥 + 随机 nonce）。"""
+def decrypt_api_key(cipher_text: str, secret: Optional[str] = None) -> str
+    """密文串 → 明文 Key；格式非法/解密失败抛 ValueError（调用方按无配置回退）。"""
+def mask_api_key_last4(plain_key: Optional[str]) -> str
+    """脱敏回显：仅保留末 4 位，前置 ****。"""
+
+# backend/routers/model_config.py —— 新增路由工厂
+def create_model_config_router(session_factory) -> APIRouter
+    """GET/PUT/DELETE /api/model-config/my + POST /api/model-config/test。
+    全部端点要求登录（401）；user_id 从 Bearer token sub 反查 users 表；
+    PUT 响应与 GET 响应的 api_key 仅回显尾 4 位。"""
+
+# backend/models.py —— 新增 ORM 表
+class UserModelConfig(Base)  # 表名 user_model_configs
+    """user_id（FK users.id，唯一）/ provider_name / base_url /
+    api_key_cipher / model_flash / model_flagship /
+    supports_reasoning_effort / enabled / created_at / updated_at。"""
+```

@@ -364,7 +364,6 @@ export interface TemplateUploadResponse {
   preview_clauses: string[]
 }
 
-
 // ---------------------------------------------------------------------------
 // T57 双版本合同比对审查与谈判轮次防暗改引擎类型定义
 // ---------------------------------------------------------------------------
@@ -470,4 +469,46 @@ export interface DiffAssessResultItem {
 
 export interface DiffAssessResponse {
   assessments: DiffAssessResultItem[]
+}
+
+// ── T60 用户级模型页面配置契约 ──────────────────────────────────────
+export interface UserModelConfigOut {
+  configured: boolean
+  provider_name: string
+  base_url: string
+  api_key_masked: string // 仅回显尾 4 位，如 "****abcd"，未配置为空串
+  api_key_last4?: string
+  has_api_key: boolean
+  model_flash: string
+  model_flagship: string
+  supports_reasoning_effort: boolean
+  enabled: boolean
+  updated_at?: string | null
+}
+
+export interface UserModelConfigSavePayload {
+  provider_name: string
+  base_url: string
+  api_key?: string // 留空表示沿用已存 Key（仅修改模型名/开关时免重填）
+  model_flash: string
+  model_flagship: string
+  supports_reasoning_effort: boolean
+  enabled: boolean
+}
+
+export interface UserModelConfigTestPayload {
+  provider_name?: string
+  base_url: string
+  api_key?: string // 若为空且库内已有配置，后端可回退用已存 Key 测试
+  model_flash: string
+  model_flagship?: string
+  supports_reasoning_effort?: boolean
+}
+
+export interface UserModelConfigTestResult {
+  ok: boolean
+  latency_ms: number
+  model: string
+  reply_preview: string
+  message: string
 }

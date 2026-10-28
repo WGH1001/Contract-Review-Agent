@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { qaApi, tasksApi } from '@/api'
+import { modelConfigApi, qaApi, tasksApi } from '@/api'
 import { streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
 import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
@@ -24,6 +24,8 @@ const sending = ref<boolean>(false)
 // v2.0.6 推理深度三档：极速 low(默认) / 均衡 high / 深度 max
 // （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium）
 const effortMode = ref<'low' | 'high' | 'max'>('low')
+// T60：用户配置能力位（supports_reasoning_effort=false 时隐藏三档思考按钮）
+const supportsReasoningEffort = ref<boolean>(true)
 let activeAbortController: AbortController | null = null
 
 // 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
@@ -35,6 +37,26 @@ const sessionsScope = ref<'current' | 'all'>('current')
 const sessionsLoading = ref<boolean>(false)
 // 当前打开的历史会话 id（按 taskId 记忆；无则代表未持久化的新会话）
 const activeSessionIds = ref<Record<number, number>>({})
+
+async function refreshUserModelCapability(): Promise<void> {
+  try {
+    const data = await modelConfigApi.getMyConfig()
+    if (data.configured && data.enabled) {
+      supportsReasoningEffort.value = Boolean(data.supports_reasoning_effort)
+    } else {
+      supportsReasoningEffort.value = true
+    }
+    if (!supportsReasoningEffort.value) {
+      effortMode.value = 'low'
+    }
+  } catch {
+    supportsReasoningEffort.value = true
+  }
+}
+
+function onUserModelConfigUpdated(): void {
+  void refreshUserModelCapability()
+}
 
 function formatSessionTime(ts?: string | null): string {
   if (!ts) return ''
@@ -327,6 +349,7 @@ async function handleSendQuestion(question: string): Promise<void> {
 
   const activeTask = selectedTask.value
   const list = ensureSession(activeTask)
+  const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
 
   list.push({
     id: `u-${Date.now()}`,
@@ -389,7 +412,7 @@ async function handleSendQuestion(question: string): Promise<void> {
       {
         task_id: activeTask.id,
         question: clean,
-        reasoning_effort: effortMode.value,
+        reasoning_effort: effectiveEffort,
       },
       {
         signal: controller.signal,
@@ -478,8 +501,9 @@ async function handleSendQuestion(question: string): Promise<void> {
       const res = await qaApi.ask({
         task_id: activeTask.id,
         question: clean,
-        reasoning_effort: effortMode.value,
+        reasoning_effort: effectiveEffort,
       })
+
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()
       if (fallbackTarget) {
@@ -554,6 +578,8 @@ onMounted(() => {
   const initQueryId = route.query.taskId ? Number(route.query.taskId) : null
   fetchDoneTasks(initQueryId)
   refreshSessions()
+  void refreshUserModelCapability()
+  window.addEventListener('user-model-config-updated', onUserModelConfigUpdated)
 })
 
 // T44：切换任务或历史范围时刷新历史会话列表
@@ -580,6 +606,7 @@ watch(selectedTaskId, async (tid) => {
 
 onUnmounted(() => {
   abortActiveStream()
+  window.removeEventListener('user-model-config-updated', onUserModelConfigUpdated)
 })
 </script>
 
@@ -685,48 +712,55 @@ onUnmounted(() => {
 
         <!-- 主对话列 -->
         <div class="qa-main-col">
-      <!-- 顶部工具能力提示条与当前合同徽标 -->
-      <div class="chat-toolbar">
-        <div class="toolbar-left">
-          <span class="contract-context-badge">
-            当前挂载合同：<b>#{{ selectedTask.id }} {{ selectedTask.title || selectedTask.file_name }}</b>
-          </span>
-          <span class="tag-pill high">{{ selectedTask.high_count }} 高危</span>
-          <span class="tag-pill medium">{{ selectedTask.medium_count }} 中危</span>
-          <span class="tag-pill low">{{ selectedTask.low_count }} 低危</span>
-        </div>
+          <!-- 顶部工具能力提示条与当前合同徽标 -->
+          <div class="chat-toolbar">
+            <div class="toolbar-left">
+              <span class="contract-context-badge">
+                当前挂载合同：<b>#{{ selectedTask.id }} {{ selectedTask.title || selectedTask.file_name }}</b>
+              </span>
+              <span class="tag-pill high">{{ selectedTask.high_count }} 高危</span>
+              <span class="tag-pill medium">{{ selectedTask.medium_count }} 中危</span>
+              <span class="tag-pill low">{{ selectedTask.low_count }} 低危</span>
+            </div>
 
-        <div class="toolbar-tools">
-          <span class="tools-title">已挂载分析工具：</span>
-          <span class="tool-pill">1. 法条检索</span>
-          <span class="tool-pill">2. 模板比对</span>
-          <span class="tool-pill">3. 敞口测算</span>
-          <span class="tool-pill">4. 部门记忆</span>
-        </div>
+            <div class="toolbar-tools">
+              <span class="tools-title">已挂载分析工具：</span>
+              <span class="tool-pill">1. 法条检索</span>
+              <span class="tool-pill">2. 模板比对</span>
+              <span class="tool-pill">3. 敞口测算</span>
+              <span class="tool-pill">4. 部门记忆</span>
+            </div>
 
-        <div class="toolbar-actions">
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            @click="router.push(`/tasks/${selectedTask.id}`)"
-          >
-            查看审查报告详情
-          </el-button>
-          <el-button
-            size="small"
-            :disabled="sending"
-            @click="handleClearCurrentSession"
-          >
-            清空会话
-          </el-button>
-        </div>
-      </div>
+            <div class="toolbar-actions">
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                @click="router.push(`/tasks/${selectedTask.id}`)"
+              >
+                查看审查报告详情
+              </el-button>
+              <el-button
+                size="small"
+                :disabled="sending"
+                @click="handleClearCurrentSession"
+              >
+                清空会话
+              </el-button>
+            </div>
+          </div>
 
-      <!-- 多轮消息与输入组件（撑满视口剩余高度） -->
-      <div class="chat-body-holder">
-        <QaMessageList :messages="currentMessages" :preset-chips="smartChips" :sending="sending" @send="handleSendQuestion" v-model:effort="effortMode"/>
-      </div>
+          <!-- 多轮消息与输入组件（T60：supportsReasoningEffort=false 时传入 undefined 自动隐藏三档思考按钮） -->
+          <div class="chat-body-holder">
+            <QaMessageList
+              :messages="currentMessages"
+              :preset-chips="smartChips"
+              :sending="sending"
+              :effort="supportsReasoningEffort ? effortMode : undefined"
+              @update:effort="(val) => (effortMode = val)"
+              @send="handleSendQuestion"
+            />
+          </div>
         </div>
       </div>
     </div>

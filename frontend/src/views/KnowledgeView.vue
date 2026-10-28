@@ -93,7 +93,9 @@ const parsedTemplateClauses = computed<Array<{ title: string; body: string }>>((
   const raw = (templateContent.value || '').trim()
   if (!raw) return []
   const lines = raw.split(/\r?\n/)
-  const blocks: Array<{ title: string; body: string }> = []
+  const blocks: Array<{ title: string; body: string }>[] = []
+  const resultBlocks: Array<{ title: string; body: string }> = []
+  void blocks
   let currentTitle = '模板首部说明'
   let currentLines: string[] = []
 
@@ -101,7 +103,7 @@ const parsedTemplateClauses = computed<Array<{ title: string; body: string }>>((
     const trimmed = line.trim()
     if (/^(?:#+\s*)?第[零一二三四五六七八九十百千万0-9]+[条章节]/.test(trimmed)) {
       if (currentLines.length > 0) {
-        blocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
+        resultBlocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
       }
       currentTitle = trimmed.replace(/^#+\s*/, '')
       currentLines = []
@@ -110,9 +112,9 @@ const parsedTemplateClauses = computed<Array<{ title: string; body: string }>>((
     }
   }
   if (currentLines.length > 0) {
-    blocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
+    resultBlocks.push({ title: currentTitle, body: currentLines.join('\n').trim() })
   }
-  return blocks
+  return resultBlocks
 })
 
 // ── 法规条文 CRUD 与导入方法 ──────────────────────────────────────
@@ -635,9 +637,10 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column prop="article" label="条文号" width="125">
+            <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行 -->
+            <el-table-column prop="article" label="条文号" width="135">
               <template #default="{ row }">
-                <code class="article-code">{{ row.article }}</code>
+                <code class="article-code statute-article-no">{{ row.article }}</code>
               </template>
             </el-table-column>
 
@@ -655,15 +658,22 @@ onMounted(() => {
               </template>
             </el-table-column>
 
+            <!-- T60 小修 2：关键词 +N 徽标加 el-tooltip 悬停显示被折叠的全部关键词 -->
             <el-table-column label="检索关键词" width="210">
               <template #default="{ row }">
-                <div class="kw-tags-wrap" :title="(row.keywords || []).join('、')">
+                <div class="kw-tags-wrap">
                   <span v-for="kw in (row.keywords || []).slice(0, 3)" :key="kw" class="kw-pill">
                     {{ kw }}
                   </span>
-                  <span v-if="(row.keywords || []).length > 3" class="kw-pill kw-more">
-                    +{{ (row.keywords || []).length - 3 }}
-                  </span>
+                  <el-tooltip
+                    v-if="(row.keywords || []).length > 3"
+                    :content="(row.keywords || []).slice(3).join('、')"
+                    placement="top"
+                  >
+                    <span class="kw-pill kw-more kw-more-tag">
+                      +{{ (row.keywords || []).length - 3 }}
+                    </span>
+                  </el-tooltip>
                 </div>
               </template>
             </el-table-column>
@@ -1065,6 +1075,8 @@ onMounted(() => {
 }
 
 .article-code {
+  display: inline-block;
+  white-space: nowrap;
   color: var(--blue);
   background: var(--blue-soft);
   border: 1px solid #bfdbfe;
@@ -1074,10 +1086,15 @@ onMounted(() => {
   font-family: Consolas, monospace;
 }
 
+.statute-article-no {
+  white-space: nowrap;
+}
+
 .kw-tags-wrap {
   display: flex;
   gap: 5px;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .kw-pill {
@@ -1088,12 +1105,16 @@ onMounted(() => {
   padding: 1px 7px;
   border-radius: 99px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.kw-pill.kw-more {
+.kw-pill.kw-more,
+.kw-more-tag {
   background: var(--blue-soft);
   color: var(--blue);
   border-color: #bfdbfe;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .statute-time-cell {

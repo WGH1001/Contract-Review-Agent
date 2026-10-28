@@ -30,6 +30,10 @@ import type {
   ContractDiffResponse,
   DiffAssessRequest,
   DiffAssessResponse,
+  UserModelConfigOut,
+  UserModelConfigSavePayload,
+  UserModelConfigTestPayload,
+  UserModelConfigTestResult,
 } from './types'
 
 export const authApi = {
@@ -284,5 +288,25 @@ export const diffApi = {
   /** POST /api/diff/assess：按需调用 LLM 评估变更条款利弊与回击话术 */
   assess(payload: DiffAssessRequest): Promise<DiffAssessResponse> {
     return post<DiffAssessResponse>('/diff/assess', payload)
+  },
+}
+
+/** T60 用户级模型页面配置 API */
+export const modelConfigApi = {
+  /** 获取当前登录用户的模型配置（Key 仅回显尾 4 位） */
+  getMyConfig(): Promise<UserModelConfigOut> {
+    return get<UserModelConfigOut>('/model-config/my')
+  },
+  /** 保存/更新当前用户的模型配置 */
+  saveMyConfig(payload: UserModelConfigSavePayload): Promise<UserModelConfigOut> {
+    return put<UserModelConfigOut>('/model-config/my', payload)
+  },
+  /** 清除当前用户的模型配置，回退系统默认 models.yaml */
+  deleteMyConfig(): Promise<{ ok: boolean; configured?: boolean; message: string }> {
+    return del<{ ok: boolean; configured?: boolean; message: string }>('/model-config/my')
+  },
+  /** 真实发送一次最小 chat 请求验证连通性 */
+  testConnection(payload: UserModelConfigTestPayload): Promise<UserModelConfigTestResult> {
+    return post<UserModelConfigTestResult>('/model-config/test', payload)
   },
 }

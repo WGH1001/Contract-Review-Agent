@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""T19 / T42 / T48 · 企业级关系型数据库 7 张核心 ORM 表（SQLAlchemy 2.0）。
+"""T19 / T42 / T48 / T60 · 企业级关系型数据库 8 张核心 ORM 表（SQLAlchemy 2.0）。
 
 表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
-Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改字段）。
+Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改既有字段）。
 
 双驱动：SQLite（本地默认，开 WAL）/ PostgreSQL（生产，DATABASE_URL 切换），
-模型层必须只用两者都支持的类型（String/Integer/Float/Text/DateTime/JSON）。
+模型层必须只用两者都支持的类型（String/Integer/Float/Text/DateTime/JSON/Boolean）。
 """
 import os
 from datetime import datetime
@@ -15,7 +15,7 @@ from sqlalchemy import (JSON, Boolean, CheckConstraint, Column, DateTime, Float,
                         ForeignKey, Integer, String, Text, create_engine, event)
 from sqlalchemy.orm import DeclarativeBase, relationship, sessionmaker
 
-# ORM 基类（表名/字段定义见各模型；Gemini 不得增删字段）
+# ORM 基类（表名/字段定义见各模型；Gemini 不得增删既有字段）
 class Base(DeclarativeBase):
     pass
 
@@ -158,6 +158,26 @@ class QaSession(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.now)
     updated_at = Column(DateTime, nullable=False, default=datetime.now,
                         onupdate=datetime.now)
+
+
+class UserModelConfig(Base):
+    """T60 用户级自定义大模型配置表：每用户至多一条（user_id 唯一约束），API Key 密文落库。"""
+    __tablename__ = 'user_model_configs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, unique=True, index=True)
+    provider_name = Column(String(64), nullable=False, default='自定义服务商')
+    base_url = Column(String(256), nullable=False)
+    api_key_cipher = Column(Text, nullable=False)
+    model_flash = Column(String(128), nullable=False)
+    model_flagship = Column(String(128), nullable=False)
+    supports_reasoning_effort = Column(Boolean, nullable=False, default=False)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
+
+    user = relationship('User')
 
 
 # ── 以下两个辅助函数由 Gemini 实现（T19 验收对象）─────────────────────

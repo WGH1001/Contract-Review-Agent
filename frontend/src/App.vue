@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ChatDotRound,
@@ -16,6 +16,7 @@ import {
   Switch,
   User,
 } from '@element-plus/icons-vue'
+import { modelConfigApi } from '@/api'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 
@@ -71,6 +72,222 @@ const showMustChangePasswordBanner = computed<boolean>(() => {
   return Boolean(storeRef.user?.must_change_password)
 })
 
+// ── T60 个人“模型配置”预设模板与弹窗状态 ──────────────────────────
+interface ModelPresetItem {
+  key: string
+  label: string
+  provider_name: string
+  base_url: string
+  model_flash: string
+  model_flagship: string
+  supports_reasoning_effort: boolean
+}
+
+const MODEL_PRESETS: ModelPresetItem[] = [
+  {
+    key: 'zhipu',
+    label: '智谱开放平台 (BigModel)',
+    provider_name: '智谱开放平台',
+    base_url: 'https://open.bigmodel.cn/api/paas/v4',
+    model_flash: 'glm-4-flash',
+    model_flagship: 'glm-4-plus',
+    supports_reasoning_effort: false,
+  },
+  {
+    key: 'deepseek',
+    label: 'DeepSeek 官方开放平台',
+    provider_name: 'DeepSeek',
+    base_url: 'https://api.deepseek.com/v1',
+    model_flash: 'deepseek-chat',
+    model_flagship: 'deepseek-chat',
+    supports_reasoning_effort: false,
+  },
+  {
+    key: 'kimi',
+    label: 'Kimi (月之暗面 Moonshot)',
+    provider_name: 'Kimi',
+    base_url: 'https://api.moonshot.cn/v1',
+    model_flash: 'moonshot-v1-8k',
+    model_flagship: 'moonshot-v1-32k',
+    supports_reasoning_effort: false,
+  },
+  {
+    key: 'qwen',
+    label: '通义千问 (阿里云百炼 DashScope)',
+    provider_name: '通义千问',
+    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model_flash: 'qwen-plus',
+    model_flagship: 'qwen-max',
+    supports_reasoning_effort: false,
+  },
+  {
+    key: 'siliconflow',
+    label: 'SiliconFlow (硅基流动)',
+    provider_name: 'SiliconFlow',
+    base_url: 'https://api.siliconflow.cn/v1',
+    model_flash: 'Qwen/Qwen2.5-7B-Instruct',
+    model_flagship: 'deepseek-ai/DeepSeek-V3',
+    supports_reasoning_effort: false,
+  },
+  {
+    key: 'custom',
+    label: 'OpenAI 兼容自定义',
+    provider_name: '自定义服务商',
+    base_url: '',
+    model_flash: '',
+    model_flagship: '',
+    supports_reasoning_effort: false,
+  },
+]
+
+const modelConfigDialogVisible = ref(false)
+const modelConfigLoading = ref(false)
+const modelConfigTesting = ref(false)
+const modelConfigSaving = ref(false)
+const modelConfigDeleting = ref(false)
+const selectedPresetKey = ref('deepseek')
+
+const modelConfigMeta = reactive({
+  configured: false,
+  has_api_key: false,
+  api_key_masked: '',
+})
+
+const modelConfigForm = reactive({
+  provider_name: 'DeepSeek',
+  base_url: 'https://api.deepseek.com/v1',
+  api_key: '',
+  model_flash: 'deepseek-chat',
+  model_flagship: 'deepseek-chat',
+  supports_reasoning_effort: false,
+  enabled: true,
+})
+
+function handlePresetChange(presetKey: string): void {
+  const found = MODEL_PRESETS.find((p) => p.key === presetKey)
+  if (!found) return
+  modelConfigForm.provider_name = found.provider_name
+  modelConfigForm.base_url = found.base_url
+  modelConfigForm.model_flash = found.model_flash
+  modelConfigForm.model_flagship = found.model_flagship
+  modelConfigForm.supports_reasoning_effort = found.supports_reasoning_effort
+}
+
+async function openModelConfigDialog(): Promise<void> {
+  modelConfigDialogVisible.value = true
+  modelConfigLoading.value = true
+  modelConfigForm.api_key = ''
+  try {
+    const data = await modelConfigApi.getMyConfig()
+    modelConfigMeta.configured = data.configured
+    modelConfigMeta.has_api_key = data.has_api_key
+    modelConfigMeta.api_key_masked = data.api_key_masked || ''
+    if (data.configured) {
+      modelConfigForm.provider_name = data.provider_name
+      modelConfigForm.base_url = data.base_url
+      modelConfigForm.model_flash = data.model_flash
+      modelConfigForm.model_flagship = data.model_flagship
+      modelConfigForm.supports_reasoning_effort = data.supports_reasoning_effort
+      modelConfigForm.enabled = data.enabled
+      const matched = MODEL_PRESETS.find((p) => p.base_url === data.base_url)
+      selectedPresetKey.value = matched ? matched.key : 'custom'
+    } else {
+      selectedPresetKey.value = 'deepseek'
+      handlePresetChange('deepseek')
+      modelConfigForm.enabled = true
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '读取模型配置失败')
+  } finally {
+    modelConfigLoading.value = false
+  }
+}
+
+async function handleTestModelConfig(): Promise<void> {
+  if (!modelConfigForm.base_url || !modelConfigForm.model_flash) {
+    ElMessage.warning('请先填写接口地址与快速模型名称')
+    return
+  }
+  if (!modelConfigForm.api_key && !modelConfigMeta.has_api_key) {
+    ElMessage.warning('请输入 API Key 后再测试连接')
+    return
+  }
+  modelConfigTesting.value = true
+  try {
+    const data = await modelConfigApi.testConnection({
+      provider_name: modelConfigForm.provider_name,
+      base_url: modelConfigForm.base_url,
+      api_key: modelConfigForm.api_key || undefined,
+      model_flash: modelConfigForm.model_flash,
+      model_flagship: modelConfigForm.model_flagship || modelConfigForm.model_flash,
+      supports_reasoning_effort: modelConfigForm.supports_reasoning_effort,
+    })
+    ElMessage.success(`连接成功（${data.latency_ms}ms，模型：${data.model}）`)
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || '测试连接失败，请检查地址与 API Key',
+    )
+  } finally {
+    modelConfigTesting.value = false
+  }
+}
+
+async function handleSaveModelConfig(): Promise<void> {
+  if (!modelConfigForm.provider_name || !modelConfigForm.base_url || !modelConfigForm.model_flash) {
+    ElMessage.warning('请完整填写平台名称、接口地址与模型名称')
+    return
+  }
+  if (!modelConfigForm.api_key && !modelConfigMeta.has_api_key) {
+    ElMessage.warning('首次保存请输入有效的 API Key')
+    return
+  }
+  modelConfigSaving.value = true
+  try {
+    const data = await modelConfigApi.saveMyConfig({
+      provider_name: modelConfigForm.provider_name,
+      base_url: modelConfigForm.base_url,
+      api_key: modelConfigForm.api_key || undefined,
+      model_flash: modelConfigForm.model_flash,
+      model_flagship: modelConfigForm.model_flagship || modelConfigForm.model_flash,
+      supports_reasoning_effort: modelConfigForm.supports_reasoning_effort,
+      enabled: modelConfigForm.enabled,
+    })
+    modelConfigMeta.configured = data.configured
+    modelConfigMeta.has_api_key = data.has_api_key
+    modelConfigMeta.api_key_masked = data.api_key_masked || ''
+    modelConfigForm.api_key = ''
+    window.dispatchEvent(new CustomEvent('user-model-config-updated', { detail: data }))
+    ElMessage.success('个人模型配置已保存')
+    modelConfigDialogVisible.value = false
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '保存配置失败')
+  } finally {
+    modelConfigSaving.value = false
+  }
+}
+
+async function handleDeleteModelConfig(): Promise<void> {
+  modelConfigDeleting.value = true
+  try {
+    await modelConfigApi.deleteMyConfig()
+    modelConfigMeta.configured = false
+    modelConfigMeta.has_api_key = false
+    modelConfigMeta.api_key_masked = ''
+    modelConfigForm.api_key = ''
+    window.dispatchEvent(new CustomEvent('user-model-config-updated', { detail: null }))
+    ElMessage.success('已清除个人模型配置，恢复使用系统默认模型')
+    modelConfigDialogVisible.value = false
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '清除配置失败')
+  } finally {
+    modelConfigDeleting.value = false
+  }
+}
+
 function handleTenantCommand(tid: number): void {
   authStore.setTenant(tid)
   const found = TENANT_OPTIONS.find((t) => t.id === tid)
@@ -78,6 +295,10 @@ function handleTenantCommand(tid: number): void {
 }
 
 function handleUserCommand(cmd: string): void {
+  if (cmd === 'model-config') {
+    void openModelConfigDialog()
+    return
+  }
   if (cmd === 'audit') {
     router.push('/audit')
     return
@@ -146,7 +367,7 @@ onMounted(() => {
         </template>
       </el-dropdown>
 
-      <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单；T59：审计日志与修改密码统一收纳至此） -->
+      <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单；T59/T60：模型配置、审计日志、修改密码统一收纳至此） -->
       <el-dropdown v-if="!isEmbedMode" trigger="click" @command="handleUserCommand">
         <div class="user-dropdown-trigger">
           <el-icon class="trigger-icon"><User /></el-icon>
@@ -161,11 +382,15 @@ onMounted(() => {
             <el-dropdown-item disabled>
               账号：{{ authStore.user?.username }}
             </el-dropdown-item>
-            <el-dropdown-item v-if="authStore.isAdmin" divided command="audit">
+            <el-dropdown-item divided command="model-config">
+              <el-icon><Setting /></el-icon>
+              <span>模型配置</span>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="authStore.isAdmin" command="audit">
               <el-icon><Search /></el-icon>
               <span>审计日志</span>
             </el-dropdown-item>
-            <el-dropdown-item :divided="!authStore.isAdmin" command="change-password">
+            <el-dropdown-item command="change-password">
               <el-icon><Key /></el-icon>
               <span>修改密码</span>
             </el-dropdown-item>
@@ -265,6 +490,134 @@ onMounted(() => {
         <router-view />
       </main>
     </div>
+
+    <!-- T60 个人模型服务配置弹窗（所有登录角色可见） -->
+    <el-dialog
+      v-model="modelConfigDialogVisible"
+      title="个人模型服务配置"
+      width="560px"
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <el-form
+        v-loading="modelConfigLoading"
+        :model="modelConfigForm"
+        label-width="115px"
+        label-position="left"
+      >
+        <el-form-item label="预设平台模板">
+          <el-select
+            v-model="selectedPresetKey"
+            placeholder="选择常用模型平台自动填充"
+            style="width: 100%"
+            @change="handlePresetChange"
+          >
+            <el-option
+              v-for="item in MODEL_PRESETS"
+              :key="item.key"
+              :label="item.label"
+              :value="item.key"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="平台名称" required>
+          <el-input
+            v-model.trim="modelConfigForm.provider_name"
+            placeholder="例如：DeepSeek / 智谱开放平台"
+            maxlength="64"
+          />
+        </el-form-item>
+
+        <el-form-item label="接口地址 (URL)" required>
+          <el-input
+            v-model.trim="modelConfigForm.base_url"
+            placeholder="https://api.deepseek.com/v1"
+            maxlength="256"
+          />
+        </el-form-item>
+
+        <el-form-item label="API Key" :required="!modelConfigMeta.has_api_key">
+          <el-input
+            v-model.trim="modelConfigForm.api_key"
+            type="password"
+            show-password
+            :placeholder="
+              modelConfigMeta.has_api_key
+                ? `已保存密钥（${modelConfigMeta.api_key_masked}），不修改请留空`
+                : '请输入对应平台的 API Key（加密存储，不落明文）'
+            "
+            autocomplete="new-password"
+          />
+        </el-form-item>
+
+        <el-form-item label="快速模型 (Flash)" required>
+          <el-input
+            v-model.trim="modelConfigForm.model_flash"
+            placeholder="用于法务问答、提取与轻量评估，如 deepseek-chat"
+            maxlength="128"
+          />
+        </el-form-item>
+
+        <el-form-item label="旗舰模型" required>
+          <el-input
+            v-model.trim="modelConfigForm.model_flagship"
+            placeholder="用于深度语义审查，可与快速模型相同"
+            maxlength="128"
+          />
+        </el-form-item>
+
+        <el-form-item label="推理档位控制">
+          <el-switch v-model="modelConfigForm.supports_reasoning_effort" />
+          <span class="form-item-hint">
+            开启表示该模型支持 reasoning_effort（极速/均衡/深度三档切换）
+          </span>
+        </el-form-item>
+
+        <el-form-item label="启用个人配置">
+          <el-switch v-model="modelConfigForm.enabled" />
+          <span class="form-item-hint">
+            关闭或清除后自动回退至系统默认模型配置（models.yaml）
+          </span>
+        </el-form-item>
+      </el-form>
+
+      <div class="model-config-notice">
+        启用后，合同内容与提问将发送至你所配置的模型服务
+      </div>
+
+      <template #footer>
+        <div class="model-config-footer">
+          <div class="footer-left">
+            <el-button
+              :loading="modelConfigTesting"
+              @click="handleTestModelConfig"
+            >
+              测试连接
+            </el-button>
+            <el-button
+              v-if="modelConfigMeta.configured"
+              type="danger"
+              plain
+              :loading="modelConfigDeleting"
+              @click="handleDeleteModelConfig"
+            >
+              恢复系统默认
+            </el-button>
+          </div>
+          <div class="footer-right">
+            <el-button @click="modelConfigDialogVisible = false">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="modelConfigSaving"
+              @click="handleSaveModelConfig"
+            >
+              保存配置
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -489,5 +842,36 @@ onMounted(() => {
   gap: 12px;
   flex-wrap: wrap;
   width: 100%;
+}
+
+/* T60 模型配置弹窗样式 */
+.form-item-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.model-config-notice {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background-color: #f4f4f5;
+  border-left: 3px solid #909399;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+}
+
+.model-config-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.footer-left,
+.footer-right {
+  display: flex;
+  gap: 8px;
 }
 </style>

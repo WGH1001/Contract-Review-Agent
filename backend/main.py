@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配，T53 生产加固，T54 演示/生产双模开关）。
+"""backend.main · FastAPI 应用入口（T21 装配，T22/T23 增量挂载其余路由，T33 单端口静态托管，T49 知识库管理，T50 平台适配，T53 生产加固，T54 演示/生产双模开关，T60 用户级模型配置）。
 
 职责（HANDOVER_V2.md 第三节）：CORS、全局异常处理、路由挂载、启动建库、前端 SPA 静态托管；
 T53 增量：版本单一源、/api/health/ready 深度探针、X-Request-ID 与安全响应头中间件、
 ENABLE_API_DOCS 文档开关、manifest 版本与文档状态联动；
-T54 增量：GET /api/config/ui 公开运行期 UI 配置端点（SHOW_DEMO_LOGIN / SHOW_ROADMAP 双模开关 + 演示账号下发）。
+T54 增量：GET /api/config/ui 公开运行期 UI 配置端点（SHOW_DEMO_LOGIN / SHOW_ROADMAP 双模开关 + 演示账号下发）；
+T60 增量：挂载 /api/model-config 用户级模型配置路由。
 工厂模式：create_app(session_factory=None, worker=None, auto_init_db=True)
 便于 TestClient 注入 tmp 隔离库；模块级 app = create_app() 供 uvicorn 生产。
 """
@@ -136,6 +137,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     # T57 挂载：双版本合同比对审查与谈判轮次防暗改引擎
     from backend.routers.diff import create_diff_router
     app.include_router(create_diff_router(session_factory))
+    # T60 挂载：用户级模型页面配置（加密落库 + 连通测试 + 回退默认）
+    from backend.routers.model_config import create_model_config_router
+    app.include_router(create_model_config_router(session_factory))
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），

@@ -1,4 +1,4 @@
-# HANDOVER_V2 · 任务卡归档（T52~T59）
+# HANDOVER_V2 · 任务卡归档（T52~T60）
 
 > 本文件只存已落地任务卡的核心信息与验收结论，详细原始规格见 Git 历史。
 
@@ -110,3 +110,18 @@
   - `frontend/src/views/*.vue` 与 `frontend/src/components/*.vue` 全量清零 emoji 符号、去除菜单/状态/表头后多余英文括号与内部代号、紫色按钮收拢为主色蓝、表格操作列单行横排与法条正文两行截断 + tooltip
   - `backend/database.py` 与 `.env.example` 新增 `SEED_DEMO_DATA` 开关支持生产环境跳过演示合同灌入
 - 验收：348 项 pytest 全绿，前端 `vue-tsc --noEmit && vite build` 零错误，`frontend/src` emoji 扫描 0 残留
+
+## T60 · 用户级模型页面配置（自定义大模型 + Key 加密落库）
+
+* 版本：v2.0.28，2026-10-29
+* 状态：已落地（Gemini 实现 + 架构侧验收）
+* 目标：用户在页面上自行配置自己的大模型（OpenAI 兼容平台 + API Key），填完即用；未配置回退系统默认链路；Key 加密存储不落明文（会议红线）。
+* 关键改动：
+* `backend/models.py` 新表 `user_model_configs`（api_key_cipher 加密落库，user_id 唯一）
+* `backend/utils/crypto.py` 标准库 HMAC-CTR 流加密（AUTH_SECRET 派生子密钥，混淆级，零新增依赖）+ 尾 4 位脱敏
+* `backend/routers/model_config.py` GET/PUT/DELETE /api/model-config/my + POST /test（SSRF 校验：禁 localhost/127.x/169.254.*，内网放行；user_id 从 token sub 反查 users 表；审计不含 Key）
+* `backend/routers/qa.py` /ask 与 /ask/stream 接入：用户 enabled 配置构造 client 传入；未配置/未启用/解密失败/构造异常四类静默回退默认；supports_reasoning_effort=false 时后端强制屏蔽 reasoning_effort
+* `core/llm_gateway.py` 新增 `build_client_from_user_config`（既有签名零改动）；chat/chat_stream 按能力位过滤 reasoning_effort
+* 前端：App.vue 个人"模型配置"弹窗（预设模板：智谱/DeepSeek/Kimi/通义/SiliconFlow，Key password 输入 + 测试连接 + 启用开关 + 数据外发提示）；QaChatView 按能力位隐藏三档按钮；KnowledgeView 条文号 nowrap + 关键词 +N tooltip
+* `tests/test_t60_user_model_config.py` 8 项（401/422/无明文/尾 4 位/伪造 user_id 无效/回退/加解密往返）
+* 验收：356 项 pytest 全绿，前端 build 零错误；架构侧验收修正 2 处 Markdown 自动链接污染（main.py CORS 白名单、测试 base_url 样例）

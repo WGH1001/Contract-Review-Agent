@@ -10,8 +10,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.27**
-- 后端：**348 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.28**
+- 后端：**356 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
@@ -113,8 +113,9 @@ REPORT            统计、排序、报告、Redline、落库
 | 审计 | `/api/audit` | 管理员审计日志 |
 | 知识库 | `/api/knowledge` | 法条 CRUD、批量导入、模板管理 |
 | 平台 | `/api/agent/manifest` | 能力名片与健康探针 |
+| 模型配置 | `/api/model-config` | 用户级自定义大模型：页面配 Key 加密落库、测试连接、回退默认（T60） |
 
-### 5.2 数据库七表
+### 5.2 数据库八表
 
 1. `tenants`
 2. `users`
@@ -123,6 +124,7 @@ REPORT            统计、排序、报告、Redline、落库
 5. `rule_configs`
 6. `audit_logs`
 7. `qa_sessions`
+8. `user_model_configs`（T60 用户级模型配置：api_key_cipher 加密落库）
 
 ### 5.3 知识库
 
@@ -222,6 +224,7 @@ docker compose up -d --force-recreate app
 - T57 双版本比对与防暗改
 - T58 审查详情快速切换与深度工具预算
 - T59 生产态 UI 收口与界面降噪
+- T60 用户级模型页面配置（自定义大模型 + Key 加密落库）
 
 更早任务卡见 `HANDOVER_V2_ARCHIVE.md`。
 
@@ -248,7 +251,7 @@ docker compose up -d --force-recreate app
 
 ### 9.2 V2 当前基线
 
-- 后端 348 项 pytest；
+- 后端 356 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 三容器端到端约 1.5s；
@@ -260,7 +263,7 @@ docker compose up -d --force-recreate app
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**348 项 pytest 零回归**；
+1. 后端第一验收线：**356 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
@@ -301,6 +304,7 @@ docker compose up -d --force-recreate app
 | v2.0.25 | 2026-10-26 | 双版本合同比对与防暗改引擎（T57） |
 | v2.0.26 | 2026-10-27 | 审查详情合同快速切换 + 深度档四工具预算（T58） |
 | v2.0.27 | 2026-10-28 | 生产态 UI 收口与界面降噪 + SEED_DEMO_DATA 开关（T59） |
+| v2.0.28 | 2026-10-29 | 用户级模型页面配置：自定义大模型 + Key 加密落库 + 回退默认链路（T60） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 

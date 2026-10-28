@@ -24,13 +24,14 @@ from sqlalchemy.orm import sessionmaker
 import yaml
 
 from backend.models import (AuditLog, Base, RuleConfig, ReviewFinding,
-                            ReviewTask, Tenant, User,
+                            ReviewTask, Tenant, User, UserModelConfig,
                             apply_sqlite_pragmas, get_default_database_url)
 
 # 供 routers/worker 等模块 import 的公共符号（保持此导出面稳定）
 __all__ = [
     'get_engine', 'get_session_factory', 'init_db', 'seed_demo_data',
-    'Base', 'Tenant', 'User', 'ReviewTask', 'ReviewFinding', 'RuleConfig', 'AuditLog',
+    'Base', 'Tenant', 'User', 'ReviewTask', 'ReviewFinding', 'RuleConfig',
+    'AuditLog', 'UserModelConfig',
 ]
 
 # 种子数据常量（定桩写死，Gemini 按此实现）
