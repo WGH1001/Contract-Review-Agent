@@ -519,11 +519,9 @@ onMounted(() => {
     <!-- 顶部标题与双资产切换导航 -->
     <div class="page-hd">
       <div>
-        <h1>📚 法规条文与标准合同模板知识库热管理</h1>
+        <h1>法规条文与标准合同模板知识库</h1>
         <div class="sub">
-          零停机维护 <code>data/knowledge/statutes.json</code> 与标准合同模板 ·
-          保存即执行原子写备份（<code>backup/</code>）、实时重建 BM25 检索索引并记录
-          <code>knowledge_update</code> 审计日志
+          在线维护法规条文库与我方标准合同模板 · 保存即自动备份并实时同步检索索引
         </div>
       </div>
 
@@ -534,10 +532,10 @@ onMounted(() => {
           @change="(val: string | number | boolean | undefined) => handleTabSwitch(val as 'statutes' | 'templates')"
         >
           <el-radio-button value="statutes">
-            ⚖️ 法规条文库 ({{ statutesList.length || statutesMeta.count || 65 }} 条)
+            法规条文库 ({{ statutesList.length || statutesMeta.count || 65 }} 条)
           </el-radio-button>
           <el-radio-button value="templates">
-            📄 我方标准合同模板 ({{ templatesMetaList.length || 3 }} 套)
+            我方标准合同模板 ({{ templatesMetaList.length || 3 }} 套)
           </el-radio-button>
         </el-radio-group>
       </div>
@@ -565,9 +563,9 @@ onMounted(() => {
         <div class="cra-card filter-toolbar">
           <el-input
             v-model="keywordFilter"
-            placeholder="🔍 检索条文号、主旨、关键词或正文（如：第五百八十五条 / 违约金 / 数据安全）…"
+            placeholder="检索条文号、主旨、关键词或正文（如：第五百八十五条 / 违约金）…"
             clearable
-            style="width: 380px"
+            style="flex: 1; min-width: 220px; max-width: 340px"
             @clear="handleSearchStatutes"
             @keyup.enter="handleSearchStatutes"
           />
@@ -576,7 +574,7 @@ onMounted(() => {
             v-model="lawFilter"
             placeholder="全部法律法规"
             clearable
-            style="width: 280px"
+            style="width: 220px"
             @change="handleSearchStatutes"
           >
             <el-option
@@ -589,7 +587,7 @@ onMounted(() => {
 
           <el-select
             v-model="statuteSortBy"
-            style="width: 150px"
+            style="width: 140px"
             @change="handleStatuteSortChange"
           >
             <el-option
@@ -605,14 +603,14 @@ onMounted(() => {
           </el-button>
 
           <el-button type="primary" @click="handleSearchStatutes">检索条文</el-button>
-          <el-button :loading="loadingStatutes" @click="fetchStatutes">🔄 刷新</el-button>
+          <el-button :loading="loadingStatutes" @click="fetchStatutes">刷新</el-button>
 
           <div class="toolbar-right">
             <el-button type="primary" plain @click="openBatchImportDialog">
-              📥 JSON 一键导入法条包
+              JSON 批量导入
             </el-button>
             <el-button type="primary" @click="openAddStatuteDialog">
-              ➕ 新增单条法条
+              ＋ 新增单条法条
             </el-button>
           </div>
         </div>
@@ -620,69 +618,72 @@ onMounted(() => {
         <div class="cra-card table-card">
           <div class="meta-strip">
             <span>
-              📊 当前匹配条文：<b>{{ statutesList.length }}</b> 条
+              当前匹配条文：<b>{{ statutesList.length }}</b> 条
               <template v-if="statutesMeta.updated_at">
                 · 最近更新：<code>{{ statutesMeta.updated_at }}</code>
               </template>
             </span>
             <span class="meta-tip">
-              💡 提示：新增或修改后的法条将立即同步至 ReAct 工具
-              <code>search_statutes</code>，法务问答可即刻引用
+              新增或修改后的法条将立即同步至检索索引，法务问答与审查可即刻引用
             </span>
           </div>
 
           <el-table v-loading="loadingStatutes" :data="pagedStatutes" stripe style="width: 100%">
-            <el-table-column prop="law" label="所属法律法规" width="230">
+            <el-table-column prop="law" label="所属法律法规" width="210" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="law-title">{{ row.law }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column prop="article" label="条文号" width="130">
+            <el-table-column prop="article" label="条文号" width="125">
               <template #default="{ row }">
                 <code class="article-code">{{ row.article }}</code>
               </template>
             </el-table-column>
 
-            <el-table-column prop="title" label="条文主旨" width="170">
+            <el-table-column prop="title" label="条文主旨" width="165" show-overflow-tooltip>
               <template #default="{ row }">
                 <b>{{ row.title }}</b>
               </template>
             </el-table-column>
 
-            <el-table-column label="添加 / 修改时间" width="185">
+            <el-table-column label="更新时间" width="160">
               <template #default="{ row }">
-                <div class="statute-time-cell">
-                  <span>加：{{ row.created_at || '—' }}</span>
-                  <span>改：{{ row.updated_at || '—' }}</span>
+                <div class="statute-time-cell" :title="`添加：${row.created_at || '—'}\n修改：${row.updated_at || '—'}`">
+                  <span>{{ row.updated_at || row.created_at || '—' }}</span>
                 </div>
               </template>
             </el-table-column>
 
-            <el-table-column label="BM25 检索锚词 (Keywords)" width="240">
+            <el-table-column label="检索关键词" width="210">
               <template #default="{ row }">
-                <div class="kw-tags-wrap">
-                  <span v-for="kw in row.keywords || []" :key="kw" class="kw-pill">
+                <div class="kw-tags-wrap" :title="(row.keywords || []).join('、')">
+                  <span v-for="kw in (row.keywords || []).slice(0, 3)" :key="kw" class="kw-pill">
                     {{ kw }}
+                  </span>
+                  <span v-if="(row.keywords || []).length > 3" class="kw-pill kw-more">
+                    +{{ (row.keywords || []).length - 3 }}
                   </span>
                 </div>
               </template>
             </el-table-column>
 
-            <el-table-column prop="content" label="法条正文原文" min-width="320">
+            <el-table-column prop="content" label="法条正文原文" min-width="280">
               <template #default="{ row }">
-                <div class="statute-content-cell">{{ row.content }}</div>
+                <div class="statute-content-cell" :title="row.content">{{ row.content }}</div>
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="130" fixed="right">
+            <el-table-column label="操作" width="120" fixed="right">
               <template #default="{ row }">
-                <el-button size="small" link type="primary" @click="openEditStatuteDialog(row)">
-                  编辑
-                </el-button>
-                <el-button size="small" link type="danger" @click="handleDeleteStatute(row)">
-                  删除
-                </el-button>
+                <div class="statute-op-cell">
+                  <el-button size="small" link type="primary" @click="openEditStatuteDialog(row)">
+                    编辑
+                  </el-button>
+                  <el-button size="small" link type="danger" @click="handleDeleteStatute(row)">
+                    删除
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -703,7 +704,7 @@ onMounted(() => {
       <template v-else>
         <div class="cra-card tpl-Directory-card">
           <div class="filter-toolbar tpl-top-bar">
-            <span class="tpl-label">📄 我方标准合同模板库（共 {{ templatesMetaList.length }} 套）：</span>
+            <span class="tpl-label">我方标准合同模板库（共 {{ templatesMetaList.length }} 套）：</span>
 
             <span class="tpl-meta-info" v-if="templateFilename">
               当前文件：<code>data/knowledge/templates/{{ templateFilename }}</code>
@@ -712,7 +713,7 @@ onMounted(() => {
 
             <div class="toolbar-right">
               <el-button type="primary" plain @click="openUploadTemplateDialog">
-                📤 上传合同范本 (.docx/.pdf/.md/.txt)
+                上传合同范本 (.docx/.pdf/.md/.txt)
               </el-button>
               <el-button
                 v-if="currentTemplateMeta && !currentTemplateMeta.is_builtin"
@@ -720,7 +721,7 @@ onMounted(() => {
                 plain
                 @click="handleDeleteCustomTemplate(currentTemplateMeta)"
               >
-                🗑️ 删除当前自定义模板
+                删除当前自定义模板
               </el-button>
               <el-button
                 :disabled="!isTemplateDirty || loadingTemplates"
@@ -734,7 +735,7 @@ onMounted(() => {
                 :disabled="loadingTemplates"
                 @click="handleSaveTemplate"
               >
-                💾 保存并备份标准模板
+                保存并备份标准模板
               </el-button>
             </div>
           </div>
@@ -771,20 +772,20 @@ onMounted(() => {
           <!-- 左栏：Markdown 源码在线编辑 -->
           <div class="cra-card tpl-col">
             <div class="sec-hd">
-              <h2>✍️ 模板 Markdown 源码编辑（按 `# 第X条 标题` 分块）</h2>
+              <h2>模板 Markdown 源码编辑（按 `# 第X条 标题` 分块）</h2>
               <span v-if="isTemplateDirty" class="dirty-pill">● 未保存修改</span>
             </div>
             <textarea
               v-model="templateContent"
               class="tpl-textarea"
-              placeholder="请输入我方标准合同模板 Markdown 内容（以 # 第一条 ... 分隔条款，供 ReAct 工具 diff_template 自动比对）"
+              placeholder="请输入我方标准合同模板 Markdown 内容（以 # 第一条 ... 分隔条款，供模板比对工具自动调用）"
             ></textarea>
           </div>
 
           <!-- 右栏：切分条款结构实时预览 -->
           <div class="cra-card tpl-col">
             <div class="sec-hd">
-              <h2>🔍 `diff_template` 条款级切分实时预览（共 {{ parsedTemplateClauses.length }} 块）</h2>
+              <h2>条款级切分实时预览（共 {{ parsedTemplateClauses.length }} 块）</h2>
             </div>
             <div class="tpl-preview-box">
               <div
@@ -804,7 +805,7 @@ onMounted(() => {
       <!-- 新增/编辑单条法条弹窗 -->
       <el-dialog
         v-model="statuteDialogVisible"
-        :title="isEditingStatute ? '✎ 编辑修订法规条文' : '➕ 新增法规或司法解释条文'"
+        :title="isEditingStatute ? '编辑修订法规条文' : '新增法规或司法解释条文'"
         width="620px"
       >
         <div class="dialog-form">
@@ -817,7 +818,7 @@ onMounted(() => {
               />
             </div>
             <div class="field-item">
-              <label class="field-label">2. 条文编号（article）</label>
+              <label class="field-label">2. 条文编号</label>
               <el-input
                 v-model="statuteForm.article"
                 placeholder="如：第五百八十五条"
@@ -826,7 +827,7 @@ onMounted(() => {
           </div>
 
           <div class="field-item">
-            <label class="field-label">3. 条文主旨简称（title）</label>
+            <label class="field-label">3. 条文主旨简称</label>
             <el-input
               v-model="statuteForm.title"
               placeholder="如：违约金约定与过高调减"
@@ -834,7 +835,7 @@ onMounted(() => {
           </div>
 
           <div class="field-item">
-            <label class="field-label">4. BM25 检索扩展关键词（多个词用逗号分隔）</label>
+            <label class="field-label">4. 检索扩展关键词（多个词用逗号分隔）</label>
             <el-input
               v-model="keywordsInputStr"
               placeholder="如：违约金，请求调减，过分高于造成的损失，百分之三十"
@@ -842,7 +843,7 @@ onMounted(() => {
           </div>
 
           <div class="field-item">
-            <label class="field-label">5. 法条全文（content）</label>
+            <label class="field-label">5. 法条全文</label>
             <el-input
               v-model="statuteForm.content"
               type="textarea"
@@ -855,7 +856,7 @@ onMounted(() => {
         <template #footer>
           <el-button @click="statuteDialogVisible = false">取消</el-button>
           <el-button type="primary" :loading="savingStatute" @click="handleSaveStatute">
-            💾 保存并热刷新 BM25 索引
+            保存并刷新检索索引
           </el-button>
         </template>
       </el-dialog>
@@ -863,7 +864,7 @@ onMounted(() => {
       <!-- JSON 法条包一键导入弹窗 -->
       <el-dialog
         v-model="importDialogVisible"
-        title="📥 一键批量导入 JSON 法条包"
+        title="批量导入 JSON 法条包"
         width="660px"
       >
         <div class="dialog-form">
@@ -872,10 +873,10 @@ onMounted(() => {
             <div class="import-actions-row">
               <el-radio-group v-model="importMode">
                 <el-radio-button value="append">
-                  增量追加 / 同名覆盖 (append，推荐)
+                  增量追加 / 同名覆盖（推荐）
                 </el-radio-button>
                 <el-radio-button value="replace">
-                  全量替换整个法规库 (replace)
+                  全量替换整个法规库
                 </el-radio-button>
               </el-radio-group>
 
@@ -888,10 +889,10 @@ onMounted(() => {
                   @change="handleJsonFileChange"
                 />
                 <el-button size="small" @click="triggerJsonFileSelect">
-                  📂 选择本地 .json 文件
+                  选择本地 .json 文件
                 </el-button>
                 <el-button size="small" type="primary" plain @click="fillSampleImportJson">
-                  ⚡ 填入示例法条 JSON
+                  填入示例法条 JSON
                 </el-button>
               </div>
             </div>
@@ -917,7 +918,7 @@ onMounted(() => {
             :loading="importingBatch"
             @click="handleConfirmBatchImport"
           >
-            🚀 确认导入并重建索引
+            确认导入并重建索引
           </el-button>
         </template>
       </el-dialog>
@@ -925,7 +926,7 @@ onMounted(() => {
       <!-- T52 上传标准合同模板弹窗 -->
       <el-dialog
         v-model="uploadTplDialogVisible"
-        title="📤 上传合同范本并自动转换为标准模板 (T52)"
+        title="上传合同范本并转换为标准模板"
         width="620px"
       >
         <div
@@ -934,7 +935,7 @@ onMounted(() => {
           element-loading-text="正在解析文档并切分条款（PDF/扫描件解析可能较慢，请耐心等待）…"
         >
           <el-alert
-            title="支持上传 .docx / .pdf / .md / .txt 格式（≤5MB），系统将自动提取文本、按『# 第X条』切分生成标准模板并供 ReAct 工具 diff_template 即刻调用。注：PDF/扫描件解析可能较慢。"
+            title="支持上传 .docx / .pdf / .md / .txt 格式（≤5MB），系统将自动提取文本、按『# 第X条』切分生成标准模板。注：PDF/扫描件解析可能较慢。"
             type="info"
             show-icon
             :closable="false"
@@ -942,7 +943,7 @@ onMounted(() => {
 
           <div class="field-item">
             <label class="field-label">
-              1. 模板业务类型名称（type，仅限中英文/数字/连字符，≤32 字符）
+              1. 模板业务类型名称（仅限中英文/数字/连字符，≤32 字符）
             </label>
             <el-input
               v-model="uploadTplType"
@@ -973,7 +974,6 @@ onMounted(() => {
               :on-remove="handleUploadFileRemove"
             >
               <div class="upload-drop-inner">
-                <div class="upload-icon">📄</div>
                 <div class="upload-main-txt">
                   将合同范本拖到此处，或 <b>点击选择文件</b>
                 </div>
@@ -987,7 +987,7 @@ onMounted(() => {
           <!-- 上传解析成功统计反馈区 -->
           <div v-if="uploadResultStats" class="upload-stats-box">
             <div class="stats-hd">
-              ✅ <b>解析入库成功：</b><code>{{ uploadResultStats.filename }}</code>
+              <b>解析入库成功：</b><code>{{ uploadResultStats.filename }}</code>
               （共切分 <b>{{ uploadResultStats.clause_count }}</b> 条款 ·
               <b>{{ uploadResultStats.char_count }}</b> 字）
             </div>
@@ -1008,7 +1008,7 @@ onMounted(() => {
             :loading="uploadingTemplate"
             @click="handleConfirmUploadTemplate"
           >
-            🚀 上传并自动生成标准模板
+            上传并自动生成标准模板
           </el-button>
         </template>
       </el-dialog>
@@ -1090,6 +1090,12 @@ onMounted(() => {
   font-weight: 600;
 }
 
+.kw-pill.kw-more {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: #bfdbfe;
+}
+
 .statute-time-cell {
   display: flex;
   flex-direction: column;
@@ -1102,8 +1108,22 @@ onMounted(() => {
 
 .statute-content-cell {
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--txt);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.statute-op-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.statute-op-cell .el-button + .el-button {
+  margin-left: 0;
 }
 
 .pagination-bar {
@@ -1167,8 +1187,8 @@ onMounted(() => {
 }
 
 .tpl-chip-badge.custom {
-  background: #f3e8ff;
-  color: #6d28d9;
+  background: #f1f5f9;
+  color: #334155;
 }
 
 .tpl-chip-name {

@@ -116,7 +116,7 @@ const NODES: TimelineNode[] = [
   <div class="page-container roadmap-page">
     <div class="page-hd">
       <div>
-        <h1>🚀 项目演进路线图与技术架构叙事</h1>
+        <h1>项目演进路线图与技术架构叙事</h1>
         <div class="sub">
           从 Streamlit MVP 到 V2.0 企业级混合智能体全栈（Deterministic Workflow + Bounded ReAct Agent）的演进历程
         </div>
@@ -154,7 +154,7 @@ const NODES: TimelineNode[] = [
 
     <!-- 四层技术栈架构微卡片组 -->
     <div class="cra-card">
-      <h2 style="margin-top:0;margin-bottom:14px;color:var(--navy)">🏛️ V2.0 混合智能体四层核心技术栈概览</h2>
+      <h2 style="margin-top:0;margin-bottom:14px;color:var(--navy)">V2.0 混合智能体四层核心技术栈概览</h2>
       <div class="arch-cards-grid">
         <div class="arch-mini-card">
           <div class="am-title">⑤ 展现与交付层</div>

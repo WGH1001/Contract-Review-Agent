@@ -72,7 +72,7 @@ const assessingIds = ref<Record<number, boolean>>({})
 const batchAssessing = ref(false)
 
 // ---------------------------------------------------------------------------
-// ✨ 重写回击弹窗状态（复用 T55 /api/qa/rewrite-clause）
+// 重写回击弹窗状态（复用 T55 /api/qa/rewrite-clause）
 // ---------------------------------------------------------------------------
 const rewriteDialogVisible = ref(false)
 const rewriteLoading = ref(false)
@@ -272,28 +272,28 @@ const currentRiskDeltaList = computed<RiskDeltaItemOut[]>(() => {
 function diffTypeLabel(dtype: string): string {
   switch (dtype) {
     case 'modified':
-      return '✏️ 内容修改'
+      return '内容修改'
     case 'split':
-      return '🔀 一拆多'
+      return '一拆多'
     case 'merged':
-      return '🔗 多合一'
+      return '多合一'
     case 'added':
-      return '➕ 新增条款'
+      return '新增条款'
     case 'deleted':
-      return '➖ 删除条款'
+      return '删除条款'
     case 'renumbered':
-      return '🔢 仅条款号顺延'
+      return '仅条款号顺延'
     case 'unchanged':
-      return '✓ 未改动'
+      return '未改动'
     default:
       return dtype
   }
 }
 
 function ratingLabel(rating: string): string {
-  if (rating === 'favorable') return '✅ 对我方有利'
-  if (rating === 'trap') return '🚨 暗改/不利陷阱'
-  return '⚖️ 中性调整'
+  if (rating === 'favorable') return '对我方有利'
+  if (rating === 'trap') return '暗改/不利陷阱'
+  return '中性调整'
 }
 
 function ratingTagType(rating: string): 'success' | 'danger' | 'info' {
@@ -313,7 +313,7 @@ function isChangedRow(item: ClauseDiffItem): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 🧠 AI 变更利弊评估（单条 & 批量 <=15 条）
+// AI 变更利弊评估（单条 & 批量 <=15 条）
 // ---------------------------------------------------------------------------
 async function handleAssessSingle(item: ClauseDiffItem) {
   assessingIds.value[item.item_id] = true
@@ -389,7 +389,7 @@ async function handleBatchAssess() {
 }
 
 // ---------------------------------------------------------------------------
-// ✨ 重写回击（复用 T55 /api/qa/rewrite-clause）
+// 重写回击（复用 T55 /api/qa/rewrite-clause）
 // ---------------------------------------------------------------------------
 function openRewriteModal(item: ClauseDiffItem) {
   rewriteTargetItem.value = item
@@ -530,10 +530,10 @@ function handleExportCsv() {
     <!-- 顶部标题栏 -->
     <div class="page-header">
       <div>
-        <h2 class="page-title">⚖️ 双版本合同比对审查与谈判防暗改工作台</h2>
+        <h2 class="page-title">双版本合同比对审查与谈判防暗改工作台</h2>
         <p class="page-subtitle">
-          四阶段确定性条款对齐（自动消解增删条款导致的全文编号顺延） · 5 类关键要素暗改雷达 ·
-          红线风险增量消长闭环
+          四阶段确定性条款对齐（自动消解增删条款导致的全文编号顺延） · 5 类关键要素暗改检测 ·
+          红线风险增量消长对比
         </p>
       </div>
     </div>
@@ -565,7 +565,7 @@ function handleExportCsv() {
                 <el-option
                   v-for="t in historyTasks"
                   :key="t.id"
-                  :label="`#${t.id} ${t.title || t.file_name} (${t.contract_type || '未分类'})`"
+                  :label="t.contract_type ? `#${t.id} ${t.title || t.file_name} (${t.contract_type})` : `#${t.id} ${t.title || t.file_name}`"
                   :value="t.id"
                 />
               </el-select>
@@ -578,7 +578,7 @@ function handleExportCsv() {
               </el-button>
             </div>
             <div v-if="baseLockedFromQuery" class="lock-hint">
-              🔒 已从审查详情页自动锁定基准任务 #{{ baseTaskId }}，如需更换可点击「解锁切换」
+              已从审查详情页自动锁定基准任务 #{{ baseTaskId }}，如需更换可点击「解锁切换」
             </div>
           </div>
 
@@ -592,7 +592,6 @@ function handleExportCsv() {
               :on-change="handleBaseFileChange"
             >
               <div class="upload-inner">
-                <div class="upload-icon">📄</div>
                 <div v-if="baseFile" class="upload-picked">
                   已选基准稿：<strong>{{ baseFile.name }}</strong>
                   <span>({{ (baseFile.size / 1024).toFixed(1) }} KB)</span>
@@ -630,7 +629,6 @@ function handleExportCsv() {
               :on-change="handleTargetFileChange"
             >
               <div class="upload-inner">
-                <div class="upload-icon">📑</div>
                 <div v-if="targetFile" class="upload-picked">
                   已选修订稿：<strong>{{ targetFile.name }}</strong>
                   <span>({{ (targetFile.size / 1024).toFixed(1) }} KB)</span>
@@ -654,7 +652,7 @@ function handleExportCsv() {
               <el-option
                 v-for="t in historyTasks"
                 :key="t.id"
-                :label="`#${t.id} ${t.title || t.file_name} (${t.contract_type || '未分类'})`"
+                :label="t.contract_type ? `#${t.id} ${t.title || t.file_name} (${t.contract_type})` : `#${t.id} ${t.title || t.file_name}`"
                 :value="t.id"
               />
             </el-select>
@@ -695,7 +693,7 @@ function handleExportCsv() {
           :loading="comparing"
           @click="handleCompare"
         >
-          ⚡ 立即启动双版本防暗改比对（0 Token 秒回）
+          立即启动双版本比对
         </el-button>
       </div>
     </div>
@@ -716,14 +714,14 @@ function handleExportCsv() {
           </div>
         </div>
 
-        <!-- 指标卡 2：🚨 暗改预警数（点击过滤定位） -->
+        <!-- 指标卡 2：暗改预警数（点击过滤定位） -->
         <div
           class="metric-card clickable-card"
           :class="{ 'danger-card': summary.critical_change_count > 0 }"
           @click="focusCriticalFilter"
         >
           <div class="metric-label">
-            🚨 关键要素暗改预警
+            关键要素暗改预警
             <span class="click-hint">点击过滤定位 →</span>
           </div>
           <div
@@ -752,15 +750,15 @@ function handleExportCsv() {
           <div v-if="riskDelta" class="delta-badges">
             <div class="delta-pill resolved" @click="openRiskDeltaWithTab('resolved')">
               <span class="delta-num">{{ riskDelta.resolved_count }}</span>
-              <span class="delta-txt">✅ 已消除</span>
+              <span class="delta-txt">已消除</span>
             </div>
             <div class="delta-pill persisted" @click="openRiskDeltaWithTab('persisted')">
               <span class="delta-num">{{ riskDelta.persisted_count }}</span>
-              <span class="delta-txt">⚠️ 仍存续</span>
+              <span class="delta-txt">仍存续</span>
             </div>
             <div class="delta-pill new-risk" @click="openRiskDeltaWithTab('new')">
               <span class="delta-num">{{ riskDelta.new_count }}</span>
-              <span class="delta-txt">🔥 新引入</span>
+              <span class="delta-txt">新引入</span>
             </div>
           </div>
           <div v-else class="metric-sub">本次比对未启用红线规则复审</div>
@@ -777,14 +775,14 @@ function handleExportCsv() {
               :loading="batchAssessing"
               @click="handleBatchAssess"
             >
-              🧠 AI 评估全部变更（≤15条）
+              AI 评估全部变更（≤15条）
             </el-button>
             <el-button type="default" size="small" @click="handleExportCsv">
-              ⬇ 导出差异 CSV
+              导出差异 CSV
             </el-button>
           </div>
           <div class="metric-sub">
-            确定性对齐 0 Token · AI 评估仅在点击时按需调用
+            确定性对齐零模型消耗 · AI 评估仅在点击时按需调用
           </div>
         </div>
       </div>
@@ -798,21 +796,21 @@ function handleExportCsv() {
               :class="{ active: activeRiskTab === 'new' }"
               @click="activeRiskTab = 'new'"
             >
-              🔥 V2 新引入风险 ({{ riskDelta.new_count }})
+              V2 新引入风险 ({{ riskDelta.new_count }})
             </button>
             <button
               class="rd-tab"
               :class="{ active: activeRiskTab === 'persisted' }"
               @click="activeRiskTab = 'persisted'"
             >
-              ⚠️ 跨轮次仍存续风险 ({{ riskDelta.persisted_count }})
+              跨轮次仍存续风险 ({{ riskDelta.persisted_count }})
             </button>
             <button
               class="rd-tab"
               :class="{ active: activeRiskTab === 'resolved' }"
               @click="activeRiskTab = 'resolved'"
             >
-              ✅ V2 已消除风险 ({{ riskDelta.resolved_count }})
+              V2 已消除风险 ({{ riskDelta.resolved_count }})
             </button>
           </div>
           <el-button size="small" text @click="showRiskDeltaPanel = false">关闭</el-button>
@@ -858,42 +856,42 @@ function handleExportCsv() {
             :class="{ active: activeFilter === 'critical' }"
             @click="activeFilter = 'critical'"
           >
-            🚨 暗改 ({{ summary.critical_change_count }})
+            暗改 ({{ summary.critical_change_count }})
           </button>
           <button
             class="pill-btn"
             :class="{ active: activeFilter === 'modified' }"
             @click="activeFilter = 'modified'"
           >
-            ✏️ 修改 ({{ summary.modified_count }})
+            修改 ({{ summary.modified_count }})
           </button>
           <button
             class="pill-btn"
             :class="{ active: activeFilter === 'added' }"
             @click="activeFilter = 'added'"
           >
-            ➕ 新增 ({{ summary.added_count }})
+            新增 ({{ summary.added_count }})
           </button>
           <button
             class="pill-btn"
             :class="{ active: activeFilter === 'deleted' }"
             @click="activeFilter = 'deleted'"
           >
-            ➖ 删除 ({{ summary.deleted_count }})
+            删除 ({{ summary.deleted_count }})
           </button>
           <button
             class="pill-btn pill-muted"
             :class="{ active: activeFilter === 'renumbered' }"
             @click="activeFilter = 'renumbered'"
           >
-            🔢 仅顺延 ({{ summary.renumbered_count }} · 默认折叠)
+            仅顺延 ({{ summary.renumbered_count }} · 默认折叠)
           </button>
           <button
             class="pill-btn pill-muted"
             :class="{ active: activeFilter === 'unchanged' }"
             @click="activeFilter = 'unchanged'"
           >
-            ✓ 未改 ({{ summary.unchanged_count }} · 默认折叠)
+            未改 ({{ summary.unchanged_count }} · 默认折叠)
           </button>
         </div>
 
@@ -918,10 +916,10 @@ function handleExportCsv() {
       <!-- 双栏对照表头 -->
       <div class="diff-columns-header">
         <div class="col-head">
-          📘 V1 基准稿：<strong>{{ diffResult.base_label }}</strong>
+          V1 基准稿：<strong>{{ diffResult.base_label }}</strong>
         </div>
         <div class="col-head">
-          📙 V2 修订稿：<strong>{{ diffResult.target_label }}</strong>
+          V2 修订稿：<strong>{{ diffResult.target_label }}</strong>
         </div>
       </div>
 
@@ -950,7 +948,7 @@ function handleExportCsv() {
               </span>
 
               <span v-if="item.v1_clause_no === '首部' || item.v2_clause_no === '首部'" class="header-clause-badge">
-                📌 合同首部（主体/金额核心区）
+                合同首部（主体/金额核心区）
               </span>
 
               <span v-if="item.diff_type === 'renumbered'" class="renumber-hint-badge">
@@ -958,7 +956,7 @@ function handleExportCsv() {
               </span>
 
               <template v-if="item.is_critical_change">
-                <span class="critical-alert-badge">🚨 暗改预警</span>
+                <span class="critical-alert-badge">暗改预警</span>
                 <span
                   v-for="tag in item.critical_tags"
                   :key="tag"
@@ -976,7 +974,7 @@ function handleExportCsv() {
               </span>
             </div>
 
-            <!-- 变更行专属操作：🧠 AI 评估 & ✨ 重写回击 -->
+            <!-- 变更行专属操作：AI 评估 & 重写回击 -->
             <div v-if="isChangedRow(item)" class="row-actions">
               <el-button
                 size="small"
@@ -985,7 +983,7 @@ function handleExportCsv() {
                 :loading="Boolean(assessingIds[item.item_id])"
                 @click="handleAssessSingle(item)"
               >
-                🧠 AI 评估
+                AI 评估
               </el-button>
               <el-button
                 size="small"
@@ -993,7 +991,7 @@ function handleExportCsv() {
                 plain
                 @click="openRewriteModal(item)"
               >
-                ✨ 重写回击
+                重写回击
               </el-button>
             </div>
           </div>
@@ -1071,14 +1069,14 @@ function handleExportCsv() {
               </span>
             </div>
             <div v-if="assessMap[item.item_id]?.counter_proposal" class="assess-counter">
-              <span><strong>💡 谈判回击建议：</strong>{{ assessMap[item.item_id]?.counter_proposal }}</span>
+              <span><strong>谈判回击建议：</strong>{{ assessMap[item.item_id]?.counter_proposal }}</span>
               <el-button
                 size="small"
                 text
                 type="primary"
                 @click="copyText(assessMap[item.item_id]?.counter_proposal || '', '谈判回击建议')"
               >
-                📋 复制话术
+                复制话术
               </el-button>
             </div>
           </div>
@@ -1086,10 +1084,10 @@ function handleExportCsv() {
       </div>
     </template>
 
-    <!-- ✨ 重写回击示范条款弹窗（复用 T55 /api/qa/rewrite-clause） -->
+    <!-- 重写回击示范条款弹窗（复用 T55 /api/qa/rewrite-clause） -->
     <el-dialog
       v-model="rewriteDialogVisible"
-      title="✨ 生成谈判回击示范条款"
+      title="生成谈判回击示范条款"
       width="680px"
       destroy-on-close
     >
@@ -1123,12 +1121,12 @@ function handleExportCsv() {
           </div>
 
           <div class="rc-block rc-new">
-            <div class="rc-block-title">✨ AI 生成的我方回击修订条文：</div>
+            <div class="rc-block-title">AI 生成的我方回击修订条文：</div>
             <el-skeleton v-if="rewriteLoading" :rows="4" animated />
             <template v-else-if="rewrittenClause">
               <div class="rc-new-text">{{ rewrittenClause }}</div>
               <div v-if="rewriteExplanation" class="rc-explanation">
-                💡 <strong>修订要点：</strong>{{ rewriteExplanation }}
+                <strong>修订要点：</strong>{{ rewriteExplanation }}
               </div>
             </template>
             <div v-else class="rc-empty">点击上方「重新生成」获取示范条文</div>
@@ -1143,7 +1141,7 @@ function handleExportCsv() {
           :disabled="!rewrittenClause"
           @click="copyText(rewrittenClause, '回击示范条款')"
         >
-          📋 一键复制回击条款
+          一键复制回击条款
         </el-button>
       </template>
     </el-dialog>

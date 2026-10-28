@@ -87,7 +87,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
     <!-- 顶部汇总条：发现总数 + 高/中/低计数徽标 -->
     <div class="pane-hd">
       <div class="pt">
-        <span>🚨 检出风险清单</span>
+        <span>检出风险清单</span>
         <span class="total-count-text">（有效 {{ activeFindings.length }} 处）</span>
       </div>
 
@@ -179,15 +179,15 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
             title="点击在左侧原文定位该条款"
             @click="emit('select-clause', f.clause_no || '首部')"
           >
-            📍 {{ f.clause_no || '首部' }}
+            {{ f.clause_no || '首部' }}
           </span>
           <span class="rule-title">{{ f.rule_name }}</span>
 
           <!-- Status 徽标：active 蓝 / suppressed 灰 / confirmed 绿 -->
           <span class="status-badge" :class="f.status">
-            <template v-if="f.status === 'confirmed'">✓ 已确认 (confirmed)</template>
-            <template v-else-if="f.status === 'suppressed'">🚫 已抑制 (suppressed)</template>
-            <template v-else>● 待处理 (active)</template>
+            <template v-if="f.status === 'confirmed'">已确认</template>
+            <template v-else-if="f.status === 'suppressed'">已抑制</template>
+            <template v-else>待处理</template>
           </span>
         </div>
 
@@ -196,12 +196,12 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
 
         <!-- 原文摘录 quote -->
         <div v-if="f.quote" class="rc-quote">
-          🎯 <b>原文 Quote 溯源：</b>“{{ f.quote }}”
+          <b>原文摘录：</b>“{{ f.quote }}”
         </div>
 
         <!-- 修改建议 suggestion -->
         <div v-if="f.suggestion" class="rc-suggestion" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-          <span>💡 <b>修改建议：</b>{{ f.suggestion }}</span>
+          <span><b>修改建议：</b>{{ f.suggestion }}</span>
           <el-button
             size="small"
             type="success"
@@ -215,13 +215,13 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               })
             "
           >
-            ✨ 生成修订条文
+            生成修订条文
           </el-button>
         </div>
 
         <!-- 法律依据 legal_basis -->
         <div v-if="f.legal_basis" class="rc-basis">
-          ⚖️ <b>法规/红线依据：</b>{{ f.legal_basis }}
+          <b>法规/红线依据：</b>{{ f.legal_basis }}
         </div>
 
         <!-- 底部操作按钮栏（按 status 动态切换） -->
@@ -234,7 +234,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'false_positive')"
             >
-              🚫 标记误报
+              标记误报
             </el-button>
             <el-button
               size="small"
@@ -243,7 +243,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'confirmed')"
             >
-              ✅ 确认风险
+              确认风险
             </el-button>
           </template>
 
@@ -253,13 +253,13 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'reset')"
             >
-              🔄 恢复显示 (reset)
+              恢复显示
             </el-button>
           </template>
 
           <el-button
             size="small"
-            color="#7c3aed"
+            type="primary"
             plain
             style="margin-left: auto"
             @click="
@@ -270,7 +270,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               })
             "
           >
-            💬 追问此条款
+            追问此条款
           </el-button>
         </div>
       </div>
@@ -416,11 +416,11 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
 }
 
 .src-badge.ai {
-  background: var(--purple);
+  background: #2563eb;
 }
 
 .src-badge.rule {
-  background: #0284c7;
+  background: #475569;
 }
 
 .clause-tag {

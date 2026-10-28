@@ -172,14 +172,13 @@ onUnmounted(() => {
         <span class="sse-dot" :class="{ active: streamConnected, fail: taskStatus === 'failed' }"></span>
         <span class="sse-title">
           <template v-if="taskStatus === 'done' || taskStatus === 'confirming'">
-            ⚡ 状态机执行完毕（{{ stepList.length }} 节点全绿通过 · 耗时 {{ elapsedSec || 0 }}s）
+            审查流程执行完毕（共 {{ stepList.length }} 个节点 · 耗时 {{ elapsedSec || 0 }}s）
           </template>
           <template v-else-if="taskStatus === 'failed'">
-            ⚠️ 状态机中断于节点 <b>{{ currentStep }}</b>
+            审查流程中断于节点 <b>{{ currentStep }}</b>
           </template>
           <template v-else>
-            ⚡ SSE 实时状态流推送中 (<code>/api/tasks/{{ taskId }}/stream</code>)：当前节点
-            <b>{{ currentStep }}</b>
+            实时状态推送中：当前节点 <b>{{ currentStep }}</b>
             <span v-if="detailText"> — {{ detailText }}</span>
           </template>
         </span>
@@ -226,7 +225,6 @@ onUnmounted(() => {
 
     <!-- Failed 红色错误明细横幅 -->
     <div v-if="taskStatus === 'failed' && errorText" class="flow-error-banner">
-      <span class="err-icon">🚨</span>
       <div class="err-content">
         <b>审查执行异常中断：</b>{{ errorText }}
       </div>

@@ -26,7 +26,7 @@ export interface UiFlagsConfig {
 }
 
 export const useAppStore = defineStore('app', () => {
-  const envBadge = ref<string>('V2.0 演示')
+  const envBadge = ref<string>('V2.0 企业版')
   const sidebarCollapsed = ref<boolean>(false)
   const currentTaskContext = ref<TaskContextInfo | null>(null)
 
@@ -55,7 +55,7 @@ export const useAppStore = defineStore('app', () => {
           show_roadmap: showRoad,
           demo_accounts: showDemo && Array.isArray(res?.demo_accounts) ? res.demo_accounts : [],
         }
-        envBadge.value = showDemo ? 'V2.0 演示' : 'V2.0 生产'
+        envBadge.value = 'V2.0 企业版'
         uiFlagsLoaded.value = true
         return uiFlags.value
       })

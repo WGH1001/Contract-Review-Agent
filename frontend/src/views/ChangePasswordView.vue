@@ -77,9 +77,9 @@ async function handleSubmit(): Promise<void> {
     <!-- 顶部标题栏（对齐 RuleConfigView 的 .page-hd 风格） -->
     <div class="page-hd">
       <div>
-        <h1>🔑 {{ isFirstTimeSetup ? '首次登录设置安全密码' : '修改账号登录密码' }}</h1>
+        <h1>{{ isFirstTimeSetup ? '首次登录设置安全密码' : '修改账号登录密码' }}</h1>
         <div class="sub">
-          基于 <code>bcrypt</code> 生产级加盐哈希存储 · 修改操作自动写入安全审计日志（<code>action=change_password</code>）
+          基于 <code>bcrypt</code> 加盐哈希加密存储 · 修改操作自动写入安全审计日志
         </div>
       </div>
 
@@ -91,7 +91,7 @@ async function handleSubmit(): Promise<void> {
     <!-- 首次设置密码提示条（el-alert warning 风格） -->
     <el-alert
       v-if="isFirstTimeSetup"
-      title="首次使用请设置密码：当前账号尚无独立密码哈希（处于演示兼容态），设置满 6 位新密码后即刻升级为生产级 bcrypt 强校验。"
+      title="首次使用请设置密码：当前账号尚无独立密码哈希，设置满 6 位新密码后即刻升级为生产级 bcrypt 强校验。"
       type="warning"
       show-icon
       :closable="false"
@@ -102,7 +102,7 @@ async function handleSubmit(): Promise<void> {
       <!-- 左侧：改密表单主卡片 -->
       <div class="cra-card pwd-form-card">
         <div class="sec-hd">
-          <h2>🛡️ {{ isFirstTimeSetup ? '设置新密码' : '密码变更凭证校验' }}</h2>
+          <h2>{{ isFirstTimeSetup ? '设置新密码' : '密码变更凭证校验' }}</h2>
           <span class="account-badge">
             当前账号：<b>{{ authStore.user?.display_name || authStore.user?.username }}</b>
             （<code>{{ authStore.user?.username }}</code>）
@@ -112,7 +112,7 @@ async function handleSubmit(): Promise<void> {
         <div class="pwd-form">
           <!-- 仅在非首次设置（must_change_password=false）时显示旧密码输入框 -->
           <div v-if="!isFirstTimeSetup" class="field-item">
-            <label class="field-label">当前旧密码（old_password）</label>
+            <label class="field-label">当前旧密码</label>
             <div class="field-desc">请输入您当前正在使用的登录密码以完成身份核验</div>
             <el-input
               v-model="oldPassword"
@@ -127,7 +127,7 @@ async function handleSubmit(): Promise<void> {
 
           <!-- 新密码输入框 -->
           <div class="field-item">
-            <label class="field-label">新密码（new_password）</label>
+            <label class="field-label">新密码</label>
             <div class="field-desc">去除首尾空白后不少于 6 位字符，建议包含字母、数字与符号组合</div>
             <el-input
               v-model="newPassword"
@@ -163,7 +163,7 @@ async function handleSubmit(): Promise<void> {
               :loading="submitting"
               @click="handleSubmit"
             >
-              💾 {{ isFirstTimeSetup ? '保存并启用新密码' : '确认修改密码' }}
+              {{ isFirstTimeSetup ? '保存并启用新密码' : '确认修改密码' }}
             </el-button>
           </div>
         </div>
@@ -172,7 +172,7 @@ async function handleSubmit(): Promise<void> {
       <!-- 右侧：安全规范说明卡片 -->
       <div class="cra-card security-info-card">
         <div class="sec-hd">
-          <h2>📋 生产安全鉴权规范（T42 / T47）</h2>
+          <h2>账号密码安全规范</h2>
         </div>
 
         <div class="sec-notes">
@@ -187,7 +187,7 @@ async function handleSubmit(): Promise<void> {
           <div class="note-item">
             <div class="note-title">2. 首次设置与存量修改双模式</div>
             <div class="note-desc">
-              首次登录尚未设置密码的账号（<code>must_change_password=true</code>）可直接设置新密码；
+              首次登录尚未设置密码的账号可直接设置新密码；
               已设置过密码的账号再次修改时必须验证原密码，防范会话劫持风险。
             </div>
           </div>
@@ -195,7 +195,7 @@ async function handleSubmit(): Promise<void> {
           <div class="note-item">
             <div class="note-title">3. 全程安全审计留痕</div>
             <div class="note-desc">
-              每次密码设置或修改均自动记录至 <code>audit_logs</code> 表（动作标识：<code>change_password</code>），管理员可在【🧾 审计日志】模块随时核查。
+              每次密码设置或修改均自动记录至审计日志表，管理员可在右上角账户菜单的【审计日志】模块随时核查。
             </div>
           </div>
         </div>

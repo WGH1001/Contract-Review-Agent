@@ -12,9 +12,9 @@ export interface TenantOption {
 
 // 对齐 backend/database.py SEED_TENANTS 顺序（1:采购部, 2:销售部, 3:法务部）
 export const TENANT_OPTIONS: TenantOption[] = [
-  { id: 1, code: 'dept_procurement', name: '采购部', label: '📦 集团采购部 (dept_procurement)' },
-  { id: 2, code: 'dept_sales', name: '销售部', label: '📈 政企销售部 (dept_sales)' },
-  { id: 3, code: 'dept_legal', name: '法务部', label: '🏛️ 法务风控部 (dept_legal)' },
+  { id: 1, code: 'dept_procurement', name: '采购部', label: '集团采购部' },
+  { id: 2, code: 'dept_sales', name: '销售部', label: '政企销售部' },
+  { id: 3, code: 'dept_legal', name: '法务部', label: '法务风控部' },
 ]
 
 const STORAGE_KEY = 'cra_auth'

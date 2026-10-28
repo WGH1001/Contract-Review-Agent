@@ -146,9 +146,9 @@ onMounted(() => {
     <!-- 顶部标题与统计条 -->
     <div class="page-hd">
       <div>
-        <h1>📑 报告交付中心</h1>
+        <h1>报告交付中心</h1>
         <div class="sub">
-          全企业已完成审查合同的三格式资产一键交付（Word 独立报告 · Word/PDF 原合同 Redline 批注副本 · CSV 明细）
+          已完成审查合同的三格式资产一键交付（Word 审查报告 · Word/PDF 原合同批注副本 · CSV 明细）
         </div>
       </div>
 
@@ -177,9 +177,9 @@ onMounted(() => {
 
       <el-input
         v-model="keyword"
-        placeholder="🔍 搜索合同名称或文件名过滤…"
+        placeholder="搜索合同名称或文件名过滤…"
         clearable
-        style="flex: 1; min-width: 240px"
+        style="flex: 1; min-width: 220px"
       />
 
       <el-select
@@ -201,10 +201,10 @@ onMounted(() => {
         :loading="batchZipLoading"
         @click="handleBatchDownloadZip"
       >
-        📦 打包下载{{ selectedTaskIds.length > 0 ? ` (${selectedTaskIds.length})` : '' }}
+        打包下载{{ selectedTaskIds.length > 0 ? ` (${selectedTaskIds.length})` : '' }}
       </el-button>
 
-      <el-button :loading="loading" @click="fetchDoneTasks">🔄 刷新列表</el-button>
+      <el-button :loading="loading" @click="fetchDoneTasks">刷新列表</el-button>
     </div>
 
     <!-- 加载骨架 -->
@@ -216,7 +216,7 @@ onMounted(() => {
     <div v-else-if="filteredTasks.length === 0" class="cra-card empty-card">
       <el-empty description="当前范围内暂无已完成审查的合同报告资产">
         <el-button type="primary" @click="router.push('/tasks')">
-          📋 前往审查任务中心新建任务 →
+          前往审查任务中心新建任务 →
         </el-button>
       </el-empty>
     </div>
@@ -272,7 +272,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="单份导出" min-width="280">
+          <el-table-column label="单份导出" min-width="260">
             <template #default="{ row }">
               <div class="table-actions">
                 <el-button
@@ -282,25 +282,23 @@ onMounted(() => {
                   :loading="Boolean(actionLoadingMap[`${row.id}_docx`])"
                   @click="handleDownloadDocx(row)"
                 >
-                  ⬇ 报告(.docx)
+                  报告(.docx)
                 </el-button>
                 <el-button
                   size="small"
-                  color="#7c3aed"
+                  type="primary"
                   plain
                   :loading="Boolean(actionLoadingMap[`${row.id}_redline`])"
                   @click="handleDownloadRedline(row)"
                 >
-                  📝 Redline
+                  批注副本
                 </el-button>
                 <el-button
                   size="small"
-                  type="success"
-                  plain
                   :loading="Boolean(actionLoadingMap[`${row.id}_csv`])"
                   @click="handleDownloadCsv(row)"
                 >
-                  📊 CSV
+                  CSV 明细
                 </el-button>
               </div>
             </template>
@@ -339,27 +337,25 @@ onMounted(() => {
             :loading="Boolean(actionLoadingMap[`${task.id}_docx`])"
             @click="handleDownloadDocx(task)"
           >
-            ⬇ 审查报告(.docx)
+            审查报告(.docx)
           </el-button>
 
           <el-button
             size="small"
-            color="#7c3aed"
+            type="primary"
             plain
             :loading="Boolean(actionLoadingMap[`${task.id}_redline`])"
             @click="handleDownloadRedline(task)"
           >
-            📝 Redline 批注副本
+            批注副本
           </el-button>
 
           <el-button
             size="small"
-            type="success"
-            plain
             :loading="Boolean(actionLoadingMap[`${task.id}_csv`])"
             @click="handleDownloadCsv(task)"
           >
-            📊 CSV 明细
+            CSV 明细
           </el-button>
         </div>
       </div>
@@ -460,13 +456,13 @@ onMounted(() => {
 }
 
 .mode-badge.llm {
-  background: var(--purple-soft);
-  color: var(--purple);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .mode-badge.rules {
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .rcard-title {

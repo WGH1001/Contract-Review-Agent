@@ -197,7 +197,7 @@ async function handleSendQuestion(question: string): Promise<void> {
             target.loading = false
             target.streaming = false
             target.isError = true
-            target.text = `⚠️ 问答请求未能完成：${detail}`
+            target.text = `问答请求未能完成：${detail}`
           }
         },
       },
@@ -265,7 +265,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         fallbackTarget.loading = false
         fallbackTarget.streaming = false
         fallbackTarget.isError = true
-        fallbackTarget.text = `⚠️ 问答请求未能完成（HTTP ${status || '异常'}）：${detail}`
+        fallbackTarget.text = `问答请求未能完成（HTTP ${status || '异常'}）：${detail}`
       }
     }
   } finally {
@@ -314,16 +314,16 @@ defineExpose({
     <div class="qa-drawer-panel">
       <div class="qa-drawer-hd">
         <div class="hd-info">
-          <div class="hd-title">🤖 针对本合同追问 AI 法务</div>
+          <div class="hd-title">针对本合同追问法务</div>
           <div class="hd-contract">当前合同：{{ contractTitle }}（#{{ taskId }}）</div>
           <div class="hd-tools-hint">
-            🛠 已挂载 ReAct 四大标准工具：法条检索 · 模板比对 · 敞口计算 · 部门记忆
+            已挂载分析工具：法条检索 · 模板比对 · 敞口计算 · 部门记忆
           </div>
         </div>
 
         <div class="hd-btns">
           <button class="drawer-btn link-btn" :disabled="sending" @click="handleNewConversation">
-            ➕ 新对话
+            ＋ 新对话
           </button>
           <button class="drawer-btn link-btn" @click="openInNewPage">
             在新页打开 ↗

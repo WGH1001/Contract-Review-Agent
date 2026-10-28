@@ -141,7 +141,7 @@ defineExpose({
               class="citation-bar"
             >
               <template v-if="msg.citations && msg.citations.length > 0">
-                <span class="cit-prefix">📎 引用依据：</span>
+                <span class="cit-prefix">引用依据：</span>
                 <span v-for="cit in msg.citations" :key="cit" class="cit-tag">
                   {{ cit }}
                 </span>
@@ -152,12 +152,12 @@ defineExpose({
               </span>
             </div>
 
-            <!-- ★ T45：AI 追问推荐（「猜你想问」答后 chips，与开场 presetChips 互补） -->
+            <!-- T45：AI 追问推荐（「猜你想问」答后 chips，与开场 presetChips 互补） -->
             <div
               v-if="!msg.streaming && !msg.isError && msg.suggestions && msg.suggestions.length > 0"
               class="followup-bar"
             >
-              <span class="followup-prefix">💡 猜你想问：</span>
+              <span class="followup-prefix">猜你想问：</span>
               <span
                 v-for="sug in msg.suggestions"
                 :key="sug"
@@ -199,9 +199,9 @@ defineExpose({
           :disabled="sending"
           @update:model-value="emit('update:effort', $event as 'low' | 'high' | 'max')"
         >
-          <el-radio-button value="low">⚡ 极速</el-radio-button>
-          <el-radio-button value="high">⚖️ 均衡</el-radio-button>
-          <el-radio-button value="max">🧠 深度</el-radio-button>
+          <el-radio-button value="low">极速</el-radio-button>
+          <el-radio-button value="high">均衡</el-radio-button>
+          <el-radio-button value="max">深度</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -298,7 +298,7 @@ defineExpose({
 .stream-cursor {
   display: inline-block;
   margin-left: 2px;
-  color: var(--purple);
+  color: var(--blue);
   font-weight: 700;
   animation: cursorBlink 0.9s infinite;
 }
@@ -318,7 +318,7 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--purple);
+  color: var(--blue);
   font-weight: 700;
 }
 
@@ -326,7 +326,7 @@ defineExpose({
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--purple);
+  background: var(--blue);
   animation: dotBounce 1.2s infinite ease-in-out;
 }
 
@@ -404,21 +404,21 @@ defineExpose({
 .followup-prefix {
   font-size: 11px;
   font-weight: 700;
-  color: var(--purple);
+  color: var(--blue);
 }
 
 .followup-chip {
   padding: 3px 10px;
   font-size: 11px;
-  background: #faf5ff;
-  border-color: #ddd6ff;
-  color: #5b21b6;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 
 .followup-chip:hover {
-  border-color: var(--purple);
-  background: #f3e8ff;
-  color: #4c1d95;
+  border-color: var(--blue);
+  background: #dbeafe;
+  color: #1e40af;
 }
 
 .followup-chip.is-disabled {

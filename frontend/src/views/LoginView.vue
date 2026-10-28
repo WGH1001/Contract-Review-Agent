@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Document } from '@element-plus/icons-vue'
 // ElMessage 由 AutoImport 深路径自动注入（T28 规范：禁止根 barrel 导入）
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { type DemoAccountItem, useAppStore } from '@/stores/app'
@@ -25,7 +26,7 @@ const demoAccounts = computed<DemoAccountItem[]>(() => appStore.uiFlags.demo_acc
 function fillDemo(account: DemoAccountItem): void {
   username.value = account.username
   password.value = account.password
-  ElMessage.info(`已填入「${account.title}」演示账号，点击下方按钮登录`)
+  ElMessage.info(`已填入「${account.title}」账号，点击下方按钮登录`)
 }
 
 function goToChangePassword(): void {
@@ -72,7 +73,7 @@ async function handleLogin(): Promise<void> {
     const detail =
       axiosErr?.response?.data?.detail ||
       axiosErr?.message ||
-      '登录失败，请确认后端服务（port 8000）已启动'
+      '登录失败，请确认后端服务已启动'
     ElMessage.error(detail)
   } finally {
     loading.value = false
@@ -105,16 +106,18 @@ onMounted(() => {
         </template>
       </el-alert>
 
-      <div class="login-logo">⚖️</div>
-      <h1>合同风险审查 Agent</h1>
-      <div class="ver-pill">V2.0 企业级全栈工作台 · 混合智能体架构</div>
+      <div class="login-logo">
+        <el-icon><Document /></el-icon>
+      </div>
+      <h1>合同风险审查系统</h1>
+      <div class="ver-pill">V2.0 企业级合同合规与智能审查平台</div>
 
-      <div class="sec-label">1. 登录凭证（生产级账号密码鉴权）</div>
+      <div class="sec-label">1. 登录凭证</div>
       <el-input
         v-model="username"
         class="form-input"
         size="large"
-        :placeholder="showDemoLogin ? '用户名（specialist / admin）' : '请输入用户名'"
+        placeholder="请输入用户名"
         clearable
         @keyup.enter="handleLogin"
       />
@@ -123,12 +126,12 @@ onMounted(() => {
         class="form-input"
         size="large"
         type="password"
-        placeholder="密码"
+        placeholder="请输入密码"
         show-password
         @keyup.enter="handleLogin"
       />
 
-      <div class="sec-label">2. 所属业务部门（多租户记忆与红线隔离）</div>
+      <div class="sec-label">2. 所属业务部门</div>
       <el-select v-model="selectedTenantId" class="dept-select" size="large">
         <el-option
           v-for="item in TENANT_OPTIONS"
@@ -143,12 +146,12 @@ onMounted(() => {
         :disabled="loading || !username || !password"
         @click="handleLogin"
       >
-        {{ loading ? '正在进入系统…' : '登 录 →' }}
+        {{ loading ? '正在进入系统…' : '登 录' }}
       </button>
 
       <!-- T54：仅当后端配置 show_demo_login=true 时渲染演示快捷卡片 -->
       <template v-if="showDemoLogin && demoAccounts.length > 0">
-        <div class="sec-label">⚡ 演示快捷填入（点击自动填入账号密码）</div>
+        <div class="sec-label">快捷体验账号（点击自动填入）</div>
         <div class="role-cards">
           <div
             v-for="account in demoAccounts"
@@ -156,15 +159,14 @@ onMounted(() => {
             class="role-card"
             @click="fillDemo(account)"
           >
-            <div class="ri">{{ account.icon }}</div>
-            <div class="rt">{{ account.title }} ({{ account.username }} / {{ account.password }})</div>
+            <div class="rt">{{ account.title }} ({{ account.username }})</div>
             <div class="rd">{{ account.desc }}</div>
           </div>
         </div>
       </template>
 
       <div class="login-hint">
-        底层已接通 FastAPI 真实鉴权端点 <code>POST /api/auth/login</code> 与审计留痕
+        企业级多租户数据隔离与安全审计留痕保护
       </div>
     </div>
   </div>
@@ -278,14 +280,9 @@ onMounted(() => {
   transform: translateY(-1px);
 }
 
-.role-card .ri {
-  font-size: 20px;
-  margin-bottom: 4px;
-}
-
 .role-card .rt {
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--navy);
   line-height: 1.4;
 }
@@ -293,7 +290,7 @@ onMounted(() => {
 .role-card .rd {
   font-size: 11px;
   color: var(--mut);
-  margin-top: 3px;
+  margin-top: 4px;
   line-height: 1.45;
 }
 
@@ -326,12 +323,5 @@ onMounted(() => {
   margin-top: 12px;
   font-size: 11.5px;
   color: var(--mut);
-}
-
-.login-hint code {
-  background: #f1f5f9;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: var(--navy);
 }
 </style>

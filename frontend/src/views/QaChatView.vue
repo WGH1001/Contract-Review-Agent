@@ -21,7 +21,7 @@ const loadingTasks = ref<boolean>(true)
 const doneTasks = ref<TaskOut[]>([])
 const selectedTaskId = ref<number | null>(null)
 const sending = ref<boolean>(false)
-// v2.0.6 推理深度三档：⚡极速 low(默认) / ⚖️均衡 high / 🧠深度 max
+// v2.0.6 推理深度三档：极速 low(默认) / 均衡 high / 深度 max
 // （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium）
 const effortMode = ref<'low' | 'high' | 'max'>('low')
 let activeAbortController: AbortController | null = null
@@ -211,14 +211,14 @@ function buildWelcomeMessage(task: TaskOut): QaMessage {
     id: `welcome-${task.id}`,
     role: 'assistant',
     text:
-      `您好！我是基于受控 ReAct 循环引擎（core/react_agent.py）的首席 AI 法务顾问。\n` +
+      `您好！我是智能合同法务顾问。\n` +
       `当前已挂载合同上下文：《${task.title || task.file_name}》（任务 #${task.id} · 检出高危 ${task.high_count} 处 / 中危 ${task.medium_count} 处 / 低危 ${task.low_count} 处）。\n\n` +
       `我可以为您执行以下深度法务分析：\n` +
-      `1. 📚 检索《民法典》及司法解释权威条文（search_statutes）；\n` +
-      `2. 🔍 将待审条款与我方标准合同模板做差异比对（diff_template）；\n` +
-      `3. 🧮 精确测算违约金、逾期利息与长账期资金占用敞口（calc_exposure）；\n` +
-      `4. 🧠 检索本部门历史误报记忆库（query_memory）。\n\n` +
-      `请直接点击下方高频法务问题 Chips，或在输入框自由提问！`,
+      `1. 检索《民法典》及司法解释权威条文；\n` +
+      `2. 将待审条款与我方标准合同模板做差异比对；\n` +
+      `3. 精确测算违约金、逾期利息与长账期资金占用敞口；\n` +
+      `4. 检索本部门历史误报记忆库。\n\n` +
+      `请直接点击下方高频法务问题，或在输入框自由提问！`,
   }
 }
 
@@ -439,7 +439,7 @@ async function handleSendQuestion(question: string): Promise<void> {
             target.loading = false
             target.streaming = false
             target.isError = true
-            target.text = `⚠️ 问答服务响应提示：${detail}`
+            target.text = `问答服务响应提示：${detail}`
           }
         },
       },
@@ -518,7 +518,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         fallbackTarget.loading = false
         fallbackTarget.streaming = false
         fallbackTarget.isError = true
-        fallbackTarget.text = `⚠️ 问答服务响应提示（HTTP ${status || '异常'}）：${detail}`
+        fallbackTarget.text = `问答服务响应提示（HTTP ${status || '异常'}）：${detail}`
       }
     }
   } finally {
@@ -588,10 +588,9 @@ onUnmounted(() => {
     <!-- 顶部页面标题与合同上下文选择条 -->
     <div class="page-hd">
       <div>
-        <h1>💬 受控 ReAct 法务多轮问答中心</h1>
+        <h1>法务多轮问答中心</h1>
         <div class="sub">
-          有界（Bounded）ReAct 推理循环（工具步数随档位 ⚡2/⚖️3/🧠4）· 四大确定性工具调用 ·
-          法条与条款引用 100% 防幻觉校验
+          多步法务推理循环 · 四大专业工具协同调用 · 法条与条款引用防幻觉校验
         </div>
       </div>
 
@@ -602,11 +601,11 @@ onUnmounted(() => {
         </el-radio-group>
 
         <div class="select-wrap">
-          <span class="ctx-label">📄 合同上下文：</span>
+          <span class="ctx-label">合同上下文：</span>
           <el-select
             :model-value="selectedTaskId"
             placeholder="请选择已完成的审查合同…"
-            style="width: 340px"
+            style="width: 320px"
             :loading="loadingTasks"
             @change="handleTaskSelectChange"
           >
@@ -639,7 +638,7 @@ onUnmounted(() => {
     <div v-else-if="!selectedTask" class="cra-card empty-guide-card">
       <el-empty description="当前范围内暂无已完成的合同审查任务，请先前往审查任务中心上传并完成一次合同审查">
         <el-button type="primary" @click="router.push('/tasks')">
-          📋 前往审查任务中心 →
+          前往审查任务中心 →
         </el-button>
       </el-empty>
     </div>
@@ -654,7 +653,7 @@ onUnmounted(() => {
             :disabled="sending || selectedTaskId == null"
             @click="handleNewConversation"
           >
-            ➕ 新建对话
+            ＋ 新建对话
           </button>
           <div class="hs-scope">
             <el-radio-group v-model="sessionsScope" size="small" @change="refreshSessions">
@@ -686,11 +685,11 @@ onUnmounted(() => {
 
         <!-- 主对话列 -->
         <div class="qa-main-col">
-      <!-- 旗舰版顶部工具能力提示条与当前合同徽标 -->
+      <!-- 顶部工具能力提示条与当前合同徽标 -->
       <div class="chat-toolbar">
         <div class="toolbar-left">
           <span class="contract-context-badge">
-            📑 当前挂载合同：<b>#{{ selectedTask.id }} {{ selectedTask.title || selectedTask.file_name }}</b>
+            当前挂载合同：<b>#{{ selectedTask.id }} {{ selectedTask.title || selectedTask.file_name }}</b>
           </span>
           <span class="tag-pill high">{{ selectedTask.high_count }} 高危</span>
           <span class="tag-pill medium">{{ selectedTask.medium_count }} 中危</span>
@@ -698,11 +697,11 @@ onUnmounted(() => {
         </div>
 
         <div class="toolbar-tools">
-          <span class="tools-title">🛠 已挂载 ReAct 四大标准工具：</span>
-          <span class="tool-pill">① 法条检索 (search_statutes)</span>
-          <span class="tool-pill">② 模板比对 (diff_template)</span>
-          <span class="tool-pill">③ 敞口计算器 (calc_exposure)</span>
-          <span class="tool-pill">④ 部门记忆 (query_memory)</span>
+          <span class="tools-title">已挂载分析工具：</span>
+          <span class="tool-pill">1. 法条检索</span>
+          <span class="tool-pill">2. 模板比对</span>
+          <span class="tool-pill">3. 敞口测算</span>
+          <span class="tool-pill">4. 部门记忆</span>
         </div>
 
         <div class="toolbar-actions">
@@ -712,14 +711,14 @@ onUnmounted(() => {
             plain
             @click="router.push(`/tasks/${selectedTask.id}`)"
           >
-            🔍 查看审查报告详情
+            查看审查报告详情
           </el-button>
           <el-button
             size="small"
             :disabled="sending"
             @click="handleClearCurrentSession"
           >
-            🗑 清空会话
+            清空会话
           </el-button>
         </div>
       </div>

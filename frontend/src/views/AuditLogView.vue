@@ -135,9 +135,9 @@ onMounted(() => {
     <!-- 顶部标题 -->
     <div class="page-hd">
       <div>
-        <h1>🧾 安全审计合规日志 (AuditLog)</h1>
+        <h1>安全审计合规日志</h1>
         <div class="sub">
-          企业级操作留痕与安全追踪 —— FastAPI 审计中间件自动拦截全部写操作（POST/PUT/DELETE）与登录事件
+          企业级操作留痕与安全追踪 · 自动记录全部配置变更、审查操作与登录事件
         </div>
       </div>
     </div>
@@ -163,18 +163,18 @@ onMounted(() => {
       <div class="cra-card filter-toolbar">
         <el-input
           v-model="userNameFilter"
-          placeholder="👤 过滤操作账号 (如 admin / specialist)…"
+          placeholder="过滤操作账号（如 admin / specialist）…"
           clearable
-          style="width: 220px"
+          style="width: 210px"
           @clear="handleSearch"
           @keyup.enter="handleSearch"
         />
 
         <el-input
           v-model="actionFilter"
-          placeholder="⚡ 过滤动作 (如 login / update_rules)…"
+          placeholder="过滤操作类型（如 login / update_rules）…"
           clearable
-          style="width: 240px"
+          style="width: 230px"
           @clear="handleSearch"
           @keyup.enter="handleSearch"
         />
@@ -183,7 +183,7 @@ onMounted(() => {
           v-model="tenantIdFilter"
           placeholder="全部部门租户"
           clearable
-          style="width: 200px"
+          style="width: 180px"
         >
           <el-option
             v-for="item in TENANT_OPTIONS"
@@ -210,14 +210,14 @@ onMounted(() => {
         />
 
         <el-button type="primary" @click="handleSearch">搜索日志</el-button>
-        <el-button :loading="loading" @click="fetchAuditLogs">🔄 刷新</el-button>
+        <el-button :loading="loading" @click="fetchAuditLogs">刷新</el-button>
         <el-button
-          type="success"
+          type="primary"
           plain
           :loading="exportLoading"
           @click="handleExportCsv"
         >
-          ⬇ 导出 CSV
+          导出 CSV
         </el-button>
       </div>
 
@@ -230,7 +230,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="时间戳 (ISO)" width="170">
+          <el-table-column label="操作时间" width="170">
             <template #default="{ row }">
               <span class="mono-time">{{ formatIsoTime(row.created_at) }}</span>
             </template>
@@ -244,8 +244,8 @@ onMounted(() => {
 
           <el-table-column label="角色" width="100">
             <template #default="{ row }">
-              <el-tag :type="row.role === 'admin' ? 'danger' : 'primary'" size="small" effect="light">
-                {{ row.role }}
+              <el-tag :type="row.role === 'admin' ? 'info' : 'primary'" size="small" effect="light">
+                {{ row.role === 'admin' ? '管理员' : '法务专员' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -256,7 +256,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="动作 (Action)" min-width="170">
+          <el-table-column label="操作类型" min-width="170">
             <template #default="{ row }">
               <code class="action-code">{{ row.action }}</code>
             </template>
@@ -268,9 +268,9 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="变更摘要详情 (Detail)" min-width="260">
+          <el-table-column label="变更摘要详情" min-width="260" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="detail-truncated" :title="row.detail || ''">
+              <span class="detail-truncated">
                 {{ row.detail || '-' }}
               </span>
             </template>

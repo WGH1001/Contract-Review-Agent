@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { CircleCheck, DataAnalysis, Document, Warning } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
@@ -43,9 +44,9 @@ const effectiveTenantId = computed<number | undefined>(() => {
 
 const scopeLabel = computed<string>(() => {
   if (scopeMode.value === 'all') {
-    return '全部业务部门汇总（采购部 + 销售部 + 法务部）'
+    return '全部业务部门汇总（采购部 / 销售部 / 法务部）'
   }
-  return `${authStore.tenantName}（${authStore.tenantCode}）`
+  return authStore.tenantName
 })
 
 const savedHoursText = computed<string>(() => {
@@ -94,9 +95,6 @@ function renderCharts(): void {
 
   // 图表 1：人机提效对比柱状图（秒/页 口径直观对比）
   if (efficiencyChartRef.value) {
-    // v-else-if 骨架屏分支会在每次刷新数据时销毁重建图表容器 DOM——
-    // 旧实例绑定的节点已脱钩，必须检测并在脱钩时 dispose 后重新 init，
-    // 否则 setOption 画进离屏旧画布（页内切换部门后柱状图空白 bug）。
     if (
       !efficiencyChart ||
       efficiencyChart.isDisposed() ||
@@ -126,7 +124,7 @@ function renderCharts(): void {
       grid: { left: '12%', right: '8%', top: '16%', bottom: '14%' },
       xAxis: {
         type: 'category',
-        data: ['人工初审基准 (8分钟/页)', 'AI Agent 自动审查'],
+        data: ['人工初审基准 (8分钟/页)', '智能审查系统'],
         axisLabel: { color: '#475569', fontWeight: 600 },
       },
       yAxis: {
@@ -143,7 +141,7 @@ function renderCharts(): void {
           data: [
             {
               value: manualSecPerPage,
-              itemStyle: { color: '#f87171', borderRadius: [6, 6, 0, 0] },
+              itemStyle: { color: '#94a3b8', borderRadius: [6, 6, 0, 0] },
             },
             {
               value: agentSecPerPage,
@@ -164,7 +162,6 @@ function renderCharts(): void {
 
   // 图表 2：跨部门多租户审查分布与风险状态分布图
   if (tenantChartRef.value) {
-    // 同图表 1：容器 DOM 被骨架屏切换销毁重建时，dispose 旧实例重新 init。
     if (
       !tenantChart ||
       tenantChart.isDisposed() ||
@@ -212,7 +209,7 @@ function renderCharts(): void {
           type: 'bar',
           barWidth: '36%',
           data: taskCounts,
-          itemStyle: { color: '#4f46e5', borderRadius: [6, 6, 0, 0] },
+          itemStyle: { color: '#2563eb', borderRadius: [6, 6, 0, 0] },
           label: { show: true, position: 'top', fontWeight: 700 },
         },
         {
@@ -233,7 +230,7 @@ async function handleDownloadRedline(task: TaskOut): Promise<void> {
   redlineLoadingMap.value[task.id] = true
   try {
     const filename = await reportsApi.downloadRedline(task.id, task.file_name)
-    ElMessage.success(`已生成并下载 Redline 原生批注合同：${filename}`)
+    ElMessage.success(`已生成并下载 Redline 批注合同：${filename}`)
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Redline 批注下载失败'
     ElMessage.error(msg)
@@ -281,25 +278,25 @@ onUnmounted(() => {
     <!-- 顶部标题与部门过滤栏 -->
     <div class="page-hd">
       <div>
-        <h1>🏠 智能工作台大盘</h1>
+        <h1>工作台大盘</h1>
         <div class="sub">
-          数据范围：<b class="scope-highlight">{{ scopeLabel }}</b> · 实时聚合自 SQLAlchemy 企业台账库
+          数据范围：<b class="scope-highlight">{{ scopeLabel }}</b>
         </div>
       </div>
 
       <div class="hd-actions">
         <el-radio-group v-model="scopeMode" size="default">
           <el-radio-button value="current">
-            🏢 当前部门 ({{ authStore.tenantName }})
+            当前部门 ({{ authStore.tenantName }})
           </el-radio-button>
-          <el-radio-button value="all">🌐 全部部门汇总</el-radio-button>
+          <el-radio-button value="all">全部部门汇总</el-radio-button>
         </el-radio-group>
 
         <el-button type="primary" @click="router.push('/tasks')">
           ＋ 发起新合同审查
         </el-button>
-        <el-button color="#7c3aed" @click="router.push('/qa')">
-          💬 进入 ReAct 法务问答
+        <el-button type="primary" plain @click="router.push('/qa')">
+          进入法务问答
         </el-button>
       </div>
     </div>
@@ -310,12 +307,12 @@ onUnmounted(() => {
     </div>
 
     <template v-else-if="stats">
-      <!-- 四核心统计卡（旗舰版 stat-card 渐变顶栏与图标版式） -->
+      <!-- 四核心统计卡 -->
       <div class="stats-grid4">
         <div class="cra-card stat-card blue-accent">
           <div class="st-top">
             <span class="st-label">审查任务总数</span>
-            <span class="st-icon">📋</span>
+            <el-icon class="st-icon blue-txt"><Document /></el-icon>
           </div>
           <div class="st-val">
             {{ stats.total_tasks }}
@@ -329,8 +326,8 @@ onUnmounted(() => {
 
         <div class="cra-card stat-card green-accent">
           <div class="st-top">
-            <span class="st-label">已完成审查 (Done)</span>
-            <span class="st-icon">✅</span>
+            <span class="st-label">已完成审查</span>
+            <el-icon class="st-icon green-txt"><CircleCheck /></el-icon>
           </div>
           <div class="st-val green-txt">
             {{ stats.done_tasks }}
@@ -345,7 +342,7 @@ onUnmounted(() => {
         <div class="cra-card stat-card red-accent">
           <div class="st-top">
             <span class="st-label">异常中断 / 失败任务</span>
-            <span class="st-icon">⚠️</span>
+            <el-icon class="st-icon red-txt"><Warning /></el-icon>
           </div>
           <div class="st-val red-txt">
             {{ stats.failed_tasks }}
@@ -357,10 +354,10 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="cra-card stat-card purple-accent">
+        <div class="cra-card stat-card slate-accent">
           <div class="st-top">
             <span class="st-label">累计大模型成本</span>
-            <span class="st-icon">💎</span>
+            <el-icon class="st-icon blue-txt"><DataAnalysis /></el-icon>
           </div>
           <div class="st-val blue-txt">
             ¥{{ stats.total_cost.toFixed(4) }}
@@ -376,9 +373,9 @@ onUnmounted(() => {
       <div class="charts-grid2">
         <div class="cra-card chart-box">
           <div class="card-hd-row">
-            <h2>⚡ 人机初审提效对比（人工 8 分钟/页 vs Agent 自动化）</h2>
+            <h2>人机初审提效对比（人工 8 分钟/页 vs 自动审查）</h2>
             <span class="tag-pill done">
-              累计节省 {{ stats.efficiency.saved_minutes }} 分钟 (约 {{ savedHoursText }} 小时)
+              累计节省 {{ stats.efficiency.saved_minutes }} 分钟（约 {{ savedHoursText }} 小时）
             </span>
           </div>
           <div ref="efficiencyChartRef" class="echart-canvas"></div>
@@ -386,7 +383,7 @@ onUnmounted(() => {
 
         <div class="cra-card chart-box">
           <div class="card-hd-row">
-            <h2>📊 跨部门多租户审查任务与成本分布</h2>
+            <h2>跨部门审查任务与成本分布</h2>
             <span class="tag-pill run">
               共 {{ stats.tenant_breakdown.length }} 个部门租户
             </span>
@@ -398,7 +395,7 @@ onUnmounted(() => {
       <!-- 高优待确认合同台账（含 E4 一键 Redline 批注回写快捷按钮） -->
       <div class="cra-card">
         <div class="card-hd-row">
-          <h2>🚨 高优待确认合同台账（按高危风险数降序 · 支持一键 Redline 原合同批注回写）</h2>
+          <h2>高优待确认合同台账</h2>
           <el-button size="small" text type="primary" @click="router.push('/tasks')">
             查看全部任务 →
           </el-button>
@@ -416,7 +413,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="合同名称" min-width="230">
+          <el-table-column label="合同名称" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="task-link" @click="goDetail(row)">{{ row.title || row.file_name }}</span>
             </template>
@@ -431,12 +428,12 @@ onUnmounted(() => {
           <el-table-column label="审查模式" width="120">
             <template #default="{ row }">
               <span class="mode-badge" :class="row.mode">
-                {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则 (秒级)' }}
+                {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则' }}
               </span>
             </template>
           </el-table-column>
 
-          <el-table-column label="风险分布 (高/中/低)" width="190">
+          <el-table-column label="风险分布" width="190">
             <template #default="{ row }">
               <div class="risk-badges">
                 <span class="tag-pill high">{{ row.high_count }} 高</span>
@@ -446,30 +443,32 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="耗时" width="95">
+          <el-table-column label="耗时" width="90">
             <template #default="{ row }">
               <span class="mono-txt">{{ row.elapsed_sec != null ? `${row.elapsed_sec}s` : '-' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="95">
+          <el-table-column label="状态" width="90">
             <template #default>
               <el-tag type="success" size="small">已完成</el-tag>
             </template>
           </el-table-column>
 
-          <el-table-column label="快捷操作" width="250" fixed="right">
+          <el-table-column label="快捷操作" width="220" fixed="right">
             <template #default="{ row }">
-              <el-button
-                size="small"
-                type="primary"
-                plain
-                :loading="Boolean(redlineLoadingMap[row.id])"
-                @click="handleDownloadRedline(row)"
-              >
-                📝 一键 Redline 批注回写
-              </el-button>
-              <el-button size="small" @click="goDetail(row)">查看详情</el-button>
+              <div class="op-row">
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  :loading="Boolean(redlineLoadingMap[row.id])"
+                  @click="handleDownloadRedline(row)"
+                >
+                  批注回写
+                </el-button>
+                <el-button size="small" @click="goDetail(row)">查看详情</el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -501,6 +500,12 @@ onUnmounted(() => {
   margin-bottom: 16px;
 }
 
+@media (max-width: 1366px) {
+  .stats-grid4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 .stat-card {
   position: relative;
   overflow: hidden;
@@ -521,8 +526,8 @@ onUnmounted(() => {
   border-top-color: var(--red);
 }
 
-.stat-card.purple-accent {
-  border-top-color: var(--purple);
+.stat-card.slate-accent {
+  border-top-color: #475569;
 }
 
 .st-top {
@@ -538,7 +543,7 @@ onUnmounted(() => {
 }
 
 .st-icon {
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .st-val {
@@ -583,6 +588,12 @@ onUnmounted(() => {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
   margin-bottom: 16px;
+}
+
+@media (max-width: 1200px) {
+  .charts-grid2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .chart-box {
@@ -641,17 +652,25 @@ onUnmounted(() => {
 }
 
 .mode-badge.llm {
-  background: var(--purple-soft);
-  color: var(--purple);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .mode-badge.rules {
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .risk-badges {
   display: flex;
   gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.op-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 </style>

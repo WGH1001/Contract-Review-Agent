@@ -428,19 +428,18 @@ onMounted(() => {
     <!-- 顶部标题与部门选择 + 保存操作区 -->
     <div class="page-hd">
       <div>
-        <h1>🛠 部门级红线规则配置</h1>
+        <h1>部门级红线规则配置</h1>
         <div class="sub">
-          多租户独立红线阈值与 15 条规则动态启停 · 保存后立即对该部门后续审查任务生效并写入
-          <code>audit_logs</code>
+          多租户独立红线阈值与规则动态启停 · 保存后立即对该部门后续审查任务生效并写入审计日志
         </div>
       </div>
 
       <div class="hd-controls">
         <div class="dept-picker">
-          <span class="picker-label">🏢 配置目标部门：</span>
+          <span class="picker-label">配置目标部门：</span>
           <el-select
             :model-value="selectedTenantId"
-            style="width: 250px"
+            style="width: 220px"
             @change="handleTenantChange"
           >
             <el-option
@@ -462,7 +461,7 @@ onMounted(() => {
             :disabled="loading"
             @click="handleSaveConfig"
           >
-            💾 保存红线配置
+            保存红线配置
           </el-button>
         </template>
       </div>
@@ -470,17 +469,17 @@ onMounted(() => {
 
     <!-- 法务专员只读权限提示横幅 -->
     <div v-if="!authStore.isAdmin" class="readonly-banner">
-      <span>🔒 <b>只读模式提示：</b>红线配置修改仅限系统管理员（admin），当前为只读视图。</span>
+      <span><b>只读模式提示：</b>红线配置修改仅限系统管理员（admin），当前为只读视图。</span>
     </div>
 
     <!-- 未保存变更提示条 -->
     <div v-else-if="isDirty" class="dirty-banner">
-      <span>⚡ 当前部门（{{ selectedTenantName }}）存在未保存的红线修改，请点击右上角「保存红线配置」生效。</span>
+      <span>当前部门（{{ selectedTenantName }}）存在未保存的红线修改，请点击右上角「保存红线配置」生效。</span>
     </div>
 
     <!-- 后端配置加载错误横幅 -->
     <div v-if="loadError" class="cra-card error-card">
-      <div class="err-msg">🚨 <b>配置加载失败：</b>{{ loadError }}</div>
+      <div class="err-msg"><b>配置加载失败：</b>{{ loadError }}</div>
       <el-button type="primary" size="small" @click="fetchRulesConfig(selectedTenantId)">
         重试加载
       </el-button>
@@ -497,16 +496,16 @@ onMounted(() => {
         <!-- 1. 四阈值滑块卡片（旗舰版 .rrow 版式） -->
         <div class="cra-card">
           <div class="sec-hd">
-            <h2>📏 商务与法务量化红线阈值（4 项核心指标）</h2>
+            <h2>商务与法务量化红线阈值（4 项核心指标）</h2>
             <span class="meta-time" v-if="form.updated_at">
               最近更新：{{ form.updated_at.slice(0, 19).replace('T', ' ') }}
             </span>
           </div>
 
-          <!-- 滑块 ①：违约金上限 penalty_max_pct (5~100%, step 5) -->
+          <!-- 滑块 1：违约金上限 penalty_max_pct (5~100%, step 5) -->
           <div class="rrow">
             <div class="rrow-left">
-              <div class="rn">① 违约金比例上限</div>
+              <div class="rn">1. 违约金比例上限</div>
               <div class="rd">
                 《民法典》第585条 · 行业参考基准：<b>20%</b>
                 <span
@@ -529,10 +528,10 @@ onMounted(() => {
             <div class="rv">{{ form.penalty_max_pct }}%</div>
           </div>
 
-          <!-- 滑块 ②：定金上限 deposit_max_pct (5~50%, step 5) -->
+          <!-- 滑块 2：定金上限 deposit_max_pct (5~50%, step 5) -->
           <div class="rrow">
             <div class="rrow-left">
-              <div class="rn">② 定金比例上限</div>
+              <div class="rn">2. 定金比例上限</div>
               <div class="rd">
                 《民法典》第586条法定上限 · 行业参考基准：<b>20%</b>
                 <span
@@ -555,10 +554,10 @@ onMounted(() => {
             <div class="rv">{{ form.deposit_max_pct }}%</div>
           </div>
 
-          <!-- 滑块 ③：最长账期 payment_max_days (0~180 天, step 5) -->
+          <!-- 滑块 3：最长账期 payment_max_days (0~180 天, step 5) -->
           <div class="rrow">
             <div class="rrow-left">
-              <div class="rn">③ 最长付款账期上限</div>
+              <div class="rn">3. 最长付款账期上限</div>
               <div class="rd">
                 防范资金占用成本 · 行业参考基准：<b>60 天</b>
                 <span
@@ -581,10 +580,10 @@ onMounted(() => {
             <div class="rv">{{ form.payment_max_days }} 天</div>
           </div>
 
-          <!-- 滑块 ④：逾期利率上限 overdue_max_wanfen (1~20 万分之, step 0.5) -->
+          <!-- 滑块 4：逾期利率上限 overdue_max_wanfen (1~20 万分之, step 0.5) -->
           <div class="rrow no-border">
             <div class="rrow-left">
-              <div class="rn">④ 逾期日利率上限</div>
+              <div class="rn">4. 逾期日利率上限</div>
               <div class="rd">
                 日万分之五 ≈ 年化18.25% · 行业参考基准：<b>万分之 5</b>
                 <span
@@ -611,12 +610,12 @@ onMounted(() => {
         <!-- 2. 我方主体立场与所在管辖城市配置 -->
         <div class="cra-card">
           <div class="sec-hd">
-            <h2>🏛️ 我方合同主体立场与管辖地配置</h2>
+            <h2>我方合同主体立场与管辖地配置</h2>
           </div>
 
           <div class="party-form">
             <div class="field-item">
-              <label class="field-label">我方默认合同主体（our_side）</label>
+              <label class="field-label">我方默认合同主体</label>
               <div class="field-desc">
                 用于知识产权归属、单方解除权与权利义务对等性判定（如：乙方 / 甲方 / 我方为采购方（甲方））
               </div>
@@ -639,7 +638,7 @@ onMounted(() => {
             </div>
 
             <div class="field-item">
-              <label class="field-label">我方所在管辖城市（our_city）</label>
+              <label class="field-label">我方所在管辖城市</label>
               <div class="field-desc">
                 用于「管辖法院在我方所在地之外」红线规则判定（当合同约定诉讼地非本城市时触发高危预警）
               </div>
@@ -671,20 +670,20 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 中部卡片（T48 新增）：部门零代码双模自定义红线规则引擎 -->
+      <!-- 中部卡片（T48 新增）：部门自定义红线规则引擎 -->
       <div class="cra-card custom-rules-card">
         <div class="sec-hd">
           <div>
-            <h2>🧩 部门专属零代码双模自定义红线规则（T48）</h2>
+            <h2>部门专属双模自定义红线规则</h2>
             <div class="custom-sub-desc">
-              支持 <b>模式 A（关键词/必备项 · 毫秒级 0 Token）</b> 与
-              <b>模式 B（AI 自然语言语义红线 · 定界符防注入 + 90% 原文溯源）</b>
+              支持 <b>模式 A（确定性关键词/必备项）</b> 与
+              <b>模式 B（AI 自然语言语义红线 · 原文逐字溯源）</b>
             </div>
           </div>
 
           <div class="custom-hd-right">
             <span class="enabled-counter-badge">
-              已配 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条（NL 语义
+              已配 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条（语义红线
               {{ nlCustomRulesCount }}/{{ MAX_NL_CUSTOM_RULES }} 条）
             </span>
             <template v-if="authStore.isAdmin">
@@ -695,7 +694,7 @@ onMounted(() => {
                 :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('keyword')"
               >
-                ➕ 新增关键词规则 (模式 A)
+                ＋ 新增关键词规则 (模式 A)
               </el-button>
               <el-button
                 size="small"
@@ -706,7 +705,7 @@ onMounted(() => {
                 "
                 @click="openAddCustomRuleModal('nl')"
               >
-                ✨ 新增 AI 语义红线 (模式 B)
+                ＋ 新增 AI 语义红线 (模式 B)
               </el-button>
             </template>
           </div>
@@ -714,7 +713,7 @@ onMounted(() => {
 
         <el-empty
           v-if="customRulesList.length === 0"
-          description="当前部门暂未添加自定义红线规则（可点击右上角按钮零代码添加关键词规则或自然语言 AI 审查规则）"
+          description="当前部门暂未添加自定义红线规则（可点击右上角按钮添加关键词规则或自然语言 AI 审查规则）"
           :image-size="72"
         />
 
@@ -728,7 +727,7 @@ onMounted(() => {
             <div class="cr-main">
               <div class="cr-top-row">
                 <span class="cr-mode-badge" :class="cRule.mode">
-                  {{ cRule.mode === 'nl' ? '🧠 模式 B · AI 语义红线' : '⚡ 模式 A · 确定性关键词' }}
+                  {{ cRule.mode === 'nl' ? '模式 B · AI 语义红线' : '模式 A · 确定性关键词' }}
                 </span>
                 <span class="tag-pill" :class="cRule.severity">
                   {{ SEVERITY_LABEL[cRule.severity] || cRule.severity }}
@@ -790,7 +789,7 @@ onMounted(() => {
       <!-- 下半区：15 条确定性红线规则按 category 分组独立开关 -->
       <div class="cra-card">
         <div class="sec-hd">
-          <h2>🎚️ 15 条确定性红线规则独立启停开关（按业务类别分组）</h2>
+          <h2>15 条确定性红线规则独立启停开关（按业务类别分组）</h2>
           <span class="enabled-counter-badge">
             当前启用 {{ enabledRulesCount }} / {{ totalRulesCount }} 条
           </span>
@@ -838,7 +837,7 @@ onMounted(() => {
 
         <div class="rules-footer-bar">
           <span>
-            📊 底部汇总：<b>当前启用 {{ enabledRulesCount }}/{{ totalRulesCount }} 条内置规则</b>
+            底部汇总：<b>当前启用 {{ enabledRulesCount }}/{{ totalRulesCount }} 条内置规则</b>
             · <b>自定义规则 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条</b>
             <template v-if="form.disabled_rule_ids.length > 0">
               （已停用规则 ID：<code>{{ form.disabled_rule_ids.join(', ') }}</code>）
@@ -851,7 +850,7 @@ onMounted(() => {
             :loading="saving"
             @click="handleSaveConfig"
           >
-            💾 保存红线配置
+            保存红线配置
           </el-button>
         </div>
       </div>
@@ -859,18 +858,18 @@ onMounted(() => {
       <!-- T48 新增/编辑自定义红线规则弹窗 -->
       <el-dialog
         v-model="dialogVisible"
-        :title="editingIndex === null ? '➕ 新增部门自定义红线规则' : '✎ 编辑部门自定义红线规则'"
+        :title="editingIndex === null ? '新增部门自定义红线规则' : '编辑部门自定义红线规则'"
         width="580px"
       >
         <div class="party-form">
           <div class="field-item">
             <label class="field-label">1. 规则执行模式</label>
             <div class="field-desc">
-              模式 A 在确定性规则引擎执行（0 Token 毫秒级）；模式 B 动态注入大模型语义审查并强制做 90% 原文逐字溯源校验
+              模式 A 在确定性规则引擎执行；模式 B 动态注入大模型语义审查并强制做原文逐字溯源校验
             </div>
             <el-radio-group v-model="draftRule.mode">
-              <el-radio-button value="keyword">⚡ 模式 A：确定性关键词 / 必备项</el-radio-button>
-              <el-radio-button value="nl">🧠 模式 B：AI 自然语言语义红线</el-radio-button>
+              <el-radio-button value="keyword">模式 A：确定性关键词 / 必备项</el-radio-button>
+              <el-radio-button value="nl">模式 B：AI 自然语言语义红线</el-radio-button>
             </el-radio-group>
           </div>
 
@@ -882,9 +881,9 @@ onMounted(() => {
                 placeholder="例如：严禁单方无限期免责 / 必备源代码交付条款"
               />
               <el-select v-model="draftRule.severity" style="width: 150px">
-                <el-option label="高危红线 (high)" value="high" />
-                <el-option label="中危风险 (medium)" value="medium" />
-                <el-option label="低危完备 (low)" value="low" />
+                <el-option label="高危红线" value="high" />
+                <el-option label="中危风险" value="medium" />
+                <el-option label="低危完备" value="low" />
               </el-select>
             </div>
           </div>
@@ -911,7 +910,7 @@ onMounted(() => {
           <!-- 模式 B 专属配置 -->
           <template v-else>
             <div class="field-item">
-              <label class="field-label">3. 自然语言审查指令（1~2 句人话描述，受定界符沙盒保护）</label>
+              <label class="field-label">3. 自然语言审查指令（1~2 句人话描述）</label>
               <div class="field-desc">
                 直接用大白话告诉 AI 法务需要拦截什么风险，系统会自动定位合同原句并校验
               </div>
@@ -1257,9 +1256,9 @@ onMounted(() => {
 }
 
 .cr-mode-badge.nl {
-  background: #faf5ff;
-  color: #6d28d9;
-  border: 1px solid #ddd6ff;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1px solid #bfdbfe;
 }
 
 .cr-name {
@@ -1294,8 +1293,8 @@ onMounted(() => {
 }
 
 .cr-inst-text {
-  color: #4c1d95;
-  background: #f3e8ff;
+  color: #1e40af;
+  background: #eff6ff;
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 12px;

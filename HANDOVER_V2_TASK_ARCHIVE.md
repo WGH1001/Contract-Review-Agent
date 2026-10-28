@@ -1,4 +1,4 @@
-# HANDOVER_V2 · 任务卡归档（T52~T58）
+# HANDOVER_V2 · 任务卡归档（T52~T59）
 
 > 本文件只存已落地任务卡的核心信息与验收结论，详细原始规格见 Git 历史。
 
@@ -99,3 +99,14 @@
   - `ReviewDetailView.vue` 新增合同切换下拉
   - `tests/test_t58_tool_budget.py`
 - 验收：348 项 pytest 全绿，前端 build 零错误
+
+## T59 · 生产态 UI 收口与界面降噪
+
+- 版本：v2.0.27，2026-10-28
+- 状态：已落地
+- 目标：从“演示感”收口为“企业交付感”——清理全项目前端 AI 表情符号与内部英文括号注解、收拢侧栏审计日志/改密入口至右上角用户菜单、修复 1366px/1920px 表格操作列与长文本溢出、统一克制蓝色主视觉（保留高/中/低风险三色语义）、支持 `SEED_DEMO_DATA=0` 零演示任务生产初始化。
+- 关键改动：
+  - `frontend/src/App.vue` 侧栏换用 Element Plus 矢量图标、移除平铺审计日志与修改密码项、右上角下拉新增管理员审计日志入口、角色标签降噪
+  - `frontend/src/views/*.vue` 与 `frontend/src/components/*.vue` 全量清零 emoji 符号、去除菜单/状态/表头后多余英文括号与内部代号、紫色按钮收拢为主色蓝、表格操作列单行横排与法条正文两行截断 + tooltip
+  - `backend/database.py` 与 `.env.example` 新增 `SEED_DEMO_DATA` 开关支持生产环境跳过演示合同灌入
+- 验收：348 项 pytest 全绿，前端 `vue-tsc --noEmit && vite build` 零错误，`frontend/src` emoji 扫描 0 残留

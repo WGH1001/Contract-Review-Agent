@@ -1,6 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  ChatDotRound,
+  Collection,
+  Compass,
+  Document,
+  FolderOpened,
+  House,
+  Key,
+  List,
+  OfficeBuilding,
+  Search,
+  Setting,
+  Switch,
+  User,
+} from '@element-plus/icons-vue'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 
@@ -63,6 +78,10 @@ function handleTenantCommand(tid: number): void {
 }
 
 function handleUserCommand(cmd: string): void {
+  if (cmd === 'audit') {
+    router.push('/audit')
+    return
+  }
   if (cmd === 'change-password') {
     router.push('/change-password')
     return
@@ -93,12 +112,14 @@ onMounted(() => {
   <!-- 登录页全屏渲染 -->
   <router-view v-if="isLoginPage" />
 
-  <!-- 主应用框架：白底顶栏 + Navy 深色左侧 9 模块导航栏 + 主内容区 -->
+  <!-- 主应用框架：白底顶栏 + Navy 深色左侧导航栏 + 主内容区 -->
   <div v-else class="app-shell" :class="{ 'is-embed': isEmbedMode }">
     <header class="app-header">
       <div class="brand-area" @click="router.push('/dashboard')">
-        <span class="brand-logo">⚖️</span>
-        <span class="brand-title">合同风险审查 Agent</span>
+        <span class="brand-logo">
+          <el-icon><Document /></el-icon>
+        </span>
+        <span class="brand-title">合同风险审查系统</span>
         <span class="env-badge">{{ appStore.envBadge }}</span>
       </div>
 
@@ -107,7 +128,7 @@ onMounted(() => {
       <!-- 多租户部门切换下拉 -->
       <el-dropdown trigger="click" @command="handleTenantCommand">
         <div class="tenant-dropdown-trigger" title="切换部门租户（数据与红线配置隔离）">
-          <span class="tenant-icon">🏢</span>
+          <el-icon class="trigger-icon"><OfficeBuilding /></el-icon>
           <span class="tenant-text">当前部门：<b>{{ authStore.tenantName }}</b></span>
           <span class="caret">▾</span>
         </div>
@@ -125,10 +146,10 @@ onMounted(() => {
         </template>
       </el-dropdown>
 
-      <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单） -->
+      <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单；T59：审计日志与修改密码统一收纳至此） -->
       <el-dropdown v-if="!isEmbedMode" trigger="click" @command="handleUserCommand">
         <div class="user-dropdown-trigger">
-          <span class="role-icon">{{ authStore.isAdmin ? '🛡️' : '🧑‍💼' }}</span>
+          <el-icon class="trigger-icon"><User /></el-icon>
           <span class="user-name">{{ authStore.user?.display_name || authStore.user?.username }}</span>
           <span class="role-tag" :class="authStore.isAdmin ? 'admin' : 'spec'">
             {{ authStore.isAdmin ? '管理员' : '法务专员' }}
@@ -138,17 +159,24 @@ onMounted(() => {
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item disabled>
-              账号：{{ authStore.user?.username }}（{{ authStore.tenantCode }}）
+              账号：{{ authStore.user?.username }}
             </el-dropdown-item>
-            <el-dropdown-item divided command="change-password">🔑 修改密码</el-dropdown-item>
-            <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+            <el-dropdown-item v-if="authStore.isAdmin" divided command="audit">
+              <el-icon><Search /></el-icon>
+              <span>审计日志</span>
+            </el-dropdown-item>
+            <el-dropdown-item :divided="!authStore.isAdmin" command="change-password">
+              <el-icon><Key /></el-icon>
+              <span>修改密码</span>
+            </el-dropdown-item>
+            <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
     </header>
 
     <div class="app-body">
-      <!-- 深色侧栏（9 模块导航 + T49 知识库热管理 + T47 修改密码入口；T50 embed 模式下收起） -->
+      <!-- 深色侧栏（业务模块导航；T50 embed 模式下收起；T59 移除平铺审计日志与修改密码） -->
       <aside v-if="!isEmbedMode" class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
@@ -160,50 +188,53 @@ onMounted(() => {
         >
           <div class="menu-group-label">核心审查工作流</div>
           <el-menu-item index="/dashboard">
-            <span>🏠 工作台大盘</span>
+            <el-icon><House /></el-icon>
+            <span>工作台大盘</span>
           </el-menu-item>
           <el-menu-item index="/tasks">
-            <span>📋 审查任务中心</span>
+            <el-icon><List /></el-icon>
+            <span>审查任务中心</span>
           </el-menu-item>
           <el-menu-item :index="currentDetailMenuPath">
-            <span>🔍 审查详情与批注</span>
+            <el-icon><Document /></el-icon>
+            <span>审查详情与批注</span>
           </el-menu-item>
           <el-menu-item index="/diff">
-            <span>⚖️ 双版本比对</span>
+            <el-icon><Switch /></el-icon>
+            <span>双版本比对</span>
           </el-menu-item>
           <el-menu-item index="/qa">
-            <span>💬 法务问答 (ReAct)</span>
+            <el-icon><ChatDotRound /></el-icon>
+            <span>法务问答</span>
           </el-menu-item>
 
           <div class="menu-group-label">配置与交付资产</div>
           <el-menu-item index="/rules">
-            <span>🛠 红线规则配置</span>
+            <el-icon><Setting /></el-icon>
+            <span>红线规则配置</span>
           </el-menu-item>
           <el-menu-item v-if="authStore.isAdmin" index="/knowledge">
-            <span>📚 知识库</span>
+            <el-icon><Collection /></el-icon>
+            <span>知识库</span>
           </el-menu-item>
           <el-menu-item index="/reports">
-            <span>📑 报告中心</span>
+            <el-icon><FolderOpened /></el-icon>
+            <span>报告中心</span>
           </el-menu-item>
 
-          <div class="menu-group-label">架构与合规治理</div>
-          <!-- T54：能力路线图菜单项按运行期开关 show_roadmap 动态显隐 -->
-          <el-menu-item v-if="appStore.uiFlags.show_roadmap" index="/roadmap">
-            <span>🚀 能力路线与架构</span>
-          </el-menu-item>
-          <el-menu-item v-if="authStore.isAdmin" index="/audit">
-            <span>🧾 审计日志 (Admin)</span>
-          </el-menu-item>
-          <el-menu-item index="/change-password">
-            <span>🔑 修改密码</span>
-          </el-menu-item>
+          <template v-if="appStore.uiFlags.show_roadmap">
+            <div class="menu-group-label">架构与合规治理</div>
+            <el-menu-item index="/roadmap">
+              <el-icon><Compass /></el-icon>
+              <span>能力路线与架构</span>
+            </el-menu-item>
+          </template>
         </el-menu>
 
         <div class="sidebar-footer">
-          <div><b>内核基线：</b>321+ passed 全绿</div>
-          <div><b>双路 RAG：</b>民法典 65 条 + 动态模板</div>
-          <div><b>Redline：</b>Word OOXML / PDF 高亮 / 扫描件夹心层</div>
-          <div><b>存储底座：</b>PostgreSQL 16 + Redis</div>
+          <div><b>审查引擎：</b>规则与语义双模协同</div>
+          <div><b>知识底座：</b>法规库与标准合同模板</div>
+          <div><b>批注导出：</b>Word / PDF / 扫描件回写</div>
         </div>
       </aside>
 
@@ -274,7 +305,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 17px;
+  font-size: 16px;
   color: #fff;
 }
 
@@ -287,10 +318,10 @@ onMounted(() => {
 
 .env-badge {
   font-size: 11.5px;
-  font-weight: 700;
-  background: var(--blue-soft);
-  color: var(--blue);
-  border: 1px solid #bfdbfe;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
   padding: 2px 10px;
   border-radius: 99px;
 }
@@ -314,6 +345,11 @@ onMounted(() => {
   transition: all 0.15s;
 }
 
+.trigger-icon {
+  font-size: 14px;
+  color: #64748b;
+}
+
 .tenant-dropdown-trigger:hover,
 .user-dropdown-trigger:hover {
   border-color: var(--blue);
@@ -327,14 +363,15 @@ onMounted(() => {
 
 .role-tag {
   font-size: 11px;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: 99px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .role-tag.admin {
-  background: var(--red-soft);
-  color: var(--red);
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
 }
 
 .role-tag.spec {
@@ -384,6 +421,11 @@ onMounted(() => {
   margin-bottom: 4px;
   font-size: 13.5px;
   font-weight: 500;
+}
+
+:deep(.el-menu-item .el-icon) {
+  font-size: 16px;
+  margin-right: 8px;
 }
 
 :deep(.el-menu-item.is-active) {

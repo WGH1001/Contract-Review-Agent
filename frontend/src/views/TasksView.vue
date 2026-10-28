@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { UploadFilled } from '@element-plus/icons-vue'
 import type { UploadFile, UploadFiles } from 'element-plus'
 
 import { tasksApi } from '@/api'
@@ -64,13 +65,13 @@ const submitting = ref<boolean>(false)
 let pollTimer: number | null = null
 
 const STEP_LABELS: Record<string, { label: string; pct: number }> = {
-  PREPROCESS: { label: '① 公告噪音清洗', pct: 14 },
-  PARSE: { label: '② 文档解析提取', pct: 28 },
-  SPLIT: { label: '③ 条款结构切分', pct: 42 },
-  LLM_EXTRACT: { label: '④ 全局背景提取', pct: 57 },
-  RULE_CHECK: { label: '⑤ 红线规则审查', pct: 71 },
-  LLM_SEMANTIC: { label: '⑥ AI 语义深审', pct: 85 },
-  REPORT: { label: '⑦ 生成报告汇总', pct: 100 },
+  PREPROCESS: { label: '1. 公告噪音清洗', pct: 14 },
+  PARSE: { label: '2. 文档解析提取', pct: 28 },
+  SPLIT: { label: '3. 条款结构切分', pct: 42 },
+  LLM_EXTRACT: { label: '4. 全局背景提取', pct: 57 },
+  RULE_CHECK: { label: '5. 红线规则审查', pct: 71 },
+  LLM_SEMANTIC: { label: '6. AI 语义深审', pct: 85 },
+  REPORT: { label: '7. 生成报告汇总', pct: 100 },
 }
 
 const hasActiveTasks = computed<boolean>(() => {
@@ -101,30 +102,30 @@ function getStatusTagType(status: TaskStatus): 'info' | 'primary' | 'success' | 
 
 function getStatusText(status: TaskStatus): string {
   const map: Record<string, string> = {
-    pending: '排队中 (pending)',
-    running: '审查中 (running)',
-    confirming: '待确认 (confirming)',
-    done: '已完成 (done)',
-    failed: '失败 (failed)',
+    pending: '排队中',
+    running: '审查中',
+    confirming: '待确认',
+    done: '已完成',
+    failed: '失败',
   }
   return map[status] || status
 }
 
 function getStepDisplay(task: TaskOut): { text: string; progress: number } {
   if (task.status === 'done') {
-    return { text: '✓ 全部节点完成 (REPORT)', progress: 100 }
+    return { text: '全部节点完成', progress: 100 }
   }
   if (task.status === 'failed') {
     const stepCode = task.current_step || 'PARSE'
     const stepName = STEP_LABELS[stepCode]?.label || stepCode
-    return { text: `✕ 中断于 ${stepName}`, progress: STEP_LABELS[stepCode]?.pct || 20 }
+    return { text: `中断于 ${stepName}`, progress: STEP_LABELS[stepCode]?.pct || 20 }
   }
   if (task.status === 'pending') {
-    return { text: '⏳ 队列等待调度…', progress: 8 }
+    return { text: '队列等待调度…', progress: 8 }
   }
   const code = task.current_step || 'PARSE'
   const info = STEP_LABELS[code] || { label: code, pct: 35 }
-  return { text: `⚡ ${info.label}`, progress: info.pct }
+  return { text: info.label, progress: info.pct }
 }
 
 function formatIsoTime(iso?: string | null): string {
@@ -208,9 +209,6 @@ function handleRowClick(row: TaskOut): void {
 
 // ── T30 失败任务重试 / 删除记录 ──────────────────────────────────
 
-/** 重新扫描：failed 任务重置 pending 重新入队。
- * T29 后 parser 对扫描件 PDF 自动 OCR，重试即自动走 OCR 兜底，
- * 无需显式开关。 */
 async function handleRetry(row: TaskOut): Promise<void> {
   retryLoadingId.value = row.id
   try {
@@ -227,7 +225,6 @@ async function handleRetry(row: TaskOut): Promise<void> {
   }
 }
 
-/** 删除任务记录（仅终态可删）：二次确认后删除并刷新列表。 */
 async function handleDeleteTask(row: TaskOut): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -238,7 +235,7 @@ async function handleDeleteTask(row: TaskOut): Promise<void> {
       { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
     )
   } catch {
-    return // 用户取消
+    return
   }
   try {
     const res = await tasksApi.remove(row.id)
@@ -256,7 +253,6 @@ async function handleDeleteTask(row: TaskOut): Promise<void> {
   }
 }
 
-// 上传文件变更与扩展名拦截校验（允许 .docx / .pdf / .txt / .md / .png / .jpg / .jpeg）
 function handleFileChange(uploadFile: UploadFile, uploadFiles: UploadFiles): void {
   const name = uploadFile.name || ''
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : ''
@@ -296,8 +292,6 @@ async function submitNewTasks(): Promise<void> {
   }
   formData.append('mode', uploadMode.value)
   formData.append('tenant_id', String(authStore.tenantId))
-  // creator_id 由后端从 Bearer token 解析（creator_id 是 users.id 外键，
-  // 前端曾错传 tenant_id 导致 FK 约束失败，故不再上传该字段）
 
   submitting.value = true
   try {
@@ -344,15 +338,15 @@ onUnmounted(() => {
     <!-- 顶部标题栏 -->
     <div class="page-hd">
       <div>
-        <h1>📋 审查任务中心</h1>
+        <h1>审查任务中心</h1>
         <div class="sub">
-          异步线程池队列调度（TaskWorker）· 在途任务每 3 秒自动刷新进度 · 点击任意任务行进入左右分屏审查详情
+          异步任务队列自动调度 · 在途任务实时刷新进度 · 点击任务行进入审查详情
         </div>
       </div>
 
       <div class="hd-btns">
         <span v-if="hasActiveTasks" class="polling-indicator">
-          <span class="pulse-dot"></span> 队列活跃任务自动同步中 (3s)
+          <span class="pulse-dot"></span> 队列活跃任务自动同步中
         </span>
         <el-button type="primary" size="default" @click="openCreateDialog">
           ＋ 新建审查任务
@@ -371,21 +365,21 @@ onUnmounted(() => {
         v-model="statusFilter"
         placeholder="全部任务状态"
         clearable
-        style="width: 165px"
+        style="width: 150px"
         @change="handleSearch"
       >
         <el-option label="全部状态" value="" />
-        <el-option label="排队中 (pending)" value="pending" />
-        <el-option label="审查中 (running)" value="running" />
-        <el-option label="已完成 (done)" value="done" />
-        <el-option label="失败 (failed)" value="failed" />
+        <el-option label="排队中" value="pending" />
+        <el-option label="审查中" value="running" />
+        <el-option label="已完成" value="done" />
+        <el-option label="失败" value="failed" />
       </el-select>
 
       <el-select
         v-model="formatFilter"
         placeholder="全部文档格式"
         clearable
-        style="width: 175px"
+        style="width: 165px"
       >
         <el-option label="全部文档格式" value="" />
         <el-option label="Word 合同 (.docx)" value="docx" />
@@ -396,15 +390,15 @@ onUnmounted(() => {
 
       <el-input
         v-model="keyword"
-        placeholder="🔍 搜索任务标题或合同文件名（按回车搜索）…"
+        placeholder="搜索任务标题或合同文件名（按回车搜索）…"
         clearable
-        style="flex: 1; min-width: 220px"
+        style="flex: 1; min-width: 200px"
         @keyup.enter="handleSearch"
         @clear="handleSearch"
       />
 
       <el-button type="primary" plain @click="handleSearch">搜索</el-button>
-      <el-button :loading="loading" @click="fetchTasks()">🔄 刷新列表</el-button>
+      <el-button :loading="loading" @click="fetchTasks()">刷新列表</el-button>
     </div>
 
     <!-- 任务台账表格 -->
@@ -422,12 +416,12 @@ onUnmounted(() => {
           <template #default="{ row }">
             <div class="expand-detail-box">
               <div v-if="row.status === 'failed'" class="error-banner">
-                <b>⚠️ 审查异常中断原因（error_msg）：</b>
+                <b>审查异常中断原因：</b>
                 <span>{{ row.error_msg || '未知解析或执行错误，请检查合同文件是否损坏或为纯图片扫描件' }}</span>
               </div>
               <div class="meta-line">
                 <span><b>原始文件名：</b>{{ row.file_name }}</span>
-                <span><b>服务端存储路径：</b><code>{{ row.file_path }}</code></span>
+                <span><b>存储路径：</b><code>{{ row.file_path }}</code></span>
                 <span><b>文档规模：</b>{{ row.pages || '-' }} 页 / {{ row.chars || '-' }} 字符</span>
               </div>
             </div>
@@ -440,35 +434,35 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="任务名称 / 文件名" min-width="240">
+        <el-table-column label="任务名称 / 文件名" min-width="230">
           <template #default="{ row }">
             <div class="task-title-cell">
-              <span class="main-title">{{ row.title }}</span>
-              <span class="sub-filename">
+              <span class="main-title" :title="row.title">{{ row.title }}</span>
+              <span class="sub-filename" :title="row.file_name">
                 <span class="fmt-badge" :class="getFileFormatBadge(row.file_name).cls">
                   {{ getFileFormatBadge(row.file_name).label }}
                 </span>
-                {{ row.file_name }}
+                <span class="filename-text">{{ row.file_name }}</span>
               </span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="模式" width="125">
+        <el-table-column label="模式" width="120">
           <template #default="{ row }">
             <span class="mode-tag" :class="row.mode">
-              {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则 (秒级)' }}
+              {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则' }}
             </span>
           </template>
         </el-table-column>
 
-        <el-table-column label="所属部门" width="100">
+        <el-table-column label="所属部门" width="95">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="140">
+        <el-table-column label="状态" width="95">
           <template #default="{ row }">
             <el-tag :type="getStatusTagType(row.status)" size="small" effect="light">
               {{ getStatusText(row.status) }}
@@ -476,7 +470,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="当前节点与进度" min-width="195">
+        <el-table-column label="当前节点与进度" min-width="175">
           <template #default="{ row }">
             <div class="step-progress-cell">
               <div class="step-text">{{ getStepDisplay(row).text }}</div>
@@ -490,7 +484,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="风险 (高/中/低)" width="165">
+        <el-table-column label="风险分布" width="160">
           <template #default="{ row }">
             <div v-if="row.status === 'done'" class="risk-pills">
               <span class="tag-pill high">{{ row.high_count }}高</span>
@@ -501,7 +495,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="成本 / 耗时" width="135">
+        <el-table-column label="成本 / 耗时" width="125">
           <template #default="{ row }">
             <div class="mono-meta">
               <div>¥{{ Number(row.cost || 0).toFixed(4) }}</div>
@@ -512,19 +506,18 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="创建时间" width="115">
+        <el-table-column label="创建时间" width="110">
           <template #default="{ row }">
             <span class="time-cell">{{ formatIsoTime(row.created_at) }}</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="168" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <div class="op-cell">
               <el-button size="small" type="primary" link @click.stop="handleRowClick(row)">
-                详情 →
+                详情
               </el-button>
-              <!-- T30：failed 行显示重新扫描（parser 自动 OCR 兜底） -->
               <el-button
                 v-if="row.status === 'failed'"
                 size="small"
@@ -533,9 +526,8 @@ onUnmounted(() => {
                 :loading="retryLoadingId === row.id"
                 @click.stop="handleRetry(row)"
               >
-                🔄 重新扫描
+                重新扫描
               </el-button>
-              <!-- T30：终态行（done/failed）显示删除记录 -->
               <el-button
                 v-if="row.status === 'done' || row.status === 'failed'"
                 size="small"
@@ -543,7 +535,7 @@ onUnmounted(() => {
                 link
                 @click.stop="handleDeleteTask(row)"
               >
-                🗑️ 删除
+                删除
               </el-button>
             </div>
           </template>
@@ -566,14 +558,14 @@ onUnmounted(() => {
     <!-- 新建审查任务弹窗 -->
     <el-dialog
       v-model="createDialogVisible"
-      title="＋ 新建合同风险审查任务"
-      width="540px"
+      title="新建合同风险审查任务"
+      width="560px"
       destroy-on-close
     >
       <div class="dialog-body">
         <div class="field-block">
           <div class="field-label">
-            1. 上传待审合同文件（支持 .docx / 文本与扫描件 .pdf / .txt / .md / 合同图片 .png·.jpg）
+            1. 上传待审合同文件（支持 .docx / .pdf / .txt / .md / .png / .jpg）
           </div>
           <el-upload
             drag
@@ -585,12 +577,12 @@ onUnmounted(() => {
             :on-remove="handleFileRemove"
           >
             <div class="upload-inner">
-              <div class="upload-icon">📄</div>
+              <el-icon class="upload-icon"><UploadFilled /></el-icon>
               <div class="upload-title">
-                将 .docx / .pdf / .txt / .md / .png / .jpg 合同拖到此处，或 <em>点击选择文件</em>
+                将合同文件拖到此处，或 <em>点击选择文件</em>
               </div>
               <div class="upload-tip">
-                内置扫描件 PDF 与拍照图片离线 OCR 识别 (T29/T46) · 自动剥离公告头尾噪音 (T14) · 支持批量并发入队
+                支持扫描件 PDF 与图片离线 OCR 识别 · 自动剥离公告头尾噪音 · 支持批量并发入队
               </div>
             </div>
           </el-upload>
@@ -600,16 +592,16 @@ onUnmounted(() => {
           <div class="field-label">2. 选择审查引擎模式</div>
           <el-radio-group v-model="uploadMode" class="mode-radio-group">
             <el-radio value="rules" border>
-              <b>⚡ 纯规则引擎模式 (rules)</b> — 15 条确定性红线，0 Token 消耗，秒级出报告
+              <b>纯规则引擎模式</b> — 确定性红线规则校验，零模型调用，秒级生成报告
             </el-radio>
             <el-radio value="llm" border>
-              <b>🧠 规则 + GLM 深度语义审查 (llm)</b> — 含跨条款关联推理与原文逐字溯源（约数十秒）
+              <b>规则 + AI 深度语义审查</b> — 含跨条款关联推理与原文逐字溯源（约数十秒）
             </el-radio>
           </el-radio-group>
         </div>
 
         <div class="tenant-notice">
-          🏢 任务将归属至当前部门：<b>{{ authStore.tenantName }}（{{ authStore.tenantCode }}）</b>，自动应用该部门专属红线阈值与误报抑制记忆。
+          任务将归属至当前部门：<b>{{ authStore.tenantName }}</b>，自动应用该部门专属红线阈值与误报抑制记忆。
         </div>
       </div>
 
@@ -711,20 +703,31 @@ onUnmounted(() => {
 .task-title-cell {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .main-title {
   font-weight: 700;
   color: var(--navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sub-filename {
   font-size: 11.5px;
   color: var(--mut);
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   margin-top: 2px;
+  min-width: 0;
+}
+
+.filename-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fmt-badge {
@@ -734,6 +737,7 @@ onUnmounted(() => {
   border-radius: 4px;
   font-family: Consolas, monospace;
   line-height: 1.5;
+  flex-shrink: 0;
 }
 
 .fmt-badge.fmt-docx {
@@ -762,16 +766,17 @@ onUnmounted(() => {
   padding: 2px 9px;
   border-radius: 99px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .mode-tag.llm {
-  background: var(--purple-soft);
-  color: var(--purple);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .mode-tag.rules {
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .step-progress-cell {
@@ -789,6 +794,7 @@ onUnmounted(() => {
 .risk-pills {
   display: flex;
   gap: 4px;
+  flex-wrap: nowrap;
 }
 
 .muted-dash {
@@ -810,14 +816,17 @@ onUnmounted(() => {
   font-family: Consolas, monospace;
   font-size: 12px;
   color: var(--txt-sec);
+  white-space: nowrap;
 }
 
-/* T30 操作列：按钮纵向排布避免溢出 */
+/* T59 操作列：单行横向紧凑排布，消除纵向挤压与溢出 */
 .op-cell {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .op-cell .el-button + .el-button {
   margin-left: 0;
@@ -848,6 +857,7 @@ onUnmounted(() => {
 
 .upload-icon {
   font-size: 32px;
+  color: var(--blue);
   margin-bottom: 6px;
 }
 
@@ -879,6 +889,8 @@ onUnmounted(() => {
   margin-right: 0;
   height: auto;
   padding: 10px 14px;
+  white-space: normal;
+  line-height: 1.5;
 }
 
 .tenant-notice {

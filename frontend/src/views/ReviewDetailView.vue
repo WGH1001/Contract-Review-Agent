@@ -190,7 +190,7 @@ function handleSelectClause(clauseNo: string | null): void {
   }
 }
 
-// 点击风险卡片上的「💬 追问此条款」：自动打开抽屉并发送针对该条款的法务问题
+// 点击风险卡片上的「追问此条款」：自动打开抽屉并发送针对该条款的法务问题
 async function handleAskClause(payload: {
   clauseNo: string
   ruleName: string
@@ -202,7 +202,7 @@ async function handleAskClause(payload: {
   qaDrawerRef.value?.handleSendQuestion(q)
 }
 
-// T55 点击风险卡片上的「✨ 生成修订条文」：组装 clause_text + our_side 调 /api/qa/rewrite-clause
+// T55 点击风险卡片上的「生成修订条文」：组装 clause_text + our_side 调 /api/qa/rewrite-clause
 async function handleRewriteClause(payload: {
   clause_no: string
   rule_name: string
@@ -426,10 +426,10 @@ onMounted(() => {
               {{ getStatusLabel(task.status) }}
             </el-tag>
             <span class="mode-pill" :class="task.mode">
-              {{ task.mode === 'llm' ? '🧠 规则 + GLM 语义双引擎' : '⚡ 纯确定性规则引擎' }}
+              {{ task.mode === 'llm' ? '规则 + AI 语义双引擎' : '纯确定性规则引擎' }}
             </span>
             <span v-if="task.contract_type" class="type-pill">
-              📂 {{ task.contract_type }}
+              {{ task.contract_type }}
             </span>
           </div>
 
@@ -443,7 +443,7 @@ onMounted(() => {
           </div>
 
           <div class="switch-contract-bar">
-            <span class="switch-label">📄 切换合同：</span>
+            <span class="switch-label">切换合同：</span>
             <el-select
               :model-value="task.id"
               class="switch-select"
@@ -463,8 +463,7 @@ onMounted(() => {
                     #{{ item.id }} {{ item.title || item.file_name }}
                   </span>
                   <span class="switch-option-meta">
-                    {{ item.contract_type || '未分类' }} ·
-                    {{ item.high_count }}高/{{ item.medium_count }}中/{{ item.low_count }}低 ·
+                    {{ item.contract_type ? `${item.contract_type} · ` : '' }}{{ item.high_count }}高/{{ item.medium_count }}中/{{ item.low_count }}低 ·
                     {{ formatTaskTime(item.created_at) }}
                   </span>
                 </div>
@@ -479,7 +478,7 @@ onMounted(() => {
             :disabled="isRunningOrPending"
             @click="handleExportDocx"
           >
-            ⬇ 审查报告 docx
+            审查报告 docx
           </el-button>
           <el-button
             type="primary"
@@ -488,14 +487,14 @@ onMounted(() => {
             :disabled="isRunningOrPending"
             @click="handleExportRedline"
           >
-            📝 Redline 批注副本
+            Redline 批注副本
           </el-button>
           <el-button
             :loading="downloadingCsv"
             :disabled="isRunningOrPending"
             @click="handleExportCsv"
           >
-            ⬇ CSV 明细
+            CSV 明细
           </el-button>
           <el-button
             type="warning"
@@ -503,16 +502,16 @@ onMounted(() => {
             :disabled="isRunningOrPending"
             @click="router.push({ path: '/diff', query: { base_task_id: String(task.id) } })"
           >
-            ⚖️ 比对修订稿
+            比对修订稿
           </el-button>
 
-          <!-- ★ E1 右上常驻主按钮：针对本合同追问 AI 法务 -->
+          <!-- E1 右上常驻主按钮：针对本合同追问 AI 法务 -->
           <el-button
-            color="#7c3aed"
+            type="primary"
             class="qa-cta-btn"
             @click="qaDrawerVisible = true"
           >
-            🤖 针对本合同追问 AI 法务
+            针对本合同追问法务
           </el-button>
         </div>
       </div>
@@ -532,21 +531,21 @@ onMounted(() => {
       <!-- T30 失败任务补救操作条 -->
       <div v-if="task.status === 'failed'" class="cra-card failed-action-bar">
         <span class="failed-hint">
-          💡 该记录审查中断。可开启 <b>OCR 重新扫描</b>（扫描件/图片型 PDF 将自动逐页识别并缓存），
+          该记录审查中断。可开启 <b>OCR 重新扫描</b>（扫描件/图片型 PDF 将自动逐页识别并缓存），
           或删除记录后重新上传。
         </span>
         <div class="failed-actions">
           <el-button type="warning" :loading="retrying" @click="handleRetryFromDetail">
-            🔄 开启 OCR 重新扫描
+            开启 OCR 重新扫描
           </el-button>
-          <el-button type="danger" plain @click="handleDeleteFromDetail">🗑️ 删除记录</el-button>
+          <el-button type="danger" plain @click="handleDeleteFromDetail">删除记录</el-button>
         </div>
       </div>
 
       <!-- 审查进行中引导骨架区（done 前展示） -->
       <div v-if="isRunningOrPending" class="cra-card running-guide-card">
         <div class="guide-hd">
-          ⏳ <b>审查进行中，完成后此处将实时展示合同原文 Redline 批注气泡与风险明细…</b>
+          <b>审查进行中，完成后此处将实时展示合同原文批注气泡与风险明细…</b>
         </div>
         <el-skeleton :rows="6" animated />
       </div>
@@ -576,7 +575,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- ★ E1 右侧滑出式问答抽屉 -->
+      <!-- E1 右侧滑出式问答抽屉 -->
       <QaDrawer
         ref="qaDrawerRef"
         v-model:visible="qaDrawerVisible"
@@ -584,20 +583,20 @@ onMounted(() => {
         :contract-title="task.title || task.file_name"
       />
 
-      <!-- ★ T55 AI 一键重写示范条款红绿对照弹窗 -->
+      <!-- T55 AI 一键重写示范条款红绿对照弹窗 -->
       <el-dialog
         v-model="rewriteDialogVisible"
-        title="✨ AI 示范修订条文（红绿对照）"
+        title="AI 示范修订条文（红绿对照）"
         width="680px"
         :close-on-click-modal="!rewritingLoading"
       >
         <div class="rewrite-meta-bar">
-          <span class="rewrite-pill">📍 {{ rewriteClauseNo || '目标条款' }}</span>
+          <span class="rewrite-pill">{{ rewriteClauseNo || '目标条款' }}</span>
           <span class="rewrite-rule-name">{{ rewriteRuleName }}</span>
         </div>
 
         <div v-if="rewritingLoading" class="rewrite-loading-box">
-          <div class="rewrite-loading-tip">⏳ 生成中，约 10~20 秒，请稍候…</div>
+          <div class="rewrite-loading-tip">生成中，约 10~20 秒，请稍候…</div>
           <el-skeleton :rows="4" animated />
         </div>
 
@@ -613,7 +612,7 @@ onMounted(() => {
           </div>
 
           <div v-if="rewriteExplanation" class="rewrite-explanation">
-            💡 <b>修订说明：</b>{{ rewriteExplanation }}
+            <b>修订说明：</b>{{ rewriteExplanation }}
           </div>
         </div>
 
@@ -627,7 +626,7 @@ onMounted(() => {
             :disabled="rewritingLoading || !rewriteResultText"
             @click="handleCopyRewrittenClause"
           >
-            {{ rewritingLoading ? '生成中，约 10~20 秒' : '📋 一键复制修订条文' }}
+            {{ rewritingLoading ? '生成中，约 10~20 秒' : '一键复制修订条文' }}
           </el-button>
         </template>
       </el-dialog>
@@ -661,13 +660,13 @@ onMounted(() => {
 }
 
 .mode-pill.llm {
-  background: var(--purple-soft);
-  color: var(--purple);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .mode-pill.rules {
-  background: var(--blue-soft);
-  color: var(--blue);
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .type-pill {
@@ -722,7 +721,7 @@ onMounted(() => {
 
 .qa-cta-btn {
   font-weight: 700;
-  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.28);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
 }
 
 .running-guide-card {

@@ -242,6 +242,11 @@ def seed_demo_data(session) -> dict:
             session.flush()
             counts['rule_configs'] += 1
 
+    # T59 生产零演示台账开关：SEED_DEMO_DATA=0 时仅保留基础租户/账号/规则配置，跳过预设演示任务与发现
+    raw_seed_demo = os.environ.get('SEED_DEMO_DATA', '').strip().lower()
+    if raw_seed_demo in ('0', 'false', 'no', 'off'):
+        return counts
+
     # 4. 幂等写入 ≥6 条 ReviewTask 演示台账及对应 ReviewFinding（源自 ground_truth 真实埋点）
     gt_items = _load_ground_truth_expected()
     # gt_items 索引速查：

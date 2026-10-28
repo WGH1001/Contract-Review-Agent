@@ -93,7 +93,7 @@ const normalizedClauses = computed<ClauseBlock[]>(() => {
       info.quotes.length > 0
         ? info.quotes.map((q) => `「${q}」`).join(' ； ')
         : cno === '全篇'
-          ? '（全篇缺失类风险审查项：全文未检索到该必备保护条款约定，按 T17 Redline 规范自动挂载于文档首段全局批注）'
+          ? '（全篇缺失类风险审查项：全文未检索到该必备保护条款约定，将挂载于文档首段全局批注）'
           : '（该条款命中风险规则，详见下方批注气泡）'
     blocks.push({
       clause_no: cno,
@@ -196,19 +196,19 @@ defineExpose({
     <!-- 窗格头部：标题 + E4 Redline 原生批注气泡预览开关 -->
     <div class="pane-hd">
       <div class="pt">
-        <span>📖 合同原文与命中溯源</span>
+        <span>合同原文与命中溯源</span>
         <span v-if="selectedClauseNo" class="filter-pill" @click="emit('select-clause', null)">
           定位：{{ selectedClauseNo }} ✕
         </span>
       </div>
 
-      <label class="redline-toggle-wrap" title="开启后在命中 Quote 旁实时预览 Word OOXML 修订批注气泡">
+      <label class="redline-toggle-wrap" title="开启后在命中摘录旁实时预览批注气泡">
         <span
           class="tg"
           :class="{ on: showRedlineBubbles }"
           @click.prevent="showRedlineBubbles = !showRedlineBubbles"
         ></span>
-        <span class="toggle-text">👀 预览 Word Redline 原生批注气泡</span>
+        <span class="toggle-text">预览批注气泡</span>
       </label>
     </div>
 
@@ -218,7 +218,7 @@ defineExpose({
         v-model="searchKeyword"
         size="small"
         clearable
-        placeholder="🔍 检索条款编号或原文摘录关键字…"
+        placeholder="检索条款编号或原文摘录关键字…"
       />
     </div>
 
@@ -272,17 +272,16 @@ defineExpose({
           <div class="bubble-connector">↖ 指向原文批注锚点</div>
           <div class="rb-hd">
             <span class="rb-title">
-              💬
               <template v-if="clause.clause_no === '全篇'">[全篇] </template>
               【{{ SEVERITY_ZH[f.severity] || '高' }}风险 · {{ f.rule_name }}】
             </span>
             <span v-if="f.status === 'suppressed'" class="rb-status-tag supp">
-              🚫 已抑制误报
+              已抑制误报
             </span>
             <span v-else-if="f.status === 'confirmed'" class="rb-status-tag conf">
-              ✓ 已人工确认
+              已人工确认
             </span>
-            <span v-else class="rb-author">AI法务初审员 · w:id="{{ f.id }}"</span>
+            <span v-else class="rb-author">智能审查批注</span>
           </div>
 
           <div class="rb-body-line">

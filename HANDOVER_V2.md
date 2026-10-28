@@ -10,7 +10,7 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.26**
+- 版本：**v2.0.27**
 - 后端：**348 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
@@ -221,6 +221,7 @@ docker compose up -d --force-recreate app
 - T56 审计导出与批量 ZIP
 - T57 双版本比对与防暗改
 - T58 审查详情快速切换与深度工具预算
+- T59 生产态 UI 收口与界面降噪
 
 更早任务卡见 `HANDOVER_V2_ARCHIVE.md`。
 
@@ -299,6 +300,7 @@ docker compose up -d --force-recreate app
 | v2.0.24 | 2026-10-26 | 全格式上传（图片 OCR）+ ZIP 三格式多选 + 界面适配 |
 | v2.0.25 | 2026-10-26 | 双版本合同比对与防暗改引擎（T57） |
 | v2.0.26 | 2026-10-27 | 审查详情合同快速切换 + 深度档四工具预算（T58） |
+| v2.0.27 | 2026-10-28 | 生产态 UI 收口与界面降噪 + SEED_DEMO_DATA 开关（T59） |
 
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 
