@@ -8,6 +8,7 @@ import {
   Document,
   FolderOpened,
   House,
+  Hide,
   Key,
   List,
   OfficeBuilding,
@@ -15,6 +16,7 @@ import {
   Setting,
   Switch,
   User,
+  View,
 } from '@element-plus/icons-vue'
 import { modelConfigApi } from '@/api'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
@@ -146,6 +148,7 @@ const modelConfigTesting = ref(false)
 const modelConfigSaving = ref(false)
 const modelConfigDeleting = ref(false)
 const selectedPresetKey = ref('deepseek')
+const modelKeyVisible = ref(false)
 
 const modelConfigMeta = reactive({
   configured: false,
@@ -177,6 +180,7 @@ async function openModelConfigDialog(): Promise<void> {
   modelConfigDialogVisible.value = true
   modelConfigLoading.value = true
   modelConfigForm.api_key = ''
+  modelKeyVisible.value = false
   try {
     const data = await modelConfigApi.getMyConfig()
     modelConfigMeta.configured = data.configured
@@ -223,7 +227,14 @@ async function handleTestModelConfig(): Promise<void> {
       model_flagship: modelConfigForm.model_flagship || modelConfigForm.model_flash,
       supports_reasoning_effort: modelConfigForm.supports_reasoning_effort,
     })
-    ElMessage.success(`连接成功（${data.latency_ms}ms，模型：${data.model}）`)
+    const ext = data as unknown as { model_matched?: boolean; message?: string }
+    const tipText =
+      ext.message || `鉴权通过（${data.latency_ms}ms，模型：${data.model}）`
+    if (ext.model_matched === false) {
+      ElMessage.warning(tipText)
+    } else {
+      ElMessage.success(tipText)
+    }
   } catch (err: unknown) {
     const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
     ElMessage.error(
@@ -540,15 +551,27 @@ onMounted(() => {
         <el-form-item label="API Key" :required="!modelConfigMeta.has_api_key">
           <el-input
             v-model.trim="modelConfigForm.api_key"
-            type="password"
-            show-password
+            type="text"
+            :style="modelKeyVisible ? undefined : { WebkitTextSecurity: 'disc' }"
             :placeholder="
               modelConfigMeta.has_api_key
                 ? `已保存密钥（${modelConfigMeta.api_key_masked}），不修改请留空`
                 : '请输入对应平台的 API Key（加密存储，不落明文）'
             "
-            autocomplete="new-password"
-          />
+            autocomplete="off"
+            spellcheck="false"
+          >
+            <template #suffix>
+              <el-icon
+                class="key-visibility-toggle"
+                :title="modelKeyVisible ? '隐藏密钥' : '显示密钥'"
+                @click="modelKeyVisible = !modelKeyVisible"
+              >
+                <Hide v-if="modelKeyVisible" />
+                <View v-else />
+              </el-icon>
+            </template>
+          </el-input>
         </el-form-item>
 
         <el-form-item label="快速模型" required>
@@ -851,6 +874,18 @@ onMounted(() => {
   font-size: 12px;
   color: #909399;
 }
+
+/* API Key 明文切换眼睛（text + text-security 方案，规避浏览器保存密码弹窗） */
+.key-visibility-toggle {
+  cursor: pointer;
+  color: #a8abb2;
+  transition: color 0.2s;
+}
+
+.key-visibility-toggle:hover {
+  color: #409eff;
+}
+
 
 .model-config-notice {
   margin-top: 8px;

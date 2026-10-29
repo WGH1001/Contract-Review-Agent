@@ -10,7 +10,9 @@
 4. API Key 经 backend.utils.crypto 加密后落入 user_model_configs.api_key_cipher，
    GET/PUT 响应仅回显尾 4 位（****xxxx），解密失败按“未配置”回退绝不抛 500；
 5. 保存、删除、测试连接均写 audit_logs（action 取 model_config_save /
-   model_config_delete / model_config_test），detail 严禁包含 Key 明文或密文。
+   model_config_delete / model_config_test），detail 严禁包含 Key 明文或密文；
+6. /test 采用两段式极速探活：优先调 GET /models 验鉴权并校验 model_flash/model_flagship
+   是否在可用列表中；仅当上游不支持 /models（404/405）时自动回退最小 chat 请求。
 """
 from datetime import datetime
 import ipaddress
@@ -173,6 +175,87 @@ def _build_client_for_user(
         client.chat_stream = _chat_stream_without_effort
 
     return client
+
+
+def _is_models_endpoint_unsupported(exc: Exception) -> bool:
+    """判断 /models 异常是否属于服务端未实现该端点（HTTP 404 / 405），仅此类情况回退 chat 验证。"""
+    status_code = getattr(exc, 'status_code', None)
+    if status_code is None and getattr(exc, 'response', None) is not None:
+        status_code = getattr(exc.response, 'status_code', None)
+    if status_code in (404, 405):
+        return True
+    msg_lower = str(exc).lower()
+    if '404' in msg_lower or 'not found' in msg_lower or '405' in msg_lower:
+        return True
+    return False
+
+
+def _extract_model_ids(models_page) -> list[str]:
+    """从 OpenAI SDK SyncPage[Model] 或 JSON 字典/列表中提取模型 ID 字符串列表。"""
+    if models_page is None:
+        return []
+    raw_list = getattr(models_page, 'data', None)
+    if raw_list is None:
+        if isinstance(models_page, dict):
+            raw_list = models_page.get('data', [])
+        elif isinstance(models_page, (list, tuple)):
+            raw_list = models_page
+        else:
+            try:
+                raw_list = list(models_page)
+            except Exception:
+                raw_list = []
+    model_ids: list[str] = []
+    for item in (raw_list or []):
+        if isinstance(item, str) and item.strip():
+            model_ids.append(item.strip())
+        elif isinstance(item, dict) and item.get('id'):
+            model_ids.append(str(item['id']).strip())
+        elif getattr(item, 'id', None):
+            model_ids.append(str(item.id).strip())
+    return model_ids
+
+
+def _fetch_available_models(client: LLMClient) -> Optional[list[str]]:
+    """第一段探活：调用 GET /models 获取可用模型 ID 列表；若上游不支持（404/405）返 None 触发第二段 chat 回退。"""
+    raw_sdk = getattr(client, 'client', None)
+    if getattr(client, 'use_openai', False):
+        models_resource = getattr(raw_sdk, 'models', None)
+        list_fn = getattr(models_resource, 'list', None)
+        if not callable(list_fn):
+            return None
+        try:
+            try:
+                page = list_fn(timeout=10.0)
+            except TypeError:
+                page = list_fn()
+            return _extract_model_ids(page)
+        except Exception as exc:
+            if _is_models_endpoint_unsupported(exc):
+                return None
+            raise
+    else:
+        get_fn = getattr(raw_sdk, 'get', None)
+        if not callable(get_fn):
+            return None
+        headers = {
+            'Authorization': f'Bearer {client.api_key}',
+            'Content-Type': 'application/json',
+        }
+        try:
+            resp = get_fn(
+                f"{str(client.base_url or '').rstrip('/')}/models",
+                headers=headers,
+                timeout=10.0,
+            )
+            if getattr(resp, 'status_code', None) in (404, 405):
+                return None
+            resp.raise_for_status()
+            return _extract_model_ids(resp.json())
+        except Exception as exc:
+            if _is_models_endpoint_unsupported(exc):
+                return None
+            raise
 
 
 def _empty_config_out() -> UserModelConfigOut:
@@ -420,7 +503,7 @@ def create_model_config_router(session_factory) -> APIRouter:
         body: UserModelConfigTestRequest,
         user: Optional[dict] = Depends(get_optional_user),
     ):
-        """用提交的配置（或已保存的加密 Key）真实发送一次最小 chat 请求验证连通性。"""
+        """两段式验证模型配置连通性：优先调 GET /models 验鉴权与模型名；若 404 不支持则回退最小 chat 请求。"""
         clean_base_url = validate_base_url(body.base_url)
         clean_flash = (body.model_flash or '').strip()
         if not clean_flash:
@@ -451,6 +534,10 @@ def create_model_config_router(session_factory) -> APIRouter:
         if not raw_api_key:
             raise HTTPException(status_code=422, detail="请提供有效的 API Key 后再执行连接测试")
 
+        target_models = [clean_flash]
+        if clean_flagship and clean_flagship != clean_flash:
+            target_models.append(clean_flagship)
+
         t0 = time.perf_counter()
         try:
             client = _build_client_for_user(
@@ -460,13 +547,43 @@ def create_model_config_router(session_factory) -> APIRouter:
                 model_flagship=clean_flagship,
                 supports_reasoning_effort=bool(body.supports_reasoning_effort),
             )
-            rsp = client.chat(
-                [{'role': 'user', 'content': '请仅回复OK'}],
-                model_tier='flash',
-                max_tokens=16,
-            )
-            latency_ms = int(round((time.perf_counter() - t0) * 1000))
-            reply_preview = str(getattr(rsp, 'content', '') or '').strip()[:80]
+            available_models = _fetch_available_models(client)
+            if available_models is not None:
+                latency_ms = int(round((time.perf_counter() - t0) * 1000))
+                check_mode = 'models'
+                available_count = len(available_models)
+                reply_preview = f"models:{available_count}"
+                if available_count > 0:
+                    missing_models = [m for m in target_models if m not in available_models]
+                    if not missing_models:
+                        model_matched = True
+                        models_label = ' / '.join(target_models)
+                        message = (
+                            f"鉴权通过（{latency_ms}ms，发现 {available_count} 个可用模型，"
+                            f"配置的 {models_label} ✓ 在列表中）"
+                        )
+                    else:
+                        model_matched = False
+                        missing_label = ' / '.join(missing_models)
+                        message = (
+                            f"连通但模型名可能写错（{latency_ms}ms，发现 {available_count} 个可用模型，"
+                            f"未在列表中找到 {missing_label}）"
+                        )
+                else:
+                    model_matched = True
+                    message = f"鉴权通过（{latency_ms}ms，服务端未返回模型列表，配置的模型：{clean_flash}）"
+            else:
+                rsp = client.chat(
+                    [{'role': 'user', 'content': '请仅回复OK'}],
+                    model_tier='flash',
+                    max_tokens=16,
+                )
+                latency_ms = int(round((time.perf_counter() - t0) * 1000))
+                check_mode = 'chat_fallback'
+                available_count = 0
+                model_matched = True
+                reply_preview = str(getattr(rsp, 'content', '') or '').strip()[:80] or 'OK'
+                message = f"鉴权通过（{latency_ms}ms，模型：{clean_flash}）"
         except Exception as exc:
             safe_err = _scrub_secret(str(exc), raw_api_key)
             record_audit(
@@ -502,6 +619,8 @@ def create_model_config_router(session_factory) -> APIRouter:
                     'base_url': clean_base_url,
                     'model_flash': clean_flash,
                     'ok': True,
+                    'check_mode': check_mode,
+                    'model_matched': model_matched,
                     'latency_ms': latency_ms,
                 },
                 ensure_ascii=False,
@@ -511,8 +630,11 @@ def create_model_config_router(session_factory) -> APIRouter:
             'ok': True,
             'latency_ms': latency_ms,
             'model': clean_flash,
-            'reply_preview': reply_preview or 'OK',
-            'message': '模型连接测试成功',
+            'check_mode': check_mode,
+            'available_models_count': available_count,
+            'model_matched': model_matched,
+            'reply_preview': reply_preview,
+            'message': message,
         }
 
     return router

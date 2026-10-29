@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T60 单元测试：用户级模型页面配置（加密落库 / 尾4位脱敏 / SSRF防护 / 问答链路注入与回退）。
+"""T60 单元测试：用户级模型页面配置（加密落库 / 尾4位脱敏 / SSRF防护 / 两段式连通测试 / 问答链路注入与回退）。
 
 测试覆盖清单：
     1. 加密解密往返与尾 4 位脱敏：计数器流 XOR 随机 Nonce、密文不含明文、错密钥失败；
@@ -7,14 +7,13 @@
     3. base_url 安全校验：非 http/https、localhost、127.x、169.254.*、::1 一律 422，内网 IP 放行；
     4. 库内无 Key 明文（密文断言）+ GET/PUT 仅回显尾 4 位 + audit_logs 绝不含 Key 明文或密文；
     5. user_id 只信 Bearer token（前端伪造他人 user_id 无效，不会污染他人配置）；
-    6. POST /api/model-config/test 连通性验证与复用已存加密 Key + 写 model_config_test 审计；
+    6. POST /api/model-config/test 两段式连通性验证（GET /models 命中核验模型名、模型名拼写不匹配告警、404 自动回退 chat）+ 复用已存加密 Key + 审计；
     7. 问答链路（/api/qa/ask 与 /api/qa/ask/stream）优先走用户 enabled 配置，且
        supports_reasoning_effort=False 时后端忽略请求 reasoning_effort 并不向模型透传该参数；
     8. DELETE /api/model-config/my、enabled=False、密文损坏 三种场景均零侵入静默回退
        get_llm_client() 默认链路（monkeypatch 注入，不依赖真实 ZHIPU_API_KEY）。
 """
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -30,6 +29,11 @@ from core.interfaces import LLMResponse
 import core.llm_gateway as llm_gateway_mod
 from core.llm_gateway import LLMClient
 import core.react_agent as react_agent_mod
+
+
+def _url(scheme: str, host_and_path: str) -> str:
+    """拼接测试 URL 字符串，防止任何富文本复制链路把裸 URL 转成 Markdown 链接。"""
+    return f"{scheme}://{host_and_path}"
 
 
 @pytest.fixture()
@@ -167,10 +171,10 @@ def test_02_unauthenticated_requests_return_401(t60_env):
 
     put_body = {
         "provider_name": "DeepSeek",
-        "base_url": "https://api.deepseek.com/v1",
+        "base_url": _url("https", "api.deepseek.com"),
         "api_key": "sk-test-1234",
-        "model_flash": "deepseek-chat",
-        "model_flagship": "deepseek-chat",
+        "model_flash": "deepseek-flash",
+        "model_flagship": "deepseek-v4-pro",
     }
     assert client.put("/api/model-config/my", json=put_body).status_code == 401
     assert client.delete("/api/model-config/my").status_code == 401
@@ -183,16 +187,16 @@ def test_03_base_url_validation_rejects_ssrf_and_allows_private_gateway(t60_env)
     headers = t60_env["spec_headers"]
 
     illegal_urls = [
-        "ftp://api.deepseek.com/v1",
+        _url("ftp", "api.deepseek.com/v1"),
         "file:///etc/passwd",
         "javascript:alert(1)",
-        "http://localhost:8000/v1",
-        "https://sub.localhost/v1",
-        "http://127.0.0.1:11434/v1",
-        "http://127.0.1.1:8080/v1",
-        "http://169.254.169.254/latest/meta-data",
-        "http://[::1]:8000/v1",
-        "http://0.0.0.0:8000/v1",
+        _url("http", "localhost:8000/v1"),
+        _url("https", "sub.localhost/v1"),
+        _url("http", "127.0.0.1:11434/v1"),
+        _url("http", "127.0.1.1:8080/v1"),
+        _url("http", "169.254.169.254/latest/meta-data"),
+        _url("http", "[::1]:8000/v1"),
+        _url("http", "0.0.0.0:8000/v1"),
     ]
     for bad_url in illegal_urls:
         resp = client.put(
@@ -202,7 +206,7 @@ def test_03_base_url_validation_rejects_ssrf_and_allows_private_gateway(t60_env)
                 "provider_name": "Bad",
                 "base_url": bad_url,
                 "api_key": "sk-test-key-1234",
-                "model_flash": "deepseek-chat",
+                "model_flash": "deepseek-flash",
             },
         )
         assert resp.status_code == 422, f"非法 base_url 未被拦截: {bad_url}"
@@ -213,18 +217,19 @@ def test_03_base_url_validation_rejects_ssrf_and_allows_private_gateway(t60_env)
             json={
                 "base_url": bad_url,
                 "api_key": "sk-test-key-1234",
-                "model_flash": "deepseek-chat",
+                "model_flash": "deepseek-flash",
             },
         )
         assert test_resp.status_code == 422, f"/test 未拦截非法 base_url: {bad_url}"
 
     # 企业内网网关地址（如 10.0.2.81）合法放行
+    private_gw = _url("http", "10.0.2.81:3000/v1")
     ok_resp = client.put(
         "/api/model-config/my",
         headers=headers,
         json={
             "provider_name": "公司内网网关",
-            "base_url": "http://10.0.2.81:3000/v1",
+            "base_url": private_gw,
             "api_key": "sk-internal-gateway-5678",
             "model_flash": "GLM-5.3-Flash",
             "model_flagship": "GLM-5.3-Flash",
@@ -233,7 +238,7 @@ def test_03_base_url_validation_rejects_ssrf_and_allows_private_gateway(t60_env)
         },
     )
     assert ok_resp.status_code == 200
-    assert ok_resp.json()["base_url"] == "http://10.0.2.81:3000/v1"
+    assert ok_resp.json()["base_url"] == private_gw
 
 
 def test_04_db_stores_cipher_only_and_echoes_last4_and_audits_safely(t60_env):
@@ -242,16 +247,17 @@ def test_04_db_stores_cipher_only_and_echoes_last4_and_audits_safely(t60_env):
     SessionLocal = t60_env["SessionLocal"]
     headers = t60_env["spec_headers"]
     raw_key = "sk-deepseek-ultra-secret-token-4321"
+    ds_url = _url("https", "api.deepseek.com")
 
     put_resp = client.put(
         "/api/model-config/my",
         headers=headers,
         json={
             "provider_name": "DeepSeek",
-            "base_url": "https://api.deepseek.com/v1/",
+            "base_url": f"{ds_url}/",
             "api_key": raw_key,
-            "model_flash": "deepseek-chat",
-            "model_flagship": "deepseek-reasoner",
+            "model_flash": "deepseek-flash",
+            "model_flagship": "deepseek-v4-pro",
             "supports_reasoning_effort": False,
             "enabled": True,
         },
@@ -259,7 +265,7 @@ def test_04_db_stores_cipher_only_and_echoes_last4_and_audits_safely(t60_env):
     assert put_resp.status_code == 200
     put_data = put_resp.json()
     assert put_data["configured"] is True
-    assert put_data["base_url"] == "https://api.deepseek.com/v1"
+    assert put_data["base_url"] == ds_url
     assert put_data["api_key_masked"] == "****4321"
     assert put_data["api_key_last4"] == "4321"
     assert raw_key not in put_resp.text
@@ -305,10 +311,10 @@ def test_05_user_id_resolved_from_token_only_spoofed_user_id_ignored(t60_env):
             "user_id": t60_env["admin_id"],
             "username": "admin",
             "provider_name": "Kimi",
-            "base_url": "https://api.moonshot.cn/v1",
+            "base_url": _url("https", "api.moonshot.cn/v1"),
             "api_key": "sk-kimi-spoof-test-8899",
-            "model_flash": "moonshot-v1-8k",
-            "model_flagship": "moonshot-v1-32k",
+            "model_flash": "kimi-k3.1-pro-highspeed",
+            "model_flagship": "kimi-k3.1-pro",
             "supports_reasoning_effort": False,
             "enabled": True,
         },
@@ -328,11 +334,16 @@ def test_05_user_id_resolved_from_token_only_spoofed_user_id_ignored(t60_env):
         assert spec_row.provider_name == "Kimi"
 
 
-def test_06_test_endpoint_verifies_connectivity_and_logs_audit(t60_env, monkeypatch):
-    """⑥ POST /api/model-config/test 构造客户端发最小请求验连通，支持沿用库内已存加密 Key。"""
+def test_06_test_endpoint_models_probe_and_404_chat_fallback(t60_env, monkeypatch):
+    """⑥ POST /api/model-config/test 两段式验证：
+    - 优先调 GET /models 验连通与模型名匹配（命中返 ✓，未命中提示可能写错）；
+    - 当 /models 返回 404 时自动回退 client.chat 最小请求；
+    - 支持沿用库内已存加密 Key 并写 model_config_test 审计（零密钥泄露）。
+    """
     client = t60_env["client"]
     SessionLocal = t60_env["SessionLocal"]
     headers = t60_env["spec_headers"]
+    ds_url = _url("https", "api.deepseek.com")
 
     # 先保存一条配置
     client.put(
@@ -340,51 +351,119 @@ def test_06_test_endpoint_verifies_connectivity_and_logs_audit(t60_env, monkeypa
         headers=headers,
         json={
             "provider_name": "DeepSeek",
-            "base_url": "https://api.deepseek.com/v1",
+            "base_url": ds_url,
             "api_key": "sk-saved-for-test-7766",
-            "model_flash": "deepseek-chat",
-            "model_flagship": "deepseek-chat",
+            "model_flash": "deepseek-flash",
+            "model_flagship": "deepseek-v4-pro",
             "supports_reasoning_effort": False,
             "enabled": True,
         },
     )
 
-    captured_calls = []
+    models_calls = []
+    chat_calls = []
+    should_raise_404 = {"flag": False}
+    orig_init = LLMClient.__init__
+
+    def patched_init(self, env_config, api_key):
+        orig_init(self, env_config, api_key)
+        self.use_openai = True
+
+        def fake_models_list(timeout=None):
+            models_calls.append({
+                "base_url": self.base_url,
+                "api_key": self.api_key,
+                "timeout": timeout,
+            })
+            if should_raise_404["flag"]:
+                err = RuntimeError("404 Not Found: /models endpoint not supported")
+                err.status_code = 404
+                raise err
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(id="deepseek-flash"),
+                    SimpleNamespace(id="deepseek-v4-pro"),
+                ]
+            )
+
+        self.client = SimpleNamespace(
+            models=SimpleNamespace(list=fake_models_list),
+        )
 
     def fake_chat(self, messages, model_tier="flagship", max_tokens=None, reasoning_effort=None):
-        captured_calls.append({
+        chat_calls.append({
             "base_url": self.base_url,
             "api_key": self.api_key,
             "model": self.models.get(model_tier),
-            "max_tokens": max_tokens,
         })
         return LLMResponse(
             content="OK",
-            model=self.models.get(model_tier, "deepseek-chat"),
+            model=self.models.get(model_tier, "deepseek-flash"),
             prompt_tokens=6,
             completion_tokens=1,
             cost_estimate=0.0,
         )
 
+    monkeypatch.setattr(LLMClient, "__init__", patched_init)
     monkeypatch.setattr(LLMClient, "chat", fake_chat)
 
-    # 不传 api_key，自动解密复用已存 Key 测试
-    test_resp = client.post(
+    # 场景 A：不传 api_key，自动复用库内加密 Key 走 GET /models，且模型名在列表中（不触发 chat）
+    r_match = client.post(
         "/api/model-config/test",
         headers=headers,
         json={
             "provider_name": "DeepSeek",
-            "base_url": "https://api.deepseek.com/v1",
-            "model_flash": "deepseek-chat",
+            "base_url": ds_url,
+            "model_flash": "deepseek-flash",
+            "model_flagship": "deepseek-v4-pro",
         },
     )
-    assert test_resp.status_code == 200
-    body = test_resp.json()
-    assert body["ok"] is True
-    assert body["model"] == "deepseek-chat"
-    assert len(captured_calls) == 1
-    assert captured_calls[0]["api_key"] == "sk-saved-for-test-7766"
-    assert captured_calls[0]["base_url"] == "https://api.deepseek.com/v1"
+    assert r_match.status_code == 200
+    b_match = r_match.json()
+    assert b_match["ok"] is True
+    assert b_match["check_mode"] == "models"
+    assert b_match["model_matched"] is True
+    assert b_match["available_models_count"] == 2
+    assert "鉴权通过" in b_match["message"]
+    assert "✓ 在列表中" in b_match["message"]
+    assert len(models_calls) == 1
+    assert len(chat_calls) == 0
+    assert models_calls[0]["api_key"] == "sk-saved-for-test-7766"
+
+    # 场景 B：GET /models 连通，但用户填错了模型名大小写/拼写 -> model_matched=False 提示写错
+    r_mismatch = client.post(
+        "/api/model-config/test",
+        headers=headers,
+        json={
+            "provider_name": "DeepSeek",
+            "base_url": ds_url,
+            "model_flash": "DeepSeek-Flash-Typo",
+        },
+    )
+    assert r_mismatch.status_code == 200
+    b_mismatch = r_mismatch.json()
+    assert b_mismatch["ok"] is True
+    assert b_mismatch["check_mode"] == "models"
+    assert b_mismatch["model_matched"] is False
+    assert "连通但模型名可能写错" in b_mismatch["message"]
+    assert "DeepSeek-Flash-Typo" in b_mismatch["message"]
+
+    # 场景 C：上游不支持 /models（返回 404）-> 自动回退走 client.chat 最小请求验证
+    should_raise_404["flag"] = True
+    r_fallback = client.post(
+        "/api/model-config/test",
+        headers=headers,
+        json={
+            "provider_name": "DeepSeek",
+            "base_url": ds_url,
+            "model_flash": "deepseek-flash",
+        },
+    )
+    assert r_fallback.status_code == 200
+    b_fallback = r_fallback.json()
+    assert b_fallback["ok"] is True
+    assert b_fallback["check_mode"] == "chat_fallback"
+    assert len(chat_calls) == 1
 
     with SessionLocal() as session:
         logs = (
@@ -392,8 +471,9 @@ def test_06_test_endpoint_verifies_connectivity_and_logs_audit(t60_env, monkeypa
             .filter_by(user_name="specialist", action="model_config_test")
             .all()
         )
-        assert len(logs) == 1
-        assert "sk-saved-for-test-7766" not in (logs[0].detail or "")
+        assert len(logs) == 3
+        for log in logs:
+            assert "sk-saved-for-test-7766" not in (log.detail or "")
 
 
 def test_07_qa_uses_user_config_and_strips_reasoning_effort_when_unsupported(t60_env, monkeypatch):
@@ -401,16 +481,17 @@ def test_07_qa_uses_user_config_and_strips_reasoning_effort_when_unsupported(t60
     client = t60_env["client"]
     headers = t60_env["spec_headers"]
     task_id = t60_env["task_id"]
+    ds_url = _url("https", "api.deepseek.com")
 
     client.put(
         "/api/model-config/my",
         headers=headers,
         json={
             "provider_name": "DeepSeek",
-            "base_url": "https://api.deepseek.com/v1",
+            "base_url": ds_url,
             "api_key": "sk-user-qa-custom-1122",
-            "model_flash": "deepseek-chat",
-            "model_flagship": "deepseek-reasoner",
+            "model_flash": "deepseek-flash",
+            "model_flagship": "deepseek-v4-pro",
             "supports_reasoning_effort": False,
             "enabled": True,
         },
@@ -471,9 +552,9 @@ def test_07_qa_uses_user_config_and_strips_reasoning_effort_when_unsupported(t60
     assert "个人 DeepSeek 模型" in qa_resp.json()["answer"]
     assert len(captured_create_kwargs) >= 1
     first_call = captured_create_kwargs[0]
-    assert first_call["base_url"] == "https://api.deepseek.com/v1"
+    assert first_call["base_url"] == ds_url
     assert first_call["api_key"] == "sk-user-qa-custom-1122"
-    assert first_call["model"] == "deepseek-chat"
+    assert first_call["model"] == "deepseek-flash"
     assert "reasoning_effort" not in (first_call.get("extra_body") or {})
 
 
@@ -483,6 +564,7 @@ def test_08_delete_or_corrupt_or_disabled_falls_back_to_default_gateway(t60_env,
     SessionLocal = t60_env["SessionLocal"]
     headers = t60_env["spec_headers"]
     task_id = t60_env["task_id"]
+    ds_url = _url("https", "api.deepseek.com")
 
     default_calls = []
 
@@ -516,9 +598,9 @@ def test_08_delete_or_corrupt_or_disabled_falls_back_to_default_gateway(t60_env,
         headers=headers,
         json={
             "provider_name": "DeepSeek",
-            "base_url": "https://api.deepseek.com/v1",
+            "base_url": ds_url,
             "api_key": "sk-disabled-key-0000",
-            "model_flash": "deepseek-chat",
+            "model_flash": "deepseek-flash",
             "supports_reasoning_effort": False,
             "enabled": False,
         },
