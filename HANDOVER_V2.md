@@ -308,6 +308,16 @@ docker compose up -d --force-recreate app
 | v2.0.28 | 2026-10-29 | 用户级模型页面配置：自定义大模型 + Key 加密落库 + 回退默认链路（T60） |
 | v2.0.29 | 2026-10-29 | 自定义红线数值阈值模式（模式 C）+ 演示部门精简（T61） |
 
+> **v2.0.29 收尾补记（2026-10-29 下午，竞赛交付封版口径）**：T61 之后另有 4 笔收尾 commit
+> 随交付镜像一并入库（均未立新卡、未 bump 版本号）：① 五家预设平台模型名与端点更新
+> （glm-5.3-flash/glm-5.3、deepseek-flash/v4-pro、kimi-k3.1-pro(-highspeed)、
+> qwen3.8-flash/max、DeepSeek-V4-Flash/Pro，moonshot-v1 系列官方已下线）；② /test
+> 两段式轻量探活（GET /models 验鉴权+核模型名，404/405 回退 chat）；③ API Key 输入框
+> text + -webkit-text-security 防浏览器保存密码旁路；④ 知识库条文号列宽修复假省略号、
+> 法条正文悬浮层可复制。**批量导出标记定位验证：通过，不作为缺陷**——批注锚定
+> Finding.quote（风险核心摘录），位置准确；高亮范围不覆盖整句属设计结果，对外口径
+> "定位准确、高亮以核心风险摘录为准"，整句扩展列为后续低优先级体验项。
+
 完整过程见 `HANDOVER_V2_ARCHIVE.md` 与 `docs/RELEASE-NOTES-v2.0.md`。
 
 ## 12. 文档分工
