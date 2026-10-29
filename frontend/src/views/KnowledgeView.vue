@@ -680,7 +680,17 @@ onMounted(() => {
 
             <el-table-column prop="content" label="法条正文原文" min-width="280">
               <template #default="{ row }">
-                <div class="statute-content-cell" :title="row.content">{{ row.content }}</div>
+                <!-- EP tooltip 替代原生 title：悬浮完整正文可滚动、可选中复制（原生 title 浮层不可复制） -->
+                <el-tooltip
+                  placement="top"
+                  :show-after="250"
+                  popper-class="statute-content-popper"
+                >
+                  <template #content>
+                    <div class="statute-content-full">{{ row.content }}</div>
+                  </template>
+                  <div class="statute-content-cell">{{ row.content }}</div>
+                </el-tooltip>
               </template>
             </el-table-column>
 
@@ -1434,5 +1444,22 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 1.6;
+}
+</style>
+<style>
+/* 法条正文 tooltip（teleport 到 body，须用非 scoped 样式）：可滚动 + 可选中复制 */
+.statute-content-popper {
+  max-width: 520px !important;
+}
+
+.statute-content-popper .statute-content-full {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12.5px;
+  line-height: 1.7;
+  max-height: 320px;
+  overflow-y: auto;
+  user-select: text;
+  cursor: text;
 }
 </style>
