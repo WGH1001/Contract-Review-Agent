@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token（T18 / T48 兼容扩展）
+r"""T3 红线规则引擎 [Gemini-Pro] —— 全系统唯一"确定性判断"层，零 token（T18 / T48 / T61 兼容扩展）
 
 实现规格（签名向后兼容扩展）：
     load_rules(path=None) -> dict            # 加载 config/rules.yaml
@@ -58,6 +58,30 @@ from core.quote_verifier import normalize_zh
 
 DEFAULT_RULES_PATH = Path(__file__).resolve().parents[1] / 'config' / 'rules.yaml'
 SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
+
+# T61 数值阈值模式（mode='numeric'）预设提取正则与默认展示单位
+NUMERIC_EXTRACT_PRESETS = {
+    'percent': r'([0-9]+(?:\.[0-9]+)?)\s*[%％]|百分之([零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+)',
+    'amount': r'(?:[¥￥]\s*)?([0-9][0-9,，]*(?:\.[0-9]+)?)\s*(?:万元|元|圆)?',
+    'days': r'([0-9]+|[零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+)\s*(?:个)?(?:工作|自然)?(?:日|天)',
+}
+
+NUMERIC_DEFAULT_UNITS = {
+    'percent': '%',
+    'amount': '元',
+    'days': '天',
+    'custom': '',
+}
+
+# T61 自定义正则危险结构检测：捕获组（非 ?: 开头）内含量词且组本身被再量化（如 (a+)+）
+_CUSTOM_NESTED_QUANT_RE = re.compile(r'\((?!\?:)[^()]*[+*][^()]*\)\s*(?:[+*]|\{)')
+
+_OPERATOR_SYMBOLS = {
+    'gt': '>',
+    'lt': '<',
+    'gte': '>=',
+    'lte': '<=',
+}
 
 
 def _cn_to_num(cn_str: str):
@@ -136,13 +160,179 @@ def _find_normalized_keyword_pos(text: str, norm_text_lower: str, pos_map: list[
     return pos_map[hit_idx]
 
 
-def _run_custom_keyword_rules(
+def _format_num_display(val: float) -> str:
+    """将浮点数格式化为紧凑展示串（如 25.0 -> '25'，12.5 -> '12.5'）。"""
+    fval = float(val)
+    return str(int(fval)) if fval.is_integer() else str(fval)
+
+
+def _compare_numeric_value(val: float, operator: str, threshold: float) -> bool:
+    """按比较运算符（gt / lt / gte / lte）执行确定性数值比较。"""
+    if operator == 'gt':
+        return val > threshold
+    if operator == 'lt':
+        return val < threshold
+    if operator == 'gte':
+        return val >= threshold
+    if operator == 'lte':
+        return val <= threshold
+    return False
+
+
+def _parse_extracted_token(raw_token: str) -> float | None:
+    """将正则捕获的数值片段（阿拉伯数字或中文数字）解析为 float，失败返 None。"""
+    if not raw_token or not isinstance(raw_token, str):
+        return None
+    cleaned = raw_token.strip().replace(',', '').replace('，', '')
+    if not cleaned:
+        return None
+    m_num = re.search(r'[0-9]+(?:\.[0-9]+)?', cleaned)
+    if m_num:
+        try:
+            return float(m_num.group(0))
+        except Exception:
+            return None
+    cn_cleaned = re.sub(r'[^零一二三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟两]', '', cleaned)
+    if cn_cleaned:
+        cn_val = _cn_to_num(cn_cleaned)
+        if cn_val is not None:
+            return float(cn_val)
+    return None
+
+
+def _run_Single_numeric_rule(
+    text: str,
+    clauses: list[Clause],
+    item: dict,
+    rid: str,
+    rname: str,
+    severity: str,
+    category: str,
+    legal_basis: str,
+    keywords: list[str],
+    msg_tmpl: str,
+    sugg_tmpl: str,
+) -> list[Finding]:
+    """T61 模式 C：执行单条数值阈值自定义规则（锚点词定位条款 -> 正则提取数值 -> 阈值比较）。"""
+    try:
+        threshold_val = float(item.get('threshold', 0.0) or 0.0)
+    except Exception:
+        return []
+    if threshold_val <= 0:
+        return []
+
+    operator = str(item.get('operator') or 'gt').strip().lower()
+    if operator not in _OPERATOR_SYMBOLS:
+        operator = 'gt'
+    op_symbol = _OPERATOR_SYMBOLS[operator]
+
+    extract_template = str(item.get('extract_template') or 'percent').strip().lower()
+    if extract_template not in ('percent', 'amount', 'days', 'custom'):
+        extract_template = 'percent'
+
+    raw_pattern = str(item.get('extract_pattern') or '').strip()
+    if raw_pattern:
+        pattern_str = raw_pattern
+    elif extract_template != 'custom':
+        pattern_str = NUMERIC_EXTRACT_PRESETS.get(extract_template, '')
+    else:
+        return []
+
+    if not pattern_str:
+        return []
+
+    # T61 ReDoS 防护：仅对用户自定义正则（extract_pattern）生效——限长 ≤200 且
+    # 禁"捕获组整体再量化"危险结构（如 (a+)+ 灾难回溯）；(?:...) 非捕获组豁免；
+    # 预设模板（extract_template）为内置安全正则，不做该检查
+    if raw_pattern:
+        if len(pattern_str) > 200:
+            return []
+        if _CUSTOM_NESTED_QUANT_RE.search(pattern_str):
+            return []
+
+    try:
+        compiled_pat = re.compile(pattern_str)
+    except Exception:
+        return []
+
+    unit_str = str(item.get('unit') or '').strip()
+    if not unit_str:
+        unit_str = NUMERIC_DEFAULT_UNITS.get(extract_template, '')
+
+    # 构建待扫描条款区间列表：(start, end, clause_no)
+    segments: list[tuple[int, int, str]] = []
+    if clauses:
+        if clauses[0].start > 0:
+            segments.append((0, clauses[0].start, '首部'))
+        for c in clauses:
+            segments.append((c.start, c.end, c.no))
+    else:
+        segments.append((0, len(text or ''), '首部'))
+
+    norm_keywords = [normalize_zh(kw).lower() for kw in keywords if normalize_zh(kw)]
+
+    for seg_start, seg_end, seg_no in segments:
+        seg_text = (text or '')[seg_start:seg_end]
+        if not seg_text:
+            continue
+
+        # 若配置了锚点关键词，仅在归一化匹配命中的条款文本内提取数值
+        if norm_keywords:
+            norm_seg = normalize_zh(seg_text).lower()
+            if not any(nkw in norm_seg for nkw in norm_keywords):
+                continue
+
+        for m in compiled_pat.finditer(seg_text):
+            raw_token = None
+            if m.lastindex:
+                for g in m.groups():
+                    if g is not None and str(g).strip():
+                        raw_token = str(g)
+                        break
+            if raw_token is None:
+                raw_token = m.group(0)
+
+            val = _parse_extracted_token(raw_token)
+            if val is None:
+                continue
+
+            if _compare_numeric_value(val, operator, threshold_val):
+                hit_pos = seg_start + m.start()
+                clause_no = _get_clause_no(hit_pos, clauses) if clauses else seg_no
+                cmp_desc = (
+                    f"实际 {_format_num_display(val)}{unit_str} "
+                    f"{op_symbol} 阈值 {_format_num_display(threshold_val)}{unit_str}"
+                )
+                if msg_tmpl:
+                    msg = msg_tmpl if cmp_desc in msg_tmpl else f"{msg_tmpl}（{cmp_desc}）"
+                else:
+                    msg = f"检出部门自定义数值红线【{rname}】风险（{cmp_desc}）"
+
+                return [
+                    Finding(
+                        rid,
+                        rname,
+                        severity,
+                        category,
+                        legal_basis,
+                        clause_no,
+                        _get_context(text, hit_pos, 25),
+                        msg,
+                        sugg_tmpl,
+                        hit_pos,
+                    )
+                ]
+
+    return []
+
+
+def _apply_custom_rules(
     text: str,
     clauses: list[Clause],
     custom_rules: list,
     disabled_set: set,
 ) -> list[Finding]:
-    """T48 模式 A：执行部门自定义关键词/必备项规则（确定性 0 Token，大小写无关归一化匹配）。"""
+    """T48 / T61：执行部门自定义确定性规则（模式 A 关键词/必备项 + 模式 C 数值阈值比对，0 Token）。"""
     if not custom_rules or not isinstance(custom_rules, (list, tuple)):
         return []
 
@@ -165,31 +355,49 @@ def _run_custom_keyword_rules(
             if not item.get('enabled', True):
                 continue
             mode = str(item.get('mode') or 'keyword').strip().lower()
-            if mode != 'keyword':
+            if mode not in ('keyword', 'numeric'):
                 continue
 
-            rid = str(item.get('id') or f'custom_kw_{idx}').strip()
+            rid = str(item.get('id') or f'custom_{mode}_{idx}').strip()
             if disabled_set and rid in disabled_set:
                 continue
 
-            rname = str(item.get('name') or '自定义关键词红线').strip()
+            rname = str(item.get('name') or '自定义红线规则').strip()
             severity = str(item.get('severity') or 'medium').strip().lower()
             if severity not in ('high', 'medium', 'low'):
                 severity = 'medium'
             category = str(item.get('category') or '部门自定义红线').strip()
             legal_basis = str(item.get('legal_basis') or '部门自定义风控红线').strip()
-            logic = str(item.get('logic') or 'contains_any').strip().lower()
             keywords = [
                 str(k).strip()
                 for k in (item.get('keywords') or [])
                 if isinstance(k, (str, int, float)) and str(k).strip()
             ]
-            if not keywords:
-                continue
-
             msg_tmpl = str(item.get('message') or '').strip()
             sugg_tmpl = str(item.get('suggestion') or '建议按本部门自定义红线标准修订该条款').strip()
 
+            if mode == 'numeric':
+                out.extend(
+                    _run_Single_numeric_rule(
+                        text=text,
+                        clauses=clauses,
+                        item=item,
+                        rid=rid,
+                        rname=rname,
+                        severity=severity,
+                        category=category,
+                        legal_basis=legal_basis,
+                        keywords=keywords,
+                        msg_tmpl=msg_tmpl,
+                        sugg_tmpl=sugg_tmpl,
+                    )
+                )
+                continue
+
+            if not keywords:
+                continue
+
+            logic = str(item.get('logic') or 'contains_any').strip().lower()
             if logic == 'missing_all':
                 # 全文缺失关键词触发：任一关键词命中即通过，全部未出现则报全篇缺失风险
                 found_any = False
@@ -227,6 +435,10 @@ def _run_custom_keyword_rules(
     return out
 
 
+# 保持旧私有函数名别名，向后兼容任何直接引用的单测
+_run_custom_keyword_rules = _apply_custom_rules
+
+
 def load_rules(path=None) -> dict:
     """加载规则库 YAML，返回 {'meta': {...}, 'rules': [...]}；缺省键补空。"""
     p = Path(path) if path else DEFAULT_RULES_PATH
@@ -246,7 +458,7 @@ def run_rules(text: str, clauses: list[Clause], config: dict = None,
     contract_type: 合同类型（来自全局定义提取）；规则带 applies_to 字段时，
     类型不在列表内则跳过该规则（Planner 路由：不同合同类型启用不同规则子集）。
     disabled_rule_ids: V2.0 T18 新增可选参数，规则 id 在其中则跳过该规则。
-    custom_rules: V2.0 T48 新增可选参数，支持传入部门自定义规则列表（亦可置于 config['custom_rules']）。
+    custom_rules: V2.0 T48/T61 新增可选参数，支持传入部门自定义规则列表（亦可置于 config['custom_rules']）。
     """
     if config is None:
         config = load_rules()
@@ -464,14 +676,14 @@ def run_rules(text: str, clauses: list[Clause], config: dict = None,
             # 单条规则抛异常不得中断整体，记录日志或者忽略
             continue
 
-    # T48：执行模式 A 部门自定义关键词/必备项规则（支持显式传参或置于 config['custom_rules']）
+    # T48 / T61：执行模式 A 关键词规则与模式 C 数值阈值规则（支持显式传参或置于 config['custom_rules']）
     effective_custom_rules = (
         custom_rules
         if custom_rules is not None
         else (config.get('custom_rules') if isinstance(config, dict) else None)
     )
     if effective_custom_rules:
-        findings.extend(_run_custom_keyword_rules(text, clauses, effective_custom_rules, disabled_set))
+        findings.extend(_apply_custom_rules(text, clauses, effective_custom_rules, disabled_set))
 
     # 排序：severity (high<0, medium<1, low<2) -> pos 升序
     findings.sort(key=lambda x: (SEVERITY_RANK.get(x.severity, 3), x.pos))

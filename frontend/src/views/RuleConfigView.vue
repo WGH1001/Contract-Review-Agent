@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 
-
 import { rulesApi } from '@/api'
 import type {
   CustomKeywordLogic,
@@ -14,6 +13,9 @@ import type {
 } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 
+type NumericExtractTemplate = 'percent' | 'amount' | 'days' | 'custom'
+type NumericOperator = 'gt' | 'lt' | 'gte' | 'lte'
+
 const authStore = useAuthStore()
 
 const selectedTenantId = ref<number>(authStore.tenantId)
@@ -21,9 +23,69 @@ const loading = ref<boolean>(true)
 const saving = ref<boolean>(false)
 const loadError = ref<string | null>(null)
 
-// T48 架构侧硬约束上限常量
+// T48 / T61 架构侧硬约束上限常量
 const MAX_CUSTOM_RULES = 20
 const MAX_NL_CUSTOM_RULES = 10
+
+// T61 数值阈值模式预设模板与运算符字典
+const NUMERIC_TEMPLATE_OPTIONS: Array<{
+  value: NumericExtractTemplate
+  label: string
+  unit: string
+  defaultPattern: string
+}> = [
+  {
+    value: 'percent',
+    label: '百分比（如 25% / 百分之二十五）',
+    unit: '%',
+    defaultPattern:
+      '([0-9]+(?:\\.[0-9]+)?)\\s*[%％]|百分之([零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+)',
+  },
+  {
+    value: 'amount',
+    label: '金额（如 ¥500,000 / 50万元）',
+    unit: '元',
+    defaultPattern: '(?:[¥￥]\\s*)?([0-9][0-9,，]*(?:\\.[0-9]+)?)\\s*(?:万元|元|圆)?',
+  },
+  {
+    value: 'days',
+    label: '天数（如 90日 / 30个工作日 / 60天）',
+    unit: '天',
+    defaultPattern:
+      '([0-9]+|[零一二三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+)\\s*(?:个)?(?:工作|自然)?(?:日|天)',
+  },
+  {
+    value: 'custom',
+    label: '自定义正则（手动输入提取表达式）',
+    unit: '',
+    defaultPattern: '',
+  },
+]
+
+const NUMERIC_OPERATOR_OPTIONS: Array<{
+  value: NumericOperator
+  label: string
+  symbol: string
+}> = [
+  { value: 'gt', label: '大于 (>)', symbol: '>' },
+  { value: 'lt', label: '小于 (<)', symbol: '<' },
+  { value: 'gte', label: '不小于 (>=)', symbol: '>=' },
+  { value: 'lte', label: '不大于 (<=)', symbol: '<=' },
+]
+
+const OPERATOR_SYMBOL_MAP: Record<NumericOperator, string> = {
+  gt: '>',
+  lt: '<',
+  gte: '>=',
+  lte: '<=',
+}
+
+const TEMPLATE_UNIT_MAP: Record<NumericExtractTemplate, string> = {
+  percent: '%',
+  amount: '元',
+  days: '天',
+  custom: '',
+}
 
 // 行业参考默认基准（对齐 config/rules.yaml meta 段）
 const BENCHMARK_DEFAULTS = {
@@ -51,7 +113,7 @@ const form = ref<RuleConfigOut>({
 const availableRules = ref<RuleMetaItem[]>([])
 const originalSnapshot = ref<string>('')
 
-// ── T48 自定义红线规则新增/编辑弹窗状态 ────────────────────────────
+// ── T48 / T61 自定义红线规则新增/编辑弹窗状态 ────────────────────────
 const dialogVisible = ref<boolean>(false)
 const editingIndex = ref<number | null>(null)
 const draftKeywordsInput = ref<string>('')
@@ -65,6 +127,11 @@ const draftRule = ref<CustomRuleItem>({
   logic: 'contains_any',
   keywords: [],
   instruction: '',
+  extract_template: 'percent',
+  extract_pattern: '',
+  operator: 'gt',
+  threshold: 20,
+  unit: '%',
   message: '',
   suggestion: '建议按本部门自定义红线标准修订该条款',
   legal_basis: '部门自定义风控红线',
@@ -99,6 +166,11 @@ function buildSnapshot(cfg: RuleConfigOut): string {
       logic: r.logic || 'contains_any',
       keywords: [...(r.keywords || [])],
       instruction: (r.instruction || '').trim(),
+      extract_template: r.extract_template || 'percent',
+      extract_pattern: (r.extract_pattern || '').trim(),
+      operator: r.operator || 'gt',
+      threshold: Number(r.threshold || 0),
+      unit: (r.unit || '').trim(),
       message: (r.message || '').trim(),
       suggestion: (r.suggestion || '').trim(),
       legal_basis: (r.legal_basis || '').trim(),
@@ -163,7 +235,28 @@ function toggleRuleEnabled(ruleId: string, enabled: boolean): void {
   form.value.disabled_rule_ids = Array.from(set)
 }
 
-// ── T48 自定义红线规则增删改查逻辑 ─────────────────────────────────
+function handleExtractTemplateChange(tpl: NumericExtractTemplate): void {
+  draftRule.value.extract_template = tpl
+  draftRule.value.unit = TEMPLATE_UNIT_MAP[tpl] ?? ''
+  if (tpl !== 'custom') {
+    const preset = NUMERIC_TEMPLATE_OPTIONS.find((item) => item.value === tpl)
+    draftRule.value.extract_pattern = preset ? preset.defaultPattern : ''
+  } else {
+    draftRule.value.extract_pattern = ''
+  }
+}
+
+function getModeBadgeLabel(mode: CustomRuleMode): string {
+  if (mode === 'nl') return '模式 B · AI 语义红线'
+  if (mode === 'numeric') return '模式 C · 数值阈值'
+  return '模式 A · 确定性关键词'
+}
+
+function getOperatorSymbol(op?: string): string {
+  return OPERATOR_SYMBOL_MAP[(op as NumericOperator) || 'gt'] || '>'
+}
+
+// ── T48 / T61 自定义红线规则增删改查逻辑 ────────────────────────────
 function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
   if (!authStore.isAdmin) return
   if (customRulesList.value.length >= MAX_CUSTOM_RULES) {
@@ -176,6 +269,8 @@ function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
   }
   editingIndex.value = null
   draftKeywordsInput.value = ''
+  const defaultPctPattern =
+    NUMERIC_TEMPLATE_OPTIONS.find((item) => item.value === 'percent')?.defaultPattern || ''
   draftRule.value = {
     id: `custom_${Date.now().toString(36)}`,
     name: '',
@@ -186,6 +281,11 @@ function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
     logic: 'contains_any',
     keywords: [],
     instruction: '',
+    extract_template: 'percent',
+    extract_pattern: defaultMode === 'numeric' ? defaultPctPattern : '',
+    operator: 'gt',
+    threshold: 20,
+    unit: '%',
     message: '',
     suggestion: '建议按本部门自定义红线标准修订该条款',
     legal_basis: '部门自定义风控红线',
@@ -199,6 +299,10 @@ function openEditCustomRuleModal(idx: number): void {
   if (!target) return
   editingIndex.value = idx
   draftKeywordsInput.value = (target.keywords || []).join('，')
+  const tpl = (target.extract_template || 'percent') as NumericExtractTemplate
+  const fallbackUnit = TEMPLATE_UNIT_MAP[tpl] ?? ''
+  const presetPattern =
+    NUMERIC_TEMPLATE_OPTIONS.find((item) => item.value === tpl)?.defaultPattern || ''
   draftRule.value = {
     id: target.id,
     name: target.name,
@@ -209,6 +313,11 @@ function openEditCustomRuleModal(idx: number): void {
     logic: (target.logic || 'contains_any') as CustomKeywordLogic,
     keywords: [...(target.keywords || [])],
     instruction: target.instruction || '',
+    extract_template: tpl,
+    extract_pattern: target.extract_pattern || presetPattern,
+    operator: (target.operator || 'gt') as NumericOperator,
+    threshold: Number(target.threshold ?? 20),
+    unit: target.unit !== undefined && target.unit !== null && target.unit !== '' ? target.unit : fallbackUnit,
     message: target.message || '',
     suggestion: target.suggestion || '建议按本部门自定义红线标准修订该条款',
     legal_basis: target.legal_basis || '部门自定义风控红线',
@@ -229,6 +338,15 @@ function handleConfirmCustomRuleDialog(): void {
     .filter((s) => s.length > 0)
 
   const cleanInstruction = (draftRule.value.instruction || '').trim()
+  const tpl = (draftRule.value.extract_template || 'percent') as NumericExtractTemplate
+  const op = (draftRule.value.operator || 'gt') as NumericOperator
+  const thresholdNum = Number(draftRule.value.threshold ?? 0)
+  const presetObj = NUMERIC_TEMPLATE_OPTIONS.find((item) => item.value === tpl)
+  const cleanPattern =
+    (draftRule.value.extract_pattern || '').trim() ||
+    (tpl !== 'custom' ? presetObj?.defaultPattern || '' : '')
+  const cleanUnit =
+    (draftRule.value.unit || '').trim() || (TEMPLATE_UNIT_MAP[tpl] ?? '')
 
   if (draftRule.value.mode === 'keyword' && parsedKeywords.length === 0) {
     ElMessage.warning('模式 A（关键词/必备项）请至少输入 1 个关键词')
@@ -237,6 +355,24 @@ function handleConfirmCustomRuleDialog(): void {
   if (draftRule.value.mode === 'nl' && !cleanInstruction) {
     ElMessage.warning('模式 B（AI 自然语言语义红线）请输入审查指令描述')
     return
+  }
+  if (draftRule.value.mode === 'numeric') {
+    if (parsedKeywords.length === 0) {
+      ElMessage.warning('数值阈值模式请至少输入 1 个锚点关键词（用于定位相关条款，如：违约金）')
+      return
+    }
+    if (!Number.isFinite(thresholdNum) || thresholdNum <= 0) {
+      ElMessage.warning('数值阈值模式的阈值必须大于 0')
+      return
+    }
+    if (tpl === 'custom' && !cleanPattern) {
+      ElMessage.warning('自定义正则模式下请填写数值提取正则表达式')
+      return
+    }
+    if (cleanPattern.length > 200) {
+      ElMessage.warning('数值提取正则表达式长度不能超过 200 字符')
+      return
+    }
   }
 
   // 检查模式 B 10 条上限
@@ -249,6 +385,13 @@ function handleConfirmCustomRuleDialog(): void {
     return
   }
 
+  let defaultMsg = `违反部门自定义语义红线【${cleanName}】`
+  if (draftRule.value.mode === 'keyword') {
+    defaultMsg = `检出部门自定义红线【${cleanName}】风险`
+  } else if (draftRule.value.mode === 'numeric') {
+    defaultMsg = `检出部门自定义数值红线【${cleanName}】风险`
+  }
+
   const normalizedItem: CustomRuleItem = {
     id: (draftRule.value.id || `custom_${Date.now().toString(36)}`).trim(),
     name: cleanName,
@@ -257,13 +400,14 @@ function handleConfirmCustomRuleDialog(): void {
     category: '部门自定义红线',
     enabled: Boolean(draftRule.value.enabled),
     logic: draftRule.value.logic || 'contains_any',
-    keywords: draftRule.value.mode === 'keyword' ? parsedKeywords : [],
+    keywords: draftRule.value.mode === 'nl' ? [] : parsedKeywords,
     instruction: draftRule.value.mode === 'nl' ? cleanInstruction : '',
-    message:
-      (draftRule.value.message || '').trim() ||
-      (draftRule.value.mode === 'keyword'
-        ? `检出部门自定义红线【${cleanName}】风险`
-        : `违反部门自定义语义红线【${cleanName}】`),
+    extract_template: draftRule.value.mode === 'numeric' ? tpl : 'percent',
+    extract_pattern: draftRule.value.mode === 'numeric' ? cleanPattern : '',
+    operator: draftRule.value.mode === 'numeric' ? op : 'gt',
+    threshold: draftRule.value.mode === 'numeric' ? thresholdNum : 0,
+    unit: draftRule.value.mode === 'numeric' ? cleanUnit : '',
+    message: (draftRule.value.message || '').trim() || defaultMsg,
     suggestion:
       (draftRule.value.suggestion || '').trim() || '建议按本部门自定义红线标准修订该条款',
     legal_basis: (draftRule.value.legal_basis || '').trim() || '部门自定义风控红线',
@@ -670,13 +814,13 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 中部卡片（T48 新增）：部门自定义红线规则引擎 -->
+      <!-- 中部卡片（T48 / T61）：部门自定义红线规则引擎 -->
       <div class="cra-card custom-rules-card">
         <div class="sec-hd">
           <div>
-            <h2>部门专属双模自定义红线规则</h2>
+            <h2>部门专属多模自定义红线规则</h2>
             <div class="custom-sub-desc">
-              支持 <b>模式 A（确定性关键词/必备项）</b> 与
+              支持 <b>模式 A（确定性关键词/必备项）</b>、<b>模式 C（数值阈值确定性比对）</b> 与
               <b>模式 B（AI 自然语言语义红线 · 原文逐字溯源）</b>
             </div>
           </div>
@@ -694,7 +838,16 @@ onMounted(() => {
                 :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('keyword')"
               >
-                ＋ 新增关键词规则 (模式 A)
+                ＋ 新增关键词规则
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
+                @click="openAddCustomRuleModal('numeric')"
+              >
+                ＋ 新增数值阈值规则
               </el-button>
               <el-button
                 size="small"
@@ -705,7 +858,7 @@ onMounted(() => {
                 "
                 @click="openAddCustomRuleModal('nl')"
               >
-                ＋ 新增 AI 语义红线 (模式 B)
+                ＋ 新增 AI 语义红线
               </el-button>
             </template>
           </div>
@@ -713,7 +866,7 @@ onMounted(() => {
 
         <el-empty
           v-if="customRulesList.length === 0"
-          description="当前部门暂未添加自定义红线规则（可点击右上角按钮添加关键词规则或自然语言 AI 审查规则）"
+          description="当前部门暂未添加自定义红线规则（可点击右上角按钮添加关键词、数值阈值或自然语言 AI 审查规则）"
           :image-size="72"
         />
 
@@ -727,7 +880,7 @@ onMounted(() => {
             <div class="cr-main">
               <div class="cr-top-row">
                 <span class="cr-mode-badge" :class="cRule.mode">
-                  {{ cRule.mode === 'nl' ? '模式 B · AI 语义红线' : '模式 A · 确定性关键词' }}
+                  {{ getModeBadgeLabel(cRule.mode) }}
                 </span>
                 <span class="tag-pill" :class="cRule.severity">
                   {{ SEVERITY_LABEL[cRule.severity] || cRule.severity }}
@@ -751,6 +904,21 @@ onMounted(() => {
                     class="cr-kw-pill"
                   >
                     {{ kw }}
+                  </span>
+                </template>
+                <template v-else-if="cRule.mode === 'numeric'">
+                  <span class="cr-logic-tag">锚点词：</span>
+                  <span
+                    v-for="kw in cRule.keywords || []"
+                    :key="kw"
+                    class="cr-kw-pill"
+                  >
+                    {{ kw }}
+                  </span>
+                  <span class="cr-logic-tag">触发条件：</span>
+                  <span class="cr-inst-text">
+                    提取数值 {{ getOperatorSymbol(cRule.operator) }} {{ cRule.threshold
+                    }}{{ cRule.unit || '' }}
                   </span>
                 </template>
                 <template v-else>
@@ -855,21 +1023,22 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- T48 新增/编辑自定义红线规则弹窗 -->
+      <!-- T48 / T61 新增/编辑自定义红线规则弹窗 -->
       <el-dialog
         v-model="dialogVisible"
         :title="editingIndex === null ? '新增部门自定义红线规则' : '编辑部门自定义红线规则'"
-        width="580px"
+        width="620px"
       >
         <div class="party-form">
           <div class="field-item">
             <label class="field-label">1. 规则执行模式</label>
             <div class="field-desc">
-              模式 A 在确定性规则引擎执行；模式 B 动态注入大模型语义审查并强制做原文逐字溯源校验
+              关键词与数值阈值模式在确定性规则引擎执行（0 Token）；AI 语义红线动态注入大模型并强制原文逐字溯源校验
             </div>
             <el-radio-group v-model="draftRule.mode">
-              <el-radio-button value="keyword">模式 A：确定性关键词 / 必备项</el-radio-button>
-              <el-radio-button value="nl">模式 B：AI 自然语言语义红线</el-radio-button>
+              <el-radio-button value="keyword">关键词 / 必备项</el-radio-button>
+              <el-radio-button value="numeric">数值阈值</el-radio-button>
+              <el-radio-button value="nl">AI 自然语言语义红线</el-radio-button>
             </el-radio-group>
           </div>
 
@@ -878,7 +1047,11 @@ onMounted(() => {
             <div class="dialog-row2">
               <el-input
                 v-model="draftRule.name"
-                placeholder="例如：严禁单方无限期免责 / 必备源代码交付条款"
+                :placeholder="
+                  draftRule.mode === 'numeric'
+                    ? '例如：违约金比例超过 20% 预警'
+                    : '例如：严禁单方无限期免责 / 必备源代码交付条款'
+                "
               />
               <el-select v-model="draftRule.severity" style="width: 150px">
                 <el-option label="高危红线" value="high" />
@@ -888,7 +1061,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- 模式 A 专属配置 -->
+          <!-- 模式 A（keyword）专属配置 -->
           <template v-if="draftRule.mode === 'keyword'">
             <div class="field-item">
               <label class="field-label">3. 关键词触发逻辑</label>
@@ -907,7 +1080,72 @@ onMounted(() => {
             </div>
           </template>
 
-          <!-- 模式 B 专属配置 -->
+          <!-- 模式 C（numeric）专属配置 -->
+          <template v-else-if="draftRule.mode === 'numeric'">
+            <div class="field-item">
+              <label class="field-label">3. 锚点关键词（用于定位相关合同条款，多个词用逗号分隔）</label>
+              <div class="field-desc">
+                仅在包含任一锚点关键词的条款文本内提取数值进行比较（示例：违约金比例超过 20% 预警，锚点填“违约金”）
+              </div>
+              <el-input
+                v-model="draftKeywordsInput"
+                placeholder="例如：违约金，赔偿金，质保金，付款期限"
+              />
+            </div>
+
+            <div class="field-item">
+              <label class="field-label">4. 数值提取模板</label>
+              <el-select
+                :model-value="draftRule.extract_template || 'percent'"
+                style="width: 100%"
+                @change="handleExtractTemplateChange"
+              >
+                <el-option
+                  v-for="tpl in NUMERIC_TEMPLATE_OPTIONS"
+                  :key="tpl.value"
+                  :label="tpl.label"
+                  :value="tpl.value"
+                />
+              </el-select>
+            </div>
+
+            <div v-if="draftRule.extract_template === 'custom'" class="field-item">
+              <label class="field-label">4.1 自定义提取正则表达式（限长 200 字符）</label>
+              <el-input
+                v-model="draftRule.extract_pattern"
+                placeholder="例如：([0-9]+(?:\.[0-9]+)?)\s*[%％]"
+                maxlength="200"
+              />
+            </div>
+
+            <div class="field-item">
+              <label class="field-label">5. 比较运算符、阈值与展示单位</label>
+              <div class="numeric-threshold-row">
+                <el-select v-model="draftRule.operator" style="width: 170px">
+                  <el-option
+                    v-for="op in NUMERIC_OPERATOR_OPTIONS"
+                    :key="op.value"
+                    :label="op.label"
+                    :value="op.value"
+                  />
+                </el-select>
+                <el-input
+                  v-model.number="draftRule.threshold"
+                  type="number"
+                  placeholder="阈值（如 20）"
+                  style="width: 180px"
+                />
+                <el-input
+                  v-model="draftRule.unit"
+                  placeholder="单位（%/元/天）"
+                  style="width: 120px"
+                  maxlength="16"
+                />
+              </div>
+            </div>
+          </template>
+
+          <!-- 模式 B（nl）专属配置 -->
           <template v-else>
             <div class="field-item">
               <label class="field-label">3. 自然语言审查指令（1~2 句人话描述）</label>
@@ -928,11 +1166,11 @@ onMounted(() => {
             <div class="dialog-row2">
               <el-input
                 v-model="draftRule.suggestion"
-                placeholder="修改建议，如：建议增补源代码移交条款"
+                placeholder="修改建议，如：建议将违约金比例下调至 20% 以内"
               />
               <el-input
                 v-model="draftRule.legal_basis"
-                placeholder="法规或内控依据，如：公司采购风控指引第8条"
+                placeholder="法规或内控依据，如：《民法典》第585条 / 部门风控指引"
               />
             </div>
           </div>
@@ -1187,7 +1425,7 @@ onMounted(() => {
   font-weight: 800;
 }
 
-/* ── T48 自定义红线规则列表样式 ── */
+/* ── T48 / T61 自定义红线规则列表样式 ── */
 .custom-rules-card {
   margin-bottom: 16px;
 }
@@ -1255,6 +1493,12 @@ onMounted(() => {
   border: 1px solid #bfdbfe;
 }
 
+.cr-mode-badge.numeric {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
 .cr-mode-badge.nl {
   background: var(--blue-soft);
   color: var(--blue);
@@ -1319,6 +1563,13 @@ onMounted(() => {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+
+.numeric-threshold-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .category-groups-grid {

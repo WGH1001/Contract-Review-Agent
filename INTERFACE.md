@@ -356,3 +356,21 @@ class UserModelConfig(Base)  # 表名 user_model_configs
     api_key_cipher / model_flash / model_flagship /
     supports_reasoning_effort / enabled / created_at / updated_at。"""
 ```
+
+## T61 · 自定义红线数值阈值模式（v2.0.29 追加）
+
+```python
+# backend/schemas.py —— CustomRuleItem 契约扩展（任务卡授权，向后兼容）
+mode: Literal['keyword', 'nl', 'numeric']   # 原 'keyword' | 'nl' 扩展
+# numeric 专属字段：
+extract_template: Literal['percent', 'amount', 'days', 'custom'] = 'percent'
+extract_pattern: str = ''        # 自定义提取正则（≤200 字符，服务端 ReDoS 守卫）
+operator: Literal['gt', 'lt', 'gte', 'lte'] = 'gt'
+threshold: float = 0.0           # numeric 模式必须 > 0
+unit: str = ''                   # 展示用（'%' / '元' / '天'）
+
+# core/rule_engine.py —— run_rules 既有签名不变；新增内部辅助：
+def _run_Single_numeric_rule(text, clauses, item, rid, rname, severity,
+                             category, legal_basis, keywords, msg_tmpl, sugg_tmpl) -> list[Finding]
+    """锚点词定位条款 → 提取数值 → 阈值确定性比较；命中返回 Finding（message 附实际值与阈值）。"""
+```

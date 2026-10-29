@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T20 / T48 · Pydantic v2 强类型契约：SSE 进度帧 + 任务/发现基础模型 + 自定义红线规则契约。
+"""T20 / T48 / T61 · Pydantic v2 强类型契约：SSE 进度帧 + 任务/发现基础模型 + 自定义红线规则契约。
 
 定位（HANDOVER_V2.md §4.6 与第二节 ④ 层）：
     前后端之间的全部 JSON 契约在此定义。★ TaskProgressMessage 的八字段
@@ -9,7 +9,7 @@
 """
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ── 枚举常量（§4.6 协议写死，供校验与前端对照）────────────────────────
 TASK_STATUSES = ('pending', 'running', 'confirming', 'done', 'failed')
@@ -95,12 +95,12 @@ class TaskDetailResponse(BaseModel):
     findings: list[FindingOut]
 
 
-# ── T48 零代码双模自定义红线规则契约模型 ────────────────────────────
+# ── T48 / T61 零代码自定义红线规则契约模型 ────────────────────────────
 class CustomRuleItem(BaseModel):
-    """T48 单条部门自定义红线规则（模式 A 确定性关键词/必备项 | 模式 B 自然语言语义红线）。"""
+    """T48 / T61 单条部门自定义红线规则（模式 A 确定性关键词/必备项 | 模式 B 自然语言语义红线 | 模式 C 数值阈值比对）。"""
     id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=128)
-    mode: Literal['keyword', 'nl'] = 'keyword'
+    mode: Literal['keyword', 'nl', 'numeric'] = 'keyword'
     severity: Literal['high', 'medium', 'low'] = 'medium'
     category: str = Field(default='部门自定义红线', max_length=64)
     enabled: bool = True
@@ -109,10 +109,29 @@ class CustomRuleItem(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     # 模式 B（mode='nl'）专属字段：大白话自然语言审查指令（1~2 句）
     instruction: str = Field(default='', max_length=600)
+    # T61 模式 C（mode='numeric'）专属字段：提取模板 + 提取正则 + 运算符 + 阈值 + 展示单位（keyword/nl 模式忽略）
+    extract_template: Literal['percent', 'amount', 'days', 'custom'] = 'percent'
+    extract_pattern: str = Field(default='', max_length=200)
+    operator: Literal['gt', 'lt', 'gte', 'lte'] = 'gt'
+    threshold: float = 0.0
+    unit: str = Field(default='', max_length=16)
     # 通用风险提示与修改建议模板
     message: str = Field(default='', max_length=300)
     suggestion: str = Field(default='建议按本部门自定义红线标准修订该条款', max_length=300)
     legal_basis: str = Field(default='部门自定义风控红线', max_length=200)
+
+    @model_validator(mode='after')
+    def _validate_numeric_mode_fields(self) -> 'CustomRuleItem':
+        """T61 契约校验：numeric 模式必须 threshold > 0 且（extract_pattern 非空或 extract_template != 'custom'）。"""
+        if self.mode == 'numeric':
+            if self.threshold is None or float(self.threshold) <= 0:
+                raise ValueError("numeric 模式的阈值（threshold）必须大于 0")
+            clean_pat = (self.extract_pattern or '').strip()
+            if not clean_pat and self.extract_template == 'custom':
+                raise ValueError(
+                    "numeric 模式在自定义正则（extract_template='custom'）下必须提供非空 extract_pattern"
+                )
+        return self
 
 
 # ── T22 契约模型（规则配置 / 法务问答 / 审计基础）────────────────────

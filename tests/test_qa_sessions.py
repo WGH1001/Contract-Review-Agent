@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.database import get_session_factory, init_db
 from backend.main import create_app
-from backend.models import QaSession, ReviewTask
+from backend.models import QaSession, ReviewTask, Tenant
 from backend.worker import TaskWorker
 
 
@@ -29,9 +29,11 @@ def sessions_env(tmp_path):
 
     session = session_factory()
     try:
+        # T61 部门精简后种子仅 dept_legal，租户 id 动态取值不硬编码
+        legal = session.query(Tenant).filter_by(code='dept_legal').first()
         task = ReviewTask(
             title='历史会话测试合同', file_name='sample.docx', file_path='x',
-            mode='rules', status='done', tenant_id=3,
+            mode='rules', status='done', tenant_id=legal.id,
             high_count=1, medium_count=0, low_count=0, cost=0.0,
         )
         session.add(task)
@@ -161,10 +163,16 @@ def test_09_tenant_isolation_cross_tenant_404(sessions_env):
     client, task_id, session_factory = sessions_env
     headers = _login(client)
     sid = _create(client, headers, task_id).json()['id']
-    # 直接在库中造一条 tenant_id=1 的他租户会话
+    # T61 部门精简后显式补建一个他租户，造一条 tenant_id 不同的"别家"会话
     s = session_factory()
     try:
-        s.add(QaSession(task_id=task_id, tenant_id=1, username='other',
+        other = s.query(Tenant).filter(Tenant.code != 'dept_legal').first()
+        if other is None:
+            other = Tenant(code='dept_other_test', name='测试他租户')
+            s.add(other)
+            s.commit()
+            s.refresh(other)
+        s.add(QaSession(task_id=task_id, tenant_id=other.id, username='other',
                         title='别家的会话', messages=[]))
         s.commit()
     finally:

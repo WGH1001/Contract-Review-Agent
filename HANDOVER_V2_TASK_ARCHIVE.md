@@ -1,4 +1,4 @@
-# HANDOVER_V2 · 任务卡归档（T52~T60）
+# HANDOVER_V2 · 任务卡归档（T52~T61）
 
 > 本文件只存已落地任务卡的核心信息与验收结论，详细原始规格见 Git 历史。
 
@@ -125,3 +125,17 @@
 * 前端：App.vue 个人"模型配置"弹窗（预设模板：智谱/DeepSeek/Kimi/通义/SiliconFlow，Key password 输入 + 测试连接 + 启用开关 + 数据外发提示）；QaChatView 按能力位隐藏三档按钮；KnowledgeView 条文号 nowrap + 关键词 +N tooltip
 * `tests/test_t60_user_model_config.py` 8 项（401/422/无明文/尾 4 位/伪造 user_id 无效/回退/加解密往返）
 * 验收：356 项 pytest 全绿，前端 build 零错误；架构侧验收修正 2 处 Markdown 自动链接污染（main.py CORS 白名单、测试 base_url 样例）
+
+## T61 · 自定义红线数值阈值模式（模式 C）+ 演示部门精简
+
+* 版本：v2.0.29，2026-10-29
+* 状态：已落地（Gemini 实现 + 架构侧验收修正）
+* 目标：自定义红线规则新增数值阈值模式（锚点定位条款 → 正则提取数值 → 阈值确定性比较），补齐"百分比类红线只能用 4 项写死指标"的缺口；演示种子部门 3 → 1。
+* 关键改动：
+* `backend/schemas.py` CustomRuleItem.mode 扩展 'numeric' + extract_template/extract_pattern/operator/threshold/unit 字段（架构侧授权的契约扩展）
+* `core/rule_engine.py` _run_Single_numeric_rule：预设 percent/amount/days 提取正则 + 自定义正则 ReDoS 防护（限长 200、禁捕获组再量化，仅对自定义正则生效）
+* `backend/routers/rules.py` 校验链放行 numeric
+* `backend/database.py` SEED_TENANTS 精简为 dept_legal，演示任务全部改挂法务部
+* `RuleConfigView.vue` 数值阈值表单（提取模板下拉/运算符/阈值/单位回显）
+* 测试同步：种子三租户断言改单租户、跨租户用例显式补建测试租户、t48/api fixture 动态取 legal_id
+* 验收：363 项 pytest 全绿（356+7），前端 build 零错误；架构侧修正：ReDoS 守卫误杀内置预设正则（(?:...) 非捕获组豁免）、前端 types.ts 两处 Python 类型残留（str/int）、四处硬编码租户 id 改动态取值

@@ -201,11 +201,13 @@ export interface ClauseBlock {
   text: string
 }
 
-/** T48 自定义规则模式：keyword（确定性关键词/必备项）| nl（AI 自然语言语义红线） */
-export type CustomRuleMode = 'keyword' | 'nl'
+/** T48 / T61 自定义规则模式：keyword（确定性关键词/必备项）| nl（AI 自然语言语义红线）| numeric（数值阈值比对） */
+export type CustomRuleMode = 'keyword' | 'nl' | 'numeric'
 export type CustomKeywordLogic = 'contains_any' | 'missing_all'
+export type CustomExtractTemplate = 'percent' | 'amount' | 'days' | 'custom'
+export type CustomNumericOperator = 'gt' | 'lt' | 'gte' | 'lte'
 
-/** T48 单条部门自定义红线规则 */
+/** T48 / T61 单条部门自定义红线规则 */
 export interface CustomRuleItem {
   id: string
   name: string
@@ -216,6 +218,11 @@ export interface CustomRuleItem {
   logic?: CustomKeywordLogic
   keywords?: string[]
   instruction?: string
+  extract_template?: CustomExtractTemplate
+  extract_pattern?: string
+  operator?: CustomNumericOperator
+  threshold?: number
+  unit?: string
   message?: string
   suggestion?: string
   legal_basis?: string
@@ -230,7 +237,7 @@ export interface RuleConfigOut {
   our_side?: string | null
   our_city?: string | null
   disabled_rule_ids: string[]
-  /** T48 部门零代码双模自定义红线规则列表（上限 20 条，其中 NL <= 10 条） */
+  /** T48 / T61 部门自定义红线规则列表（上限 20 条，其中 NL <= 10 条） */
   custom_rules?: CustomRuleItem[]
   updated_at?: string | null
 }
@@ -476,7 +483,7 @@ export interface UserModelConfigOut {
   configured: boolean
   provider_name: string
   base_url: string
-  api_key_masked: string // 仅回显尾 4 位，如 "****abcd"，未配置为空串
+  api_key_masked: string
   api_key_last4?: string
   has_api_key: boolean
   model_flash: string
@@ -489,7 +496,7 @@ export interface UserModelConfigOut {
 export interface UserModelConfigSavePayload {
   provider_name: string
   base_url: string
-  api_key?: string // 留空表示沿用已存 Key（仅修改模型名/开关时免重填）
+  api_key?: string
   model_flash: string
   model_flagship: string
   supports_reasoning_effort: boolean
@@ -499,7 +506,7 @@ export interface UserModelConfigSavePayload {
 export interface UserModelConfigTestPayload {
   provider_name?: string
   base_url: string
-  api_key?: string // 若为空且库内已有配置，后端可回退用已存 Key 测试
+  api_key?: string
   model_flash: string
   model_flagship?: string
   supports_reasoning_effort?: boolean

@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""T19 · SQLAlchemy 数据库基础设施：Engine / SessionLocal / 初始化与种子数据。
+"""T19 / T61 · SQLAlchemy 数据库基础设施：Engine / SessionLocal / 初始化与种子数据。
 
 职责（HANDOVER_V2.md W6 Day 6）：
     1. 双驱动引擎构建：本地默认 sqlite:///data/enterprise.db（WAL 并发模式），
        生产经环境变量 DATABASE_URL 一键切换 PostgreSQL 16；
     2. SessionLocal 会话工厂（FastAPI 依赖注入友好：check_same_thread=False）；
-    3. 建表 + 幂等种子数据：3 租户 + 双角色用户 + 各租户 RuleConfig（阈值
-       读自 config/rules.yaml meta，与 V1.0 红线立场一致）+ 演示审查台账
-       （V1.0 样本合同与盲测结果静态导入，开箱即有丰富大盘数据）。
+    3. 建表 + 幂等种子数据：T61 精简为 1 个默认法务部租户（dept_legal）+ 双角色用户
+       + 租户 RuleConfig（阈值读自 config/rules.yaml meta，与 V1.0 红线立场一致）
+       + 演示审查台账（统一挂载至 dept_legal）。
 
 设计红线：
     ★ 全部操作幂等：init_db 重复调用不报错、种子不翻倍；
@@ -34,10 +34,8 @@ __all__ = [
     'AuditLog', 'UserModelConfig',
 ]
 
-# 种子数据常量（定桩写死，Gemini 按此实现）
+# T61 种子租户精简为仅保留法务部（dept_legal）
 SEED_TENANTS = [
-    {'code': 'dept_procurement', 'name': '采购部'},
-    {'code': 'dept_sales', 'name': '销售部'},
     {'code': 'dept_legal', 'name': '法务部'},
 ]
 SEED_USERS = [
@@ -48,6 +46,7 @@ SEED_USERS = [
 _ROOT_DIR = Path(__file__).resolve().parent.parent
 _RULES_YAML_PATH = _ROOT_DIR / 'config' / 'rules.yaml'
 _GROUND_TRUTH_PATH = _ROOT_DIR / 'data' / 'ground_truth' / '测试服务合同-标注.json'
+
 
 def get_engine(database_url: str = None):
     """构建 SQLAlchemy Engine（双驱动）。
@@ -85,7 +84,7 @@ def get_engine(database_url: str = None):
 
     if resolved_url.startswith('postgresql'):
         # T40：PG 生产级连接池（Gemini 硬约束 3——仅非 sqlite 方言启用，
-        # 本地 276 项 SQLite 单测零回归）：pre_ping 防连接失效 + 长连接回收
+        # 本地 SQLite 单测零回归）：pre_ping 防连接失效 + 长连接回收
         return create_engine(
             resolved_url,
             echo=False,
@@ -94,6 +93,7 @@ def get_engine(database_url: str = None):
         )
 
     return create_engine(resolved_url, echo=False)
+
 
 def get_session_factory(engine=None):
     """返回 sessionmaker（SessionLocal）。engine=None 时用 get_engine() 默认引擎。
@@ -104,6 +104,7 @@ def get_session_factory(engine=None):
     if engine is None:
         engine = get_engine()
     return sessionmaker(bind=engine, expire_on_commit=False)
+
 
 def _load_rules_yaml_bundle() -> tuple[dict, dict]:
     """从 config/rules.yaml 加载 meta 阈值与 rule_id -> 规则定义映射。"""
@@ -128,6 +129,7 @@ def _load_rules_yaml_bundle() -> tuple[dict, dict]:
                 rule_map[r['id']] = r
     return default_meta, rule_map
 
+
 def _load_ground_truth_expected() -> list[dict]:
     """从 data/ground_truth/测试服务合同-标注.json 读取 13 处真实风险埋点。"""
     if _GROUND_TRUTH_PATH.exists():
@@ -151,6 +153,7 @@ def _load_ground_truth_expected() -> list[dict]:
         {'rule_id': 'missing_force_majeure', 'where': '全篇', 'note': '无不可抗力条款'},
         {'rule_id': 'missing_acceptance', 'where': '全篇', 'note': '无验收条款'},
     ]
+
 
 def _build_finding_dict(gt_item: dict, rule_map: dict, pos_idx: int, status: str = 'active') -> dict:
     """结合 ground_truth 埋点项与 rules.yaml 元信息组装单条 ReviewFinding 字典。"""
@@ -182,10 +185,11 @@ def _build_finding_dict(gt_item: dict, rule_map: dict, pos_idx: int, status: str
         'status': status,
     }
 
+
 def seed_demo_data(session) -> dict:
     """幂等写入演示种子数据，返回统计 dict：
     {'tenants': int, 'users': int, 'rule_configs': int, 'tasks': int, 'findings': int}
-    （计数为本此调用实际新建的行数；已存在时对应项为 0。）
+    （计数为本次调用实际新建的行数；已存在时对应项为 0。）
     """
     counts = {
         'tenants': 0,
@@ -195,7 +199,7 @@ def seed_demo_data(session) -> dict:
         'findings': 0,
     }
 
-    # 1. 幂等写入 3 个租户
+    # 1. 幂等写入种子租户（T61 精简为仅法务部 dept_legal）
     tenant_by_code = {}
     for t_spec in SEED_TENANTS:
         existing_t = session.query(Tenant).filter_by(code=t_spec['code']).first()
@@ -248,14 +252,8 @@ def seed_demo_data(session) -> dict:
     if raw_seed_demo in ('0', 'false', 'no', 'off'):
         return counts
 
-    # 4. 幂等写入 ≥6 条 ReviewTask 演示台账及对应 ReviewFinding（源自 ground_truth 真实埋点）
+    # 4. 幂等写入演示台账及对应 ReviewFinding（T61 原 dept_procurement / dept_sales 任务统一改挂 dept_legal）
     gt_items = _load_ground_truth_expected()
-    # gt_items 索引速查：
-    # [0] penalty_over_limit (high), [1] deposit_over_limit (high), [2] overdue_rate_high (medium),
-    # [3] payment_days_over (high), [4] jurisdiction_external (high), [5] unilateral_termination (high),
-    # [6] one_side_exemption (medium), [7] auto_renewal (medium), [8] ip_ownership (medium),
-    # [9] blank_unfilled (low), [10] amount_mismatch (high), [11] missing_force_majeure (medium),
-    # [12] missing_acceptance (medium)
 
     demo_tasks_spec = [
         {
@@ -273,7 +271,6 @@ def seed_demo_data(session) -> dict:
             'error_msg': None,
             'tenant_code': 'dept_legal',
             'creator_name': 'specialist',
-            # 挂载 4 条发现（覆盖 high / medium / low 三级，以及 active / confirmed）
             'finding_specs': [
                 (gt_items[0], 'confirmed'),
                 (gt_items[2], 'active'),
@@ -294,9 +291,8 @@ def seed_demo_data(session) -> dict:
             'cost': 0.0,
             'elapsed_sec': 0.42,
             'error_msg': None,
-            'tenant_code': 'dept_procurement',
+            'tenant_code': 'dept_legal',
             'creator_name': 'specialist',
-            # 挂载 3 条发现（含 suppressed 误报抑制状态）
             'finding_specs': [
                 (gt_items[10], 'active'),
                 (gt_items[3], 'active'),
@@ -316,9 +312,8 @@ def seed_demo_data(session) -> dict:
             'cost': 0.0112,
             'elapsed_sec': 19.8,
             'error_msg': None,
-            'tenant_code': 'dept_sales',
+            'tenant_code': 'dept_legal',
             'creator_name': 'specialist',
-            # 挂载 3 条发现
             'finding_specs': [
                 (gt_items[4], 'active'),
                 (gt_items[6], 'active'),
@@ -340,14 +335,12 @@ def seed_demo_data(session) -> dict:
             'error_msg': None,
             'tenant_code': 'dept_legal',
             'creator_name': 'admin',
-            # 挂载 3 条发现
             'finding_specs': [
                 (gt_items[5], 'active'),
                 (gt_items[11], 'active'),
                 (gt_items[9], 'active'),
             ],
         },
-
     ]
 
     for t_spec in demo_tasks_spec:
@@ -359,7 +352,6 @@ def seed_demo_data(session) -> dict:
             _build_finding_dict(gt_item, rule_map, idx + 1, status=f_status)
             for idx, (gt_item, f_status) in enumerate(t_spec['finding_specs'])
         ]
-        # 严格按挂载的 findings 实际 severity 分布计算 high/medium/low_count，确保大盘口径 100% 自洽
         h_cnt = sum(1 for fd in f_dicts if fd['severity'] == 'high')
         m_cnt = sum(1 for fd in f_dicts if fd['severity'] == 'medium')
         l_cnt = sum(1 for fd in f_dicts if fd['severity'] == 'low')
@@ -411,6 +403,7 @@ def seed_demo_data(session) -> dict:
 
     return counts
 
+
 def _run_lightweight_migrations(engine) -> None:
     """轻量迁移：为已存在的旧表补新增列（create_all 只建新表不改旧表）。
 
@@ -433,6 +426,7 @@ def _run_lightweight_migrations(engine) -> None:
         except Exception:
             # 列已存在（或方言差异）→ 静默跳过，迁移幂等
             continue
+
 
 def init_db(database_url: str = None, seed: bool = True):
     """初始化数据库：建全部表 +（seed=True 时）写种子数据，返回 Engine。"""

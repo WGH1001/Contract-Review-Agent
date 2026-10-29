@@ -10,10 +10,9 @@ export interface TenantOption {
   label: string
 }
 
-// 对齐 backend/database.py SEED_TENANTS 顺序（1:采购部, 2:销售部, 3:法务部）
+// T61 部门精简后种子仅建法务部；id=3 对齐现网库（历史种子顺序 1采购/2销售/3法务），
+// 新库（法务部 id=1）时各处 find 不中均有 dept_legal 兜底回退
 export const TENANT_OPTIONS: TenantOption[] = [
-  { id: 1, code: 'dept_procurement', name: '采购部', label: '集团采购部' },
-  { id: 2, code: 'dept_sales', name: '销售部', label: '政企销售部' },
   { id: 3, code: 'dept_legal', name: '法务部', label: '法务风控部' },
 ]
 
@@ -133,9 +132,10 @@ export const useAuthStore = defineStore('auth', () => {
     mustChangePassword.value = flag
     if (user.value) user.value.must_change_password = flag
 
-    const targetTenantId = preferredTenantId || res.user.tenant_id || 3
+    // 租户身份以服务端（登录用户归属）为权威，页面预选仅作展示兜底
+    const targetTenantId = res.user.tenant_id || preferredTenantId || 3
     const matched = TENANT_OPTIONS.find((t) => t.id === targetTenantId)
-    tenantId.value = matched ? matched.id : 3
+    tenantId.value = targetTenantId
     tenantName.value = matched ? matched.name : '法务部'
 
     persist()

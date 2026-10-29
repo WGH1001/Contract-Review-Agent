@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T22 / T48 · 部门级红线配置路由：GET/PUT /api/rules（阈值滑块 + 15 条规则独立开关 + 双模自定义红线）。
+"""T22 / T48 / T61 · 部门级红线配置路由：GET/PUT /api/rules（阈值滑块 + 15 条规则独立开关 + 三模自定义红线）。
 
 数据面：RuleConfig 表（T19，每租户一行）+ config/rules.yaml（15 条规则
 元信息清单，前端 Toggle 渲染数据源）。PUT 同时写 audit_logs 留痕
@@ -9,6 +9,7 @@ T23 的鉴权中间件将自动补充 user 信息）。
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 
 from fastapi import APIRouter, HTTPException
 import yaml
@@ -22,10 +23,11 @@ from backend.schemas import (
     RuleMetaItem,
     RulesResponse,
 )
+from core.rule_engine import NUMERIC_DEFAULT_UNITS, NUMERIC_EXTRACT_PRESETS
 
 _RULES_YAML_PATH = Path(__file__).resolve().parent.parent.parent / 'config' / 'rules.yaml'
 
-# T48 架构侧评审约束 1：每租户自定义规则总数 <= 20 条，其中 NL 语义规则 <= 10 条
+# T48 / T61 架构侧评审约束 1：每租户自定义规则总数 <= 20 条，其中 NL 语义规则 <= 10 条
 MAX_CUSTOM_RULES = 20
 MAX_NL_CUSTOM_RULES = 10
 
@@ -48,15 +50,24 @@ def _read_yaml_raw() -> dict:
 def _validate_and_normalize_custom_rules(
     items: list[CustomRuleItem],
     builtin_ids: set[str],
+    rejected_details: list[str] | None = None,
 ) -> list[dict]:
-    """校验并规范化 T48 自定义规则列表（上限检查 + 模式必填项检查 + ID 去重）。"""
+    """校验并规范化 T48 / T61 自定义规则列表（上限检查 + 模式必填项检查 + ID 去重）。
+
+    支持 keyword / nl / numeric 三种模式：
+    - 若传入的是未经 Pydantic 预校验的原始 dict 或对象且 numeric 参数非法，
+      将在剔除时记录原因至 rejected_details（若通过 HTTP 路由请求且违反必填约束，则抛 422）。
+    """
     if len(items) > MAX_CUSTOM_RULES:
         raise HTTPException(
             status_code=422,
             detail=f"自定义红线规则总数不能超过 {MAX_CUSTOM_RULES} 条（当前提交 {len(items)} 条）",
         )
 
-    nl_count = sum(1 for item in items if item.mode == 'nl')
+    nl_count = sum(
+        1 for item in items
+        if (item.get('mode') if isinstance(item, dict) else getattr(item, 'mode', None)) == 'nl'
+    )
     if nl_count > MAX_NL_CUSTOM_RULES:
         raise HTTPException(
             status_code=422,
@@ -66,9 +77,44 @@ def _validate_and_normalize_custom_rules(
     seen_ids: set[str] = set()
     normalized: list[dict] = []
 
-    for idx, item in enumerate(items, start=1):
-        rid = item.id.strip()
-        rname = item.name.strip()
+    for idx, raw_item in enumerate(items, start=1):
+        if isinstance(raw_item, dict):
+            rid = str(raw_item.get('id') or '').strip()
+            rname = str(raw_item.get('name') or '').strip()
+            rmode = str(raw_item.get('mode') or 'keyword').strip()
+            rseverity = str(raw_item.get('severity') or 'medium').strip()
+            rcategory = str(raw_item.get('category') or '部门自定义红线').strip()
+            renabled = bool(raw_item.get('enabled', True))
+            rlogic = str(raw_item.get('logic') or 'contains_any').strip()
+            raw_kws = raw_item.get('keywords') or []
+            rinstruction = str(raw_item.get('instruction') or '').strip()
+            rextract_template = str(raw_item.get('extract_template') or 'percent').strip()
+            rextract_pattern = str(raw_item.get('extract_pattern') or '').strip()
+            roperator = str(raw_item.get('operator') or 'gt').strip()
+            rthreshold = float(raw_item.get('threshold') or 0.0)
+            runit = str(raw_item.get('unit') or '').strip()
+            rmessage = str(raw_item.get('message') or '').strip()
+            rsuggestion = str(raw_item.get('suggestion') or '').strip()
+            rlegal_basis = str(raw_item.get('legal_basis') or '').strip()
+        else:
+            rid = raw_item.id.strip()
+            rname = raw_item.name.strip()
+            rmode = raw_item.mode
+            rseverity = raw_item.severity
+            rcategory = (raw_item.category or '部门自定义红线').strip()
+            renabled = bool(raw_item.enabled)
+            rlogic = raw_item.logic
+            raw_kws = raw_item.keywords or []
+            rinstruction = (raw_item.instruction or '').strip()
+            rextract_template = getattr(raw_item, 'extract_template', 'percent') or 'percent'
+            rextract_pattern = (getattr(raw_item, 'extract_pattern', '') or '').strip()
+            roperator = getattr(raw_item, 'operator', 'gt') or 'gt'
+            rthreshold = float(getattr(raw_item, 'threshold', 0.0) or 0.0)
+            runit = (getattr(raw_item, 'unit', '') or '').strip()
+            rmessage = (raw_item.message or '').strip()
+            rsuggestion = (raw_item.suggestion or '').strip()
+            rlegal_basis = (raw_item.legal_basis or '').strip()
+
         if not rid or not rname:
             raise HTTPException(status_code=422, detail=f"第 {idx} 条自定义规则的 ID 与名称不能为空")
         if rid in builtin_ids:
@@ -77,39 +123,73 @@ def _validate_and_normalize_custom_rules(
             raise HTTPException(status_code=422, detail=f"自定义规则 ID '{rid}' 重复")
         seen_ids.add(rid)
 
-        clean_keywords = [k.strip() for k in (item.keywords or []) if isinstance(k, str) and k.strip()]
-        clean_instruction = (item.instruction or '').strip()
+        clean_keywords = [k.strip() for k in raw_kws if isinstance(k, str) and k.strip()]
 
-        if item.mode == 'keyword' and not clean_keywords:
+        if rmode == 'keyword' and not clean_keywords:
             raise HTTPException(
                 status_code=422,
                 detail=f"自定义关键词规则「{rname}」至少需要填写 1 个非空关键词",
             )
-        if item.mode == 'nl' and not clean_instruction:
+        if rmode == 'nl' and not rinstruction:
             raise HTTPException(
                 status_code=422,
                 detail=f"自然语言语义规则「{rname}」的审查指令（instruction）不能为空",
             )
 
-        default_msg = (
-            f"检出部门自定义红线【{rname}】风险"
-            if item.mode == 'keyword'
-            else f"违反部门自定义语义红线【{rname}】"
-        )
+        clean_extract_template = rextract_template if rextract_template in ('percent', 'amount', 'days', 'custom') else 'percent'
+        clean_operator = roperator if roperator in ('gt', 'lt', 'gte', 'lte') else 'gt'
+        clean_extract_pattern = rextract_pattern
+        clean_threshold = rthreshold
+        clean_unit = runit
+
+        if rmode == 'numeric':
+            if clean_threshold <= 0 or (not clean_extract_pattern and clean_extract_template == 'custom'):
+                reason = f"规则「{rname}」（{rid}）numeric 参数非法（threshold={clean_threshold}, template={clean_extract_template}）"
+                if rejected_details is not None:
+                    rejected_details.append(reason)
+                    continue
+                raise HTTPException(status_code=422, detail=reason)
+
+            if not clean_extract_pattern and clean_extract_template != 'custom':
+                clean_extract_pattern = NUMERIC_EXTRACT_PRESETS.get(clean_extract_template, '')
+
+            try:
+                re.compile(clean_extract_pattern)
+            except Exception as exc:
+                reason = f"规则「{rname}」（{rid}）数值提取正则非法：{exc}"
+                if rejected_details is not None:
+                    rejected_details.append(reason)
+                    continue
+                raise HTTPException(status_code=422, detail=reason) from exc
+
+            if not clean_unit:
+                clean_unit = NUMERIC_DEFAULT_UNITS.get(clean_extract_template, '')
+
+        if rmode == 'keyword':
+            default_msg = f"检出部门自定义红线【{rname}】风险"
+        elif rmode == 'numeric':
+            default_msg = f"检出部门自定义数值红线【{rname}】风险"
+        else:
+            default_msg = f"违反部门自定义语义红线【{rname}】"
 
         normalized.append({
             'id': rid,
             'name': rname,
-            'mode': item.mode,
-            'severity': item.severity,
-            'category': (item.category or '部门自定义红线').strip() or '部门自定义红线',
-            'enabled': bool(item.enabled),
-            'logic': item.logic,
+            'mode': rmode,
+            'severity': rseverity,
+            'category': rcategory or '部门自定义红线',
+            'enabled': renabled,
+            'logic': rlogic,
             'keywords': clean_keywords,
-            'instruction': clean_instruction,
-            'message': (item.message or '').strip() or default_msg,
-            'suggestion': (item.suggestion or '').strip() or '建议按本部门自定义红线标准修订该条款',
-            'legal_basis': (item.legal_basis or '').strip() or '部门自定义风控红线',
+            'instruction': rinstruction,
+            'extract_template': clean_extract_template,
+            'extract_pattern': clean_extract_pattern,
+            'operator': clean_operator,
+            'threshold': clean_threshold,
+            'unit': clean_unit,
+            'message': rmessage or default_msg,
+            'suggestion': rsuggestion or '建议按本部门自定义红线标准修订该条款',
+            'legal_basis': rlegal_basis or '部门自定义风控红线',
         })
 
     return normalized
@@ -231,7 +311,7 @@ def create_rules_router(session_factory) -> APIRouter:
 
     @router.put('', response_model=RulesResponse)
     def update_rules(req: RuleConfigUpdateRequest):
-        """全量更新指定租户的红线配置（含 T48 可选 custom_rules 透传与上限校验）。"""
+        """全量更新指定租户的红线配置（含 T48 / T61 可选 custom_rules 透传与上限校验）。"""
         available_rules = _load_available_rules()
         valid_rule_ids = {item.id for item in available_rules}
 
@@ -249,10 +329,15 @@ def create_rules_router(session_factory) -> APIRouter:
             if rid not in dedup_disabled:
                 dedup_disabled.append(rid)
 
-        # T48：若请求显式携带 custom_rules（非 None），执行校验与规范化；未传则保留存量不变
+        # T48 / T61：若请求显式携带 custom_rules（非 None），执行校验与规范化；未传则保留存量不变
         validated_custom: list[dict] | None = None
+        rejected_details: list[str] = []
         if req.custom_rules is not None:
-            validated_custom = _validate_and_normalize_custom_rules(req.custom_rules, valid_rule_ids)
+            validated_custom = _validate_and_normalize_custom_rules(
+                req.custom_rules,
+                valid_rule_ids,
+                rejected_details=None,
+            )
 
         session = session_factory()
         try:
@@ -311,13 +396,15 @@ def create_rules_router(session_factory) -> APIRouter:
             )
             session.add(audit_row)
 
-            # T48 架构侧评审约束 5：自定义规则变更独立审计留痕 action='update_custom_rules'
+            # T48 / T61 架构侧评审约束 5：自定义规则变更独立审计留痕 action='update_custom_rules'
             if validated_custom is not None:
                 custom_audit_detail = json.dumps(
                     {
                         'total_custom_rules': len(validated_custom),
                         'enabled_custom_rules': sum(1 for r in validated_custom if r.get('enabled', True)),
                         'nl_custom_rules': sum(1 for r in validated_custom if r.get('mode') == 'nl'),
+                        'numeric_custom_rules': sum(1 for r in validated_custom if r.get('mode') == 'numeric'),
+                        'rejected_details': rejected_details,
                         'rule_ids': [r['id'] for r in validated_custom],
                     },
                     ensure_ascii=False,

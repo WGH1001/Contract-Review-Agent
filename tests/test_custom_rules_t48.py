@@ -51,8 +51,18 @@ def t48_env(tmp_path):
     SessionLocal = get_session_factory(engine)
 
     with SessionLocal() as session:
+        # T61 部门精简后种子只建 dept_legal；本 fixture 显式补建测试用双租户
         t_proc = session.query(Tenant).filter_by(code="dept_procurement").first()
+        if t_proc is None:
+            t_proc = Tenant(code="dept_procurement", name="采购部")
+            session.add(t_proc)
         t_sales = session.query(Tenant).filter_by(code="dept_sales").first()
+        if t_sales is None:
+            t_sales = Tenant(code="dept_sales", name="销售部")
+            session.add(t_sales)
+        session.commit()
+        session.refresh(t_proc)
+        session.refresh(t_sales)
         proc_id = t_proc.id
         sales_id = t_sales.id
 
@@ -66,6 +76,7 @@ def t48_env(tmp_path):
         "SessionLocal": SessionLocal,
         "proc_id": proc_id,
         "sales_id": sales_id,
+        "legal_id": session.query(Tenant).filter_by(code="dept_legal").first().id,
     }
 
     worker.shutdown(wait=True)
@@ -382,7 +393,7 @@ def test_07_wiring_ruleconfig_to_online_review(t48_env):
         up = client.post(
             "/api/tasks",
             headers=headers,
-            data={"tenant_id": "3", "mode": "rules"},
+            data={"tenant_id": str(t48_env["legal_id"]), "mode": "rules"},
             files={"files": ("接线验证样例.docx", f,
                              "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
@@ -449,7 +460,7 @@ def test_07_wiring_ruleconfig_to_online_review(t48_env):
         up = client.post(
             "/api/tasks",
             headers=headers,
-            data={"tenant_id": "3", "mode": "rules"},
+            data={"tenant_id": str(t48_env["legal_id"]), "mode": "rules"},
             files={"files": ("接线验证样例.docx", f,
                              "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )

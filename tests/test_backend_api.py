@@ -353,7 +353,7 @@ def test_11_dashboard_stats_with_seeded_data(e2e_env):
     data = resp.json()
     assert data["total_tasks"] >= 4
     assert data["done_tasks"] >= 3
-    assert len(data["tenant_breakdown"]) == 3
+    assert len(data["tenant_breakdown"]) == 1
     assert data["high_count"] > 0
     assert data["efficiency"]["manual_review_min_per_page"] == 8.0
 
@@ -987,8 +987,12 @@ def test_35_t56_reports_export_zip_packs_multiple_files_with_utf8_names(e2e_env)
             .order_by(ReviewTask.id.asc())
             .all()
         )
-        assert len(legal_tasks) >= 2
-        target_ids = [legal_tasks[0].id, legal_tasks[1].id]
+        # T61 部门精简后全部演示任务同挂法务部，按文件名精准取两份目标
+        target_ids = [
+            t.id for t in legal_tasks
+            if t.file_name in ("测试服务合同-含风险样本.docx", "NDA-01.docx")
+        ]
+        assert len(target_ids) == 2
 
     resp = client.post(
         "/api/reports/export-zip",
@@ -1016,18 +1020,26 @@ def test_36_t56_reports_export_zip_skips_unauthorized_or_missing_and_422_over_li
     headers = {"Authorization": f"Bearer {spec_token}"}
 
     with SessionLocal() as session:
+        # T61 部门精简后种子无他租户任务，显式补建越权样本
+        from backend.models import Tenant as _Tenant
+        other_tenant = session.query(_Tenant).filter(_Tenant.code != "dept_legal").first()
+        if other_tenant is None:
+            other_tenant = _Tenant(code="dept_sales", name="销售部")
+            session.add(other_tenant)
+            session.commit()
+            session.refresh(other_tenant)
+        other_tenant_task = ReviewTask(
+            title="越权样本任务", file_name="other.docx", file_path="x",
+            mode="rules", status="done", tenant_id=other_tenant.id,
+        )
+        session.add(other_tenant_task)
+        session.commit()
         own_task = (
             session.query(ReviewTask)
             .filter_by(tenant_id=legal_tid, status="done")
             .first()
         )
-        other_tenant_task = (
-            session.query(ReviewTask)
-            .filter(ReviewTask.tenant_id != legal_tid)
-            .first()
-        )
         assert own_task is not None
-        assert other_tenant_task is not None
         own_tid = own_task.id
         other_tid = other_tenant_task.id
 
