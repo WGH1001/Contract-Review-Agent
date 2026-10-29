@@ -637,8 +637,8 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行 -->
-            <el-table-column prop="article" label="条文号" width="135">
+            <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行；168px 预留 9 字条文号（如“第一千二百三十四条”）避免溢出触发 text-overflow 渲染出被裁剪的“..”假省略号 -->
+            <el-table-column prop="article" label="条文号" width="168">
               <template #default="{ row }">
                 <code class="article-code statute-article-no">{{ row.article }}</code>
               </template>
