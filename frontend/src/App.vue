@@ -89,17 +89,17 @@ const MODEL_PRESETS: ModelPresetItem[] = [
     label: '智谱开放平台 (BigModel)',
     provider_name: '智谱开放平台',
     base_url: 'https://open.bigmodel.cn/api/paas/v4',
-    model_flash: 'glm-4-flash',
-    model_flagship: 'glm-4-plus',
-    supports_reasoning_effort: false,
+    model_flash: 'glm-5.3-flash',
+    model_flagship: 'glm-5.3',
+    supports_reasoning_effort: true,
   },
   {
     key: 'deepseek',
     label: 'DeepSeek 官方开放平台',
     provider_name: 'DeepSeek',
-    base_url: 'https://api.deepseek.com/v1',
-    model_flash: 'deepseek-chat',
-    model_flagship: 'deepseek-chat',
+    base_url: 'https://api.deepseek.com',
+    model_flash: 'deepseek-flash',
+    model_flagship: 'deepseek-v4-pro',
     supports_reasoning_effort: false,
   },
   {
@@ -107,17 +107,17 @@ const MODEL_PRESETS: ModelPresetItem[] = [
     label: 'Kimi (月之暗面 Moonshot)',
     provider_name: 'Kimi',
     base_url: 'https://api.moonshot.cn/v1',
-    model_flash: 'moonshot-v1-8k',
-    model_flagship: 'moonshot-v1-32k',
+    model_flash: 'kimi-k3.1-pro-highspeed',
+    model_flagship: 'kimi-k3.1-pro',
     supports_reasoning_effort: false,
   },
   {
     key: 'qwen',
     label: '通义千问 (阿里云百炼 DashScope)',
     provider_name: '通义千问',
-    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model_flash: 'qwen-plus',
-    model_flagship: 'qwen-max',
+    base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+    model_flash: 'qwen3.8-flash',
+    model_flagship: 'qwen3.8-max',
     supports_reasoning_effort: false,
   },
   {
@@ -125,8 +125,8 @@ const MODEL_PRESETS: ModelPresetItem[] = [
     label: 'SiliconFlow (硅基流动)',
     provider_name: 'SiliconFlow',
     base_url: 'https://api.siliconflow.cn/v1',
-    model_flash: 'Qwen/Qwen2.5-7B-Instruct',
-    model_flagship: 'deepseek-ai/DeepSeek-V3',
+    model_flash: 'deepseek-ai/DeepSeek-V4-Flash',
+    model_flagship: 'deepseek-ai/DeepSeek-V4-Pro',
     supports_reasoning_effort: false,
   },
   {
@@ -155,10 +155,10 @@ const modelConfigMeta = reactive({
 
 const modelConfigForm = reactive({
   provider_name: 'DeepSeek',
-  base_url: 'https://api.deepseek.com/v1',
+  base_url: 'https://api.deepseek.com',
   api_key: '',
-  model_flash: 'deepseek-chat',
-  model_flagship: 'deepseek-chat',
+  model_flash: 'deepseek-flash',
+  model_flagship: 'deepseek-v4-pro',
   supports_reasoning_effort: false,
   enabled: true,
 })
@@ -532,7 +532,7 @@ onMounted(() => {
         <el-form-item label="接口地址 (URL)" required>
           <el-input
             v-model.trim="modelConfigForm.base_url"
-            placeholder="https://api.deepseek.com/v1"
+            placeholder="https://api.deepseek.com"
             maxlength="256"
           />
         </el-form-item>
@@ -551,12 +551,13 @@ onMounted(() => {
           />
         </el-form-item>
 
-        <el-form-item label="快速模型 (Flash)" required>
+        <el-form-item label="快速模型" required>
           <el-input
             v-model.trim="modelConfigForm.model_flash"
-            placeholder="用于法务问答、提取与轻量评估，如 deepseek-chat"
+            placeholder="用于法务问答、提取与轻量评估，如 deepseek-flash"
             maxlength="128"
           />
+          <span class="form-item-hint">即 Flash 档：轻量快速模型，区别于下方旗舰模型</span>
         </el-form-item>
 
         <el-form-item label="旗舰模型" required>
