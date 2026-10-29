@@ -242,6 +242,25 @@ docker compose up -d --force-recreate app
 
 在此之前维持智谱直连 demo，不切换公司网关。
 
+### T62 · Nginx 入口层（赛后增强卡，2026-10-29 立卡）
+
+**背景**：竞赛交付封版 v2.0.29 为三容器单端口 8000 直连；公司智能体应用平台支持交付物后更新，遂将部署架构升级为标准入口层（对外 80 → 反代 app:8000），补齐 HTTPS 承接位、静态缓存与访问日志能力，并与样例部署包结构（deploy/nginx/）对齐。**时点：交付会（10-30）之后实施，封版包不含本卡内容。**
+
+**改动清单**：
+
+1. `docker-compose.yml`：新增 nginx 服务（image: nginx:alpine，挂载 deploy/nginx/nginx.conf 与 frontend/dist，对外 80:80）；app 容器去除对外端口映射（容器网络内 8000 保留）；
+2. `deploy/nginx/nginx.conf`：适配容器化路径——现 `root /var/www/...` 为假想路径需改为挂载点实际路径；upstream 指 `app:8000`；SSE 三件套（proxy_buffering off / proxy_cache off / 300s 超时）已配好，验收时专项实测流式问答与任务进度流；
+3. `install.sh`：导入第 4 个镜像 nginx-alpine；探针与访问 URL 端口随对外端口调整；
+4. **端口与架构口径同步（改动面大头，逐处清单）**：3_应用文档三 docx（"三容器单端口 8000"→"四容器 nginx 入口 80"）、5_赋能资料 概要设计 / 开发计划 / 产品原型 html、会议材料流程图 html、部署包 README 与 docs/DEPLOY.md、docs/OPERATIONS.md、源码包 BUILD_INFO、打包对照文档；
+5. 部署包重打：4 镜像（新增 contract-review-nginx-alpine.tar.gz）+ 更新 compose / scripts / docs；源码包同步新增 deploy/nginx/；
+6. HANDOVER_V2 发版记录 / 冷启动口令口径更新。
+
+**验收线**：363 项 pytest 零回归（纯部署层，预期零 Python 改动）+ 部署冒烟（探针走 80）+ SSE 流式问答专项实测 + `grep -rn "8000 直连"` 口径复查清零（容器内部端口除外）。
+
+**明确不做**：不改 backend/ core/ 与前端源码；不申请 HTTPS 证书（仅预留承接位）；不做 SaaS。
+
+**分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
+
 ## 9. 质量与性能基线
 
 ### 9.1 V1 核心实测
