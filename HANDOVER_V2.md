@@ -13,8 +13,8 @@
 - 版本：**v2.0.29**
 - 后端：**363 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
-- 压测：15 份合成语料 15/15；PostgreSQL + Redis 三容器实测端到端约 1.5s，吞吐约 10 任务/秒
-- 运行形态：app + PostgreSQL 16 + Redis 7，Docker 三容器，单端口 8000
+- 压测：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
+- 运行形态：Nginx 入口（对外 80，T62）+ app + PostgreSQL 16 + Redis 7，Docker 四容器
 - 模型：默认 demo，智谱 `glm-5.3-flash` 直连；prod 配置已预留
 - 验收命令：
 
@@ -244,7 +244,7 @@ docker compose up -d --force-recreate app
 
 ### T62 · Nginx 入口层（赛后增强卡，2026-10-29 立卡）
 
-**背景**：竞赛交付封版 v2.0.29 为三容器单端口 8000 直连；公司智能体应用平台支持交付物后更新，遂将部署架构升级为标准入口层（对外 80 → 反代 app:8000），补齐 HTTPS 承接位、静态缓存与访问日志能力，并与样例部署包结构（deploy/nginx/）对齐。**时点：交付会（10-30）之后实施，封版包不含本卡内容。**
+**背景**：竞赛交付封版 v2.0.29 为三容器单端口 8000 直连；公司智能体应用平台支持交付物后更新，遂将部署架构升级为标准入口层（对外 80 → 反代 app:8000），补齐 HTTPS 承接位、静态缓存与访问日志能力，并与样例部署包结构（deploy/nginx/）对齐。**时点：2026-10-30 上午已落地（用户拍板提前实施；部署包与源码包均已含本卡内容）。验收：363 pytest 零回归；四容器冒烟全过（/api/health/ready 走 80、静态 index+assets、直连 8000 宿主机已拒、登录、SSE 问答流分块到达无缓冲 全过）；冒烟中修正 install.sh 探针误用 /api/version（实际路由为 /api/health(/ready)）。**
 
 **改动清单**：
 
@@ -274,7 +274,7 @@ docker compose up -d --force-recreate app
 - 后端 363 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
-- 三容器端到端约 1.5s；
+- 容器化部署端到端约 1.5s；
 - OCR 扫描件真实-01 实测 1 高 2 中；
 - 扫描件 Redline 实测 3 处 Highlight 命中；
 - 知识库热管理手动实测：新增法条后问答立即引用；
@@ -327,7 +327,14 @@ docker compose up -d --force-recreate app
 | v2.0.28 | 2026-10-29 | 用户级模型页面配置：自定义大模型 + Key 加密落库 + 回退默认链路（T60） |
 | v2.0.29 | 2026-10-29 | 自定义红线数值阈值模式（模式 C）+ 演示部门精简（T61） |
 
-> **v2.0.29 收尾补记（2026-10-29 下午，竞赛交付封版口径）**：T61 之后另有 4 笔收尾 commit
+> **T62 部署层增强补记（2026-10-30 上午）**：Nginx 入口层落地——四容器编排
+> （nginx:alpine 对外 80 反代 app:8000，app 移除宿主机 8000 映射实现隔离）；
+> nginx.conf 迁至 deploy/nginx/（root=/usr/share/nginx/html，SSE 三件套保留并实测）；
+> 对外端口 APP_PORT 变量化（默认 80，本机 80 被 Windows HTTP.sys 占用时 .env 设 8080 改道）；
+> install.sh 升级 4 镜像导入与 80 口径；部署包/源码包重打（新增 contract-review-nginx-alpine.tar.gz、
+> 清理 data/knowledge/backup/ 7 个历史备份）；文档口径同步 15+ 处（三 docx/赋能 md/README/HANDOVER/
+> 冷启动/演示两件/打包对照）。代码与版本号零改动（纯部署层，v2.0.29 封版号不变）。
+> > **v2.0.29 收尾补记（2026-10-29 下午，竞赛交付封版口径）**：T61 之后另有 4 笔收尾 commit
 > 随交付镜像一并入库（均未立新卡、未 bump 版本号）：① 五家预设平台模型名与端点更新
 > （glm-5.3-flash/glm-5.3、deepseek-flash/v4-pro、kimi-k3.1-pro(-highspeed)、
 > qwen3.8-flash/max、DeepSeek-V4-Flash/Pro，moonshot-v1 系列官方已下线）；② /test

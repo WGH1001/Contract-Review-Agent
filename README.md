@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.29 · 363 项自动化测试全绿 · Docker 三容器部署（app + PostgreSQL 16 + Redis） · 单端口全栈**
+**V2.0.29 · 363 项自动化测试全绿 · Docker 四容器部署（Nginx 入口 + app + PostgreSQL 16 + Redis）**
 
 ---
 
@@ -17,7 +17,7 @@
 | 🗂 **问答历史会话** | 多轮对话自动持久化：历史侧栏、按合同归档、重命名、跨合同回看，切菜单/刷新/重登均不丢 |
 | 🎚️ **三档推理深度** | ⚡ 极速（2 轮工具/15s）· ⚖️ 均衡（3 轮/33s）· 🧠 深度（3 轮/12000 token 预算/1500 字详尽口径），档位联动 Token 预算与工具轮次 |
 | 🏢 **多租户隔离** | 部门级红线配置、误报记忆、台账数据互相隔离；角色双级（法务专员 / 管理员）+ 全自动审计日志 |
-| 🗄 **生产级存储** | PostgreSQL 16 主库（7 表迁移已对账）+ Redis 队列与热点缓存，三容器编排一键拉起 |
+| 🗄 **生产级存储** | PostgreSQL 16 主库（7 表迁移已对账）+ Redis 队列与热点缓存，四容器编排一键拉起 |
 | 🧠 **误报记忆（越用越准）** | 人工标记"误报/确认"沉淀为部门记忆，同类条款（规则 + 文本相似度 ≥85%）后续自动抑制 |
 | 📄 **扫描件 OCR + 批注** | 图片版 PDF 自动文字识别与完整审查（实测政采扫描件 1 高 2 中），OCR 夹心层让扫描件 Redline 批注精准回写（实测 3 处高亮） |
 | 🔐 **生产级安全** | bcrypt 账号密码加盐哈希（存量演示账号零破坏兼容）+ AUTH_SECRET 启动守卫 + 前端改密界面与首次改密提示 + 运维一键改密工具 |
@@ -32,7 +32,7 @@
 ④ 服务层   FastAPI 异步后端 · Redis/进程内双模任务队列 · SSE 实时推送 · HMAC 鉴权 · 审计
 ③ 引擎层   规则引擎（15 条红线）· ReAct 循环 + 四工具 · 溯源校验 · Redline 批注 · OCR
 ② 网关层   llm_gateway 配置驱动：demo=智谱云端 / prod=内网私有化，一键切换
-⓪ 基础层   Docker 三容器（app + PostgreSQL 16 + Redis）· 挂载卷持久化 · 一键迁移脚本
+⓪ 基础层   Docker 四容器（Nginx 入口 80 + app + PostgreSQL 16 + Redis）· 挂载卷持久化 · 一键迁移脚本
 ① 数据层   SQLAlchemy 双驱动（生产 PostgreSQL 16 / 回退 SQLite）· 法条知识库 · 标准模板库 · 反馈记忆
 ```
 
@@ -45,7 +45,7 @@
 
 ```bash
 docker compose up --build -d
-# 浏览器打开 http://127.0.0.1:8000
+# 浏览器打开 http://127.0.0.1（Nginx 入口 80；本机 80 被占时在 .env 设 APP_PORT 改道）
 ```
 
 ### 方式 B · 本地开发
@@ -72,7 +72,7 @@ python -m uvicorn backend.main:app --port 8000
 | `PRIVATE_API_KEY` | 内网私有化模型 Key（prod 环境，预留） |
 | `AUTH_SECRET` | HMAC 令牌签名密钥（生产必设；缺省仅 DEBUG 模式可用） |
 | `DATABASE_URL` | 数据库连接串（默认 SQLite；PG：postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review） |
-| `REDIS_URL` | Redis 连接串（三容器部署：redis://redis:6379/0；留空 = 进程内回退） |
+| `REDIS_URL` | Redis 连接串（四容器部署：redis://redis:6379/0；留空 = 进程内回退） |
 | `ENABLE_API_DOCS` | `0` 时关闭 `/docs`、`/redoc` 与 `openapi.json`；生产建议关闭 |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | PostgreSQL 容器账密；仅首次初始化数据卷时生效 |
 | `FRAME_ANCESTORS` | iframe 内嵌白名单，生成 `Content-Security-Policy: frame-ancestors` |
@@ -138,4 +138,4 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 
 ---
 
-*Docker 三容器 · FastAPI · PostgreSQL 16 · Redis · Vue3 · TypeScript · SQLAlchemy · ECharts · 智谱 glm-5.3-flash（可切换私有化模型）*
+*Docker 四容器（Nginx 入口）· FastAPI · PostgreSQL 16 · Redis · Vue3 · TypeScript · SQLAlchemy · ECharts · 智谱 glm-5.3-flash（可切换私有化模型）*
