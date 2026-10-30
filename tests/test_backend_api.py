@@ -353,7 +353,7 @@ def test_11_dashboard_stats_with_seeded_data(e2e_env):
     data = resp.json()
     assert data["total_tasks"] >= 4
     assert data["done_tasks"] >= 3
-    assert len(data["tenant_breakdown"]) == 1
+    assert len(data["tenant_breakdown"]) == 3
     assert data["high_count"] > 0
     assert data["efficiency"]["manual_review_min_per_page"] == 8.0
 

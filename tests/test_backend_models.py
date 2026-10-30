@@ -132,11 +132,11 @@ def test_seed_demo_data_completeness_and_roles(tmp_path):
         tasks = session.query(ReviewTask).all()
         findings = session.query(ReviewFinding).all()
 
-        assert len(tenants) == 1
-        assert {t.code for t in tenants} == {'dept_legal'}
+        assert len(tenants) == 3
+        assert {t.code for t in tenants} == {'dept_procurement', 'dept_sales', 'dept_legal'}
         assert len(users) == 2
         assert {u.role for u in users} == {'specialist', 'admin'}
-        assert len(configs) == 1
+        assert len(configs) == 3
         assert len(tasks) >= 4
         assert len(findings) > 0
 

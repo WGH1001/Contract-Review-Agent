@@ -5,9 +5,9 @@
     1. 双驱动引擎构建：本地默认 sqlite:///data/enterprise.db（WAL 并发模式），
        生产经环境变量 DATABASE_URL 一键切换 PostgreSQL 16；
     2. SessionLocal 会话工厂（FastAPI 依赖注入友好：check_same_thread=False）；
-    3. 建表 + 幂等种子数据：T61 精简为 1 个默认法务部租户（dept_legal）+ 双角色用户
+    3. 建表 + 幂等种子数据：3 租户（采购部/销售部/法务部）+ 双角色用户
        + 租户 RuleConfig（阈值读自 config/rules.yaml meta，与 V1.0 红线立场一致）
-       + 演示审查台账（统一挂载至 dept_legal）。
+       + 演示审查台账（按合同类型分挂对应部门）。
 
 设计红线：
     ★ 全部操作幂等：init_db 重复调用不报错、种子不翻倍；
@@ -34,8 +34,9 @@ __all__ = [
     'AuditLog', 'UserModelConfig',
 ]
 
-# T61 种子租户精简为仅保留法务部（dept_legal）
 SEED_TENANTS = [
+    {'code': 'dept_procurement', 'name': '采购部'},
+    {'code': 'dept_sales', 'name': '销售部'},
     {'code': 'dept_legal', 'name': '法务部'},
 ]
 SEED_USERS = [
@@ -199,7 +200,7 @@ def seed_demo_data(session) -> dict:
         'findings': 0,
     }
 
-    # 1. 幂等写入种子租户（T61 精简为仅法务部 dept_legal）
+    # 1. 幂等写入 3 个租户
     tenant_by_code = {}
     for t_spec in SEED_TENANTS:
         existing_t = session.query(Tenant).filter_by(code=t_spec['code']).first()
@@ -252,7 +253,7 @@ def seed_demo_data(session) -> dict:
     if raw_seed_demo in ('0', 'false', 'no', 'off'):
         return counts
 
-    # 4. 幂等写入演示台账及对应 ReviewFinding（T61 原 dept_procurement / dept_sales 任务统一改挂 dept_legal）
+    # 4. 幂等写入演示台账及对应 ReviewFinding（按合同类型分挂对应部门）
     gt_items = _load_ground_truth_expected()
 
     demo_tasks_spec = [
@@ -291,7 +292,7 @@ def seed_demo_data(session) -> dict:
             'cost': 0.0,
             'elapsed_sec': 0.42,
             'error_msg': None,
-            'tenant_code': 'dept_legal',
+            'tenant_code': 'dept_procurement',
             'creator_name': 'specialist',
             'finding_specs': [
                 (gt_items[10], 'active'),
@@ -312,7 +313,7 @@ def seed_demo_data(session) -> dict:
             'cost': 0.0112,
             'elapsed_sec': 19.8,
             'error_msg': None,
-            'tenant_code': 'dept_legal',
+            'tenant_code': 'dept_sales',
             'creator_name': 'specialist',
             'finding_specs': [
                 (gt_items[4], 'active'),

@@ -257,10 +257,10 @@ def test_05_invalid_numeric_rule_rejected_by_schema_and_router(tmp_path):
         engine.dispose()
 
 
-def test_06_seed_tenants_simplified_to_single_legal_dept(tmp_path):
-    """⑥ 三租户精简后种子只建 1 租户（dept_legal）+ 2 用户 + 1 条 RuleConfig，且幂等不翻倍。"""
-    assert len(SEED_TENANTS) == 1
-    assert SEED_TENANTS[0] == {"code": "dept_legal", "name": "法务部"}
+def test_06_seed_tenants_restored_three_departments(tmp_path):
+    """⑥ 种子建 3 租户（采购/销售/法务）+ 2 用户 + 3 条 RuleConfig，且幂等不翻倍。"""
+    assert len(SEED_TENANTS) == 3
+    assert {t["code"] for t in SEED_TENANTS} == {"dept_procurement", "dept_sales", "dept_legal"}
 
     db_file = tmp_path / "t61_seed.db"
     engine = init_db(f"sqlite:///{db_file.as_posix()}", seed=False)
@@ -269,17 +269,17 @@ def test_06_seed_tenants_simplified_to_single_legal_dept(tmp_path):
         with SessionLocal() as session:
             c1 = seed_demo_data(session)
             session.commit()
-            assert c1["tenants"] == 1
+            assert c1["tenants"] == 3
             assert c1["users"] == 2
-            assert c1["rule_configs"] == 1
+            assert c1["rule_configs"] == 3
 
             tenants = session.query(Tenant).all()
             users = session.query(User).all()
             rule_cfgs = session.query(RuleConfig).all()
-            assert len(tenants) == 1
-            assert tenants[0].code == "dept_legal"
+            assert len(tenants) == 3
+            assert {t.code for t in tenants} == {"dept_procurement", "dept_sales", "dept_legal"}
             assert len(users) == 2
-            assert len(rule_cfgs) == 1
+            assert len(rule_cfgs) == 3
 
             # 再次调用幂等为 0
             c2 = seed_demo_data(session)
