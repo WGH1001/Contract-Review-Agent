@@ -545,7 +545,7 @@ function handleExportCsv() {
         <div class="source-box base-box">
           <div class="source-box-header">
             <span class="version-badge v1-badge">V1 基准稿（我方底稿 / 上一轮版本）</span>
-            <el-radio-group v-model="baseMode" size="small" :disabled="baseLockedFromQuery">
+            <el-radio-group v-model="baseMode" :disabled="baseLockedFromQuery">
               <el-radio-button value="task">历史审查任务</el-radio-button>
               <el-radio-button value="upload">上传本地文件</el-radio-button>
             </el-radio-group>
@@ -613,7 +613,7 @@ function handleExportCsv() {
         <div class="source-box target-box">
           <div class="source-box-header">
             <span class="version-badge v2-badge">V2 修订稿（对方返回稿 / 最新谈判稿）</span>
-            <el-radio-group v-model="targetMode" size="small">
+            <el-radio-group v-model="targetMode">
               <el-radio-button value="upload">上传本地文件</el-radio-button>
               <el-radio-button value="task">历史审查任务</el-radio-button>
             </el-radio-group>
@@ -689,7 +689,6 @@ function handleExportCsv() {
 
         <el-button
           type="primary"
-          size="large"
           :loading="comparing"
           @click="handleCompare"
         >

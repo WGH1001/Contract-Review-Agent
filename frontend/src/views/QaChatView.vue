@@ -631,6 +631,7 @@ onUnmounted(() => {
           <span class="ctx-label">合同上下文：</span>
           <el-select
             :model-value="selectedTaskId"
+            size="small"
             placeholder="请选择已完成的审查合同…"
             style="width: 320px"
             :loading="loadingTasks"
