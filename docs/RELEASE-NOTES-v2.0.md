@@ -1,8 +1,11 @@
-# Contract-Review-Agent · v2.0.0 Release Notes（企业级全栈正式版）
+# Contract-Review-Agent · v2.0.29 Release Notes（企业级全栈 · 竞赛交付版）
 
-> **发布版本**：`v2.0.0`  
-> **封板日期**：2026-10-18  
-> **架构定位**：基于“主干确定性状态机（Deterministic Workflow）+ 局部有界 ReAct 智能体（Bounded ReAct Agent）”的五层企业级合同风险审查与法务交付系统。
+> **发布版本**：`v2.0.29`  
+> **封板日期**：2026-10-30  
+> **架构定位**：基于“主干确定性状态机（Deterministic Workflow）+ 局部有界 ReAct 智能体（Bounded ReAct Agent）”的五层企业级合同风险审查与法务交付系统。  
+> **部署形态**：Docker 四容器（Nginx 统一入口 80 + app 全栈 + PostgreSQL 16 + Redis 7），支持离线一键部署。  
+> **质量基线**：363 项 pytest 全绿 · 前端构建零错误 · 15 份并发压测 15/15（端到端 ~1.5s）。  
+> **阅读说明**：本文为 v2.0.0 → v2.0.29 全量编年史，首章为 v2.0.0 核心亮点，自上而下按版本迭代追加，最底部为最新增补。
 
 ---
 
