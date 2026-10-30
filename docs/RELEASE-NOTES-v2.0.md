@@ -20,8 +20,8 @@
 3. **🔍 非标公告噪音剥离 + 扫描件 PDF 离线中文 OCR 端到端闭环（T14 / T29）**
    - 自动识别并剥离上市公司公告类 PDF 头尾非合同正文噪音（董事会决议、证券代码头、保荐核查意见尾），消除盲测噪音误报且对标准合同零误伤；
    - 集成 `rapidocr-onnxruntime` 离线中文 OCR 引擎：当检测到扫描件/图片型 PDF 时自动以 200 DPI 渲染识别，并生成 `<file>.ocr.txt` 伴生缓存，后续法务问答直接秒读缓存。
-4. **🏢 多租户部门隔离 + 15 条红线规则独立启停 + 全自动合规审计（T18 ~ T23）**
-   - 基于 SQLAlchemy 2.0 构建 8 张核心关系型数据表（`tenants` / `users` / `review_tasks` / `review_findings` / `rule_configs` / `audit_logs` / `qa_sessions` / `user_model_configs`），多租户部门隔离——各部门拥有独立的阈值配置、自定义红线与误报记忆库；
+4. **🏢 部门级隔离与独立配置 + 15 条内置红线独立启停 + 全自动合规审计（T18 ~ T23 / T61）**
+   - 基于 SQLAlchemy 2.0 构建 8 张核心关系型数据表（`tenants` / `users` / `review_tasks` / `review_findings` / `rule_configs` / `audit_logs` / `qa_sessions` / `user_model_configs`），租户级数据隔离贯穿全链路（各阈值配置、自定义红线、误报记忆库相互独立）；多租户架构完整保留，演示数据聚焦法务部，生产部署可按需扩展任意部门；
    - HMAC-SHA256 令牌鉴权（支持生产级账号密码校验与演示一键填入）+ FastAPI 写操作审计中间件自动留痕。
 5. **🐳 Nginx 统一入口静态托管与四容器一键部署（T28 / T33 / T34 / T62）**
    - Vue 3 + TypeScript + Element Plus（自研深路径按需引入，打包体积缩减 58%）构建产物由 Nginx 入口（`80`）直接分发，`/api/` 反代容器网络内 app 服务（应用端口不对外暴露）；四容器 `docker-compose.yml`（nginx + app + PostgreSQL 16 + Redis 7）、离线镜像一键安装脚本与 Windows/Linux 部署脚本开箱即用。
