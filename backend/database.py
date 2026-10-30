@@ -40,7 +40,7 @@ SEED_TENANTS = [
     {'code': 'dept_legal', 'name': '法务部'},
 ]
 SEED_USERS = [
-    {'username': 'specialist', 'display_name': '法务专员小魏', 'role': 'specialist', 'tenant_code': 'dept_legal'},
+    {'username': 'specialist', 'display_name': '法务专员', 'role': 'specialist', 'tenant_code': 'dept_legal'},
     {'username': 'admin', 'display_name': '管理员', 'role': 'admin', 'tenant_code': 'dept_legal'},
 ]
 
