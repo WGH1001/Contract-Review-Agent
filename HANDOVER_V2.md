@@ -281,7 +281,7 @@ docker compose up -d --force-recreate app
 
 **明确不做**：无人确认的全自动直写；爬取/联网同步（T64 范畴）；修改 statutes.json 既有字段结构（只允许向后兼容新增可选字段）。
 
-**分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
+**分工**：实现 AI = Gemini（用户上传文件原文 + 落盘）。**时点：2026-11-01 凌晨已落地并验收（cda7790）**——架构侧验收：新增 test_t63 全绿 + 367 pytest 零回归 + build 零错误；官方底表 data/knowledge/official/min-fa-dian.json（民法典全文 1260 条，序号连续零缺失，生成脚本 scripts/build_official_baseline_mfd.py）已生成，真底表五场景冒烟全过（真条 verified / 改条文号 mismatched_article / 错别字 tampered+差异定位 / 白名单外 unverifiable）；**意外收获：交叉验证发现库内精选 12 处笔误**（第三/九/十/六十四/六十五/六十七条、第五百一十一/五百二十六/五百六十五/五百八十三/六百二十六/六百三十四条，经人民网权威源抽查证实底表为准），库内修复列入待办。
 
 ### T64 · 法条库一键同步（白名单权威库，2026-11-01 立卡）
 
