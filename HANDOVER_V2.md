@@ -261,7 +261,45 @@ docker compose up -d --force-recreate app
 
 **分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
 
-## 9. 质量与性能基线
+### T63 · 法条库智能导入与真伪校验（2026-11-01 立卡）
+
+**背景**：周五（10-30）18:00 交付会反馈两条：① 自定义法条靠人工逐条填写"太慢、对人的要求太多"；② "怎么检验输入的法条是不是真实存在的"。本卡回应两条：AI 辅助导入把人的工作量从"逐条填表"降到"粘贴→扫一眼→确认"；导入时三道校验防假法条入库。**设计立场：AI 干活、人确认——不做无人确认的静默直写**（LLM 有幻觉，假法条混入审查依据比录入慢危害大一个量级；该立场即对领导"全自动"诉求的正式答复口径）。
+
+**改动清单**：
+
+1. `backend/routers/knowledge.py` 新增 `POST /api/knowledge/statutes/parse`（AI 解析、不入库）：入参 `raw_text`（粘贴的法条原文，可整章整部）+ 可选 `law_hint`；复用 core/llm_gateway 既有链路（client=None 参数化，支持 T60 用户配置），未配 Key 时 422 明确提示；返回结构化候选列表 `[{law, article, title, content, keywords, status}]`，`status` 由服务端查重得出（`new` / `conflict`——law+article 与库内精确匹配即 conflict）；
+2. 新增校验模块 `core/statute_verifier.py`（纯函数，供 parse 端点与手动单条添加共用）：① 查重（law+article 精确比对 statutes.json）；② 格式校验（条文号匹配 `^第[一二三四五六七八九十百千零两]+条$`、content 非空且 ≥10 字、无截断省略号）；③ 官方底表比对（`(法规名, 条文号)` 与底表字面比对——底表未同步的法规返回"无官方底表，无法字面核验"占位，T64 落地后自动生效）；
+3. `frontend/src/views/KnowledgeView.vue` 新增"智能导入"弹窗：粘贴区 + 解析按钮 + 候选表格（勾选、conflict 行高亮并禁选）→ 确认后走既有 `POST /statutes/batch` 入库；手动单条添加表单保存前触发同款校验函数（conflict 阻断、格式错误提示）；
+4. 测试：`tests/test_t63_statute_import.py`（parse 端点 mock LLM、校验函数三道全分支、batch 兼容、conflict 阻断）。
+
+**既有资产（实现时直接复用，勿重造）**：`knowledge.py` 已有 `_atomic_write_json`（带 backup）、`_build_statute_entry`、`POST /statutes/batch` 批量导入；`statutes.json` 现有 65 条、schema 五字段 `{law, article, title, content, keywords}`，法律仅《民法典》+《合同编通则司法解释》两种；LLM 网关复用 `client=None` 参数化链路（参照 qa.py / model_config.py 用法）。
+
+**验收线**：新增测试全绿 + 363 项 pytest 零回归 + 前端 build 零错误；实测粘贴《民法典》任一章节能切出全部条目并正确标出库内已有的 conflict 行；未配 Key 时 parse 端点 422 文案清晰。
+
+**明确不做**：无人确认的全自动直写；爬取/联网同步（T64 范畴）；修改 statutes.json 既有字段结构（只允许向后兼容新增可选字段）。
+
+**分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
+
+### T64 · 法条库一键同步（白名单权威库，2026-11-01 立卡）
+
+**背景**：同 T63 会议反馈的"一个按钮自动更新最新法条"。设计基线（与用户、Gemini 三方讨论收敛）：**法源相关性判断用人工白名单（极稳定、零幻觉），切条用确定性正则（零 Token、零幻觉），AI 全程不参与生成法条内容**。与产品离线卖点的冲突用双通道解决：联网实例一键同步、离线实例走法条包导入。**依赖 T63 的校验函数**（底表比对用），建议 T63 先行。
+
+**改动清单**：
+
+1. 白名单配置 `config/law_whitelist.yaml`：法规清单（法规全名、flk 检索词、启用位）；初始启用集从紧——《中华人民共和国民法典》（全文）+《合同编通则司法解释》；候选池注释备查（招投标法 / 政府采购法 / 保障中小企业款项支付条例 / 反不正当竞争法 / 著作权法 / 劳动合同法）；
+2. 抓取与切条模块 `core/law_fetcher.py`：按白名单调国家法律法规数据库（flk.npc.gov.cn 公开接口）检索并下载法律原文；**正则切条** `^第[一二三四五六七八九十百千零两]+条`（国家立法排版国标，0 Token 确定性切分）；接口加密/改版/断网时**明确报错不静默**；title/keywords 由规则生成（合同编条文 title 规则映射，keywords 留空可后补），不调 LLM；
+3. 同步端点：`POST /api/knowledge/sync`（admin 守卫）——抓取→切条→与库内 diff（law+article）→新增自动入库、修订覆盖并保留痕迹（source='sync' 标记 + 更新前后记录）；返回本次更新清单；`GET /api/knowledge/sync/last` 查上次同步记录；
+4. 离线双通道：`GET /api/knowledge/sync/export-package`（admin，导出官方底表包）+ `POST /api/knowledge/sync/import-package`（admin，离线实例导入升级）——保证纯内网部署也能升级法条库；
+5. 前端 KnowledgeView：顶部"一键同步"按钮（admin 可见）+ 更新清单弹窗 + 离线包导入入口；
+6. 审查链路验证（不改代码）：法条池扩大后 RAG/BM25 检索延迟实测（T49 热刷新机制已就绪），确认检索质量不劣化。
+
+**风险与兜底**：flk 接口无 SLA、可能加密或改版——失败显式报错 + 离线包兜底是第一原则；同步量增大后 `statutes.json` 体积与 BM25 性能需实测（必要时 T65 卡再评估入库形态，本卡不动数据结构）。
+
+**验收线**：新增 pytest（真实民法典片段切条、diff 逻辑、离线包导出→导入 round-trip 一致）+ 363 项零回归 + build 零错误；实测（需外网，注意系统代理）对民法典真同步一次、更新清单正确；离线通道 round-trip 通过；**grep 确认 LLM/网关零调用**（零幻觉口径的代码级证明）。
+
+**明确不做**：LLM 生成/改写任何法条内容；静默直写（更新清单必须落盘可查）；爬取白名单外任何内容；本卡不改 `statutes.json` 结构与审查内核。
+
+**分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
 
 ### 9.1 V1 核心实测
 
