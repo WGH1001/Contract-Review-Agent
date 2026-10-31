@@ -268,13 +268,16 @@ docker compose up -d --force-recreate app
 **改动清单**：
 
 1. `backend/routers/knowledge.py` 新增 `POST /api/knowledge/statutes/parse`（AI 解析、不入库）：入参 `raw_text`（粘贴的法条原文，可整章整部）+ 可选 `law_hint`；复用 core/llm_gateway 既有链路（client=None 参数化，支持 T60 用户配置），未配 Key 时 422 明确提示；返回结构化候选列表 `[{law, article, title, content, keywords, status}]`，`status` 由服务端查重得出（`new` / `conflict`——law+article 与库内精确匹配即 conflict）；
-2. 新增校验模块 `core/statute_verifier.py`（纯函数，供 parse 端点与手动单条添加共用）：① 查重（law+article 精确比对 statutes.json）；② 格式校验（条文号匹配 `^第[一二三四五六七八九十百千零两]+条$`、content 非空且 ≥10 字、无截断省略号）；③ 官方底表比对（`(法规名, 条文号)` 与底表字面比对——底表未同步的法规返回"无官方底表，无法字面核验"占位，T64 落地后自动生效）；
+2. 新增校验模块 `core/statute_verifier.py`（纯函数，供 parse 端点与手动单条添加共用）——**真伪校验核心 = 与官方底表逐字内容比对，不是仅查格式**（用户 11-01 明确要求：改条文号、错别字、篡改正文必须能识别）：
+   - **官方底表**：`data/knowledge/official/*.json`，schema `{"law": "《中华人民共和国民法典》", "articles": [{"article": "第五百八十六条", "content": "…原文…"}]}`；底表数据（民法典全文 + 合同编通则司法解释全文，权威公开文本整理）**由架构侧在实现期间生成提供**，实现方按 schema 写逻辑并用卡内附的小样例做测试；
+   - **四类判定**（normalize 后比对，底表命中即字面级真伪）：① `(法规名, 条文号)` 精确匹配且正文与底表一致 → `verified`；② 条文号相同但正文相似度 0.85~<1.0 → `tampered`（与官方原文存在差异，difflib 定位并列出差异片段——拦错别字/篡改）；③ 正文与底表**其他**条文一致但条文号不同 → `mismatched_article`（提示"正文与底表第Y条一致，条文号疑似有误"——拦改条文号）；④ 底表中无此条文号 → `not_found`（对已收录法规即疑似虚构）；法规不在底表 → `unverifiable`（降级提示，允许入库但界面标注"未核验"）；
+   - 辅助校验：查重（law+article 精确比对 statutes.json → conflict）与格式校验（条文号正则 `^第[一二三四五六七八九十百千零两]+条$`、content 非空 ≥10 字、无截断省略号）；
 3. `frontend/src/views/KnowledgeView.vue` 新增"智能导入"弹窗：粘贴区 + 解析按钮 + 候选表格（勾选、conflict 行高亮并禁选）→ 确认后走既有 `POST /statutes/batch` 入库；手动单条添加表单保存前触发同款校验函数（conflict 阻断、格式错误提示）；
 4. 测试：`tests/test_t63_statute_import.py`（parse 端点 mock LLM、校验函数三道全分支、batch 兼容、conflict 阻断）。
 
 **既有资产（实现时直接复用，勿重造）**：`knowledge.py` 已有 `_atomic_write_json`（带 backup）、`_build_statute_entry`、`POST /statutes/batch` 批量导入；`statutes.json` 现有 65 条、schema 五字段 `{law, article, title, content, keywords}`，法律仅《民法典》+《合同编通则司法解释》两种；LLM 网关复用 `client=None` 参数化链路（参照 qa.py / model_config.py 用法）。
 
-**验收线**：新增测试全绿 + 363 项 pytest 零回归 + 前端 build 零错误；实测粘贴《民法典》任一章节能切出全部条目并正确标出库内已有的 conflict 行；未配 Key 时 parse 端点 422 文案清晰。
+**验收线**：新增测试全绿 + 363 项 pytest 零回归 + 前端 build 零错误；实测粘贴《民法典》任一章节能切出全部条目并正确标出库内已有的 conflict 行；真伪比对专项实测：底表样例中"改条文号"与"正文含错别字"两例分别命中 `mismatched_article` 与 `tampered` 并给出差异定位；未配 Key 时 parse 端点 422 文案清晰。
 
 **明确不做**：无人确认的全自动直写；爬取/联网同步（T64 范畴）；修改 statutes.json 既有字段结构（只允许向后兼容新增可选字段）。
 
