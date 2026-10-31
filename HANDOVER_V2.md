@@ -293,7 +293,7 @@ docker compose up -d --force-recreate app
 2. 抓取与切条模块 `core/law_fetcher.py`：按白名单调国家法律法规数据库检索并下载法律原文；**正则切条** `^第[一二三四五六七八九十百千零两]+条`（国家立法排版国标，0 Token 确定性切分）；接口加密/改版/断网时**明确报错不静默**；title/keywords 由规则生成，不调 LLM。**⚠️ 2026-11-01 情报：flk.npc.gov.cn 已改版为纯前端 SPA，旧 /api/search 端点全部失效（返回 SPA HTML），实现时需重新探测接口**（抓包官方页面请求；受阻则降级方案 = 白名单法规的官方 docx/PDF 文件导入通道，T63 底表已有用户提供官方文件的成功先例）；
 3. 同步端点：`POST /api/knowledge/sync`（admin 守卫）——抓取→切条→与库内 diff（law+article）→新增自动入库、修订覆盖并保留痕迹（source='sync' 标记 + 更新前后记录）；返回本次更新清单；`GET /api/knowledge/sync/last` 查上次同步记录；
 4. 离线双通道：`GET /api/knowledge/sync/export-package`（admin，导出官方底表包）+ `POST /api/knowledge/sync/import-package`（admin，离线实例导入升级）——保证纯内网部署也能升级法条库；
-5. 前端 KnowledgeView：顶部"一键同步"按钮（admin 可见）+ 更新清单弹窗 + 离线包导入入口；
+5. 前端 KnowledgeView：顶部"一键同步"按钮（admin 可见）+ 更新清单弹窗 + 离线包导入入口；**顺带入口收纳（仅布局，逻辑零改动）**：JSON 批量导入与刷新两个低频按钮收进"更多"下拉菜单，与用户 2026-11-01 冗余分析结论一致；
 6. 审查链路验证（不改代码）：法条池扩大后 RAG/BM25 检索延迟实测（T49 热刷新机制已就绪），确认检索质量不劣化。
 
 **风险与兜底**：flk 接口无 SLA、已实际改版一次——失败显式报错 + 离线包兜底是第一原则；同步量增大后 `statutes.json` 体积与 BM25 性能需实测（必要时 T65 卡再评估入库形态，本卡不动数据结构）。
