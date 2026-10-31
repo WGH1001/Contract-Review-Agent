@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
-"""T49 / T51 / T52 · 法条与标准模板知识库管理路由：/api/knowledge。
+"""T49 / T51 / T52 / T63 · 法条与标准模板知识库管理路由：/api/knowledge。
 
 支持：
 1. GET    /api/knowledge/statutes              查询法条列表（登录用户可用，支持关键词、法典筛选与四键排序）
-2. POST   /api/knowledge/statutes              新增法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
+2. POST   /api/knowledge/statutes              新增法条（管理员守卫，T63 真伪/格式/查重校验 + 原子写 + 备份 + BM25 热刷新 + 审计）
 3. PUT    /api/knowledge/statutes              更新法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
 4. DELETE /api/knowledge/statutes              删除法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）
 5. POST   /api/knowledge/statutes/batch        批量导入法条包（管理员守卫，支持 append 或 replace 模式）
-6. GET    /api/knowledge/templates             动态扫描获取标准模板列表与元信息（含 is_builtin 标记）
-7. POST   /api/knowledge/templates/upload      上传 .docx/.pdf/.md/.txt 范本自动解析切分生成标准模板（管理员守卫）
-8. GET    /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码（支持内置与自定义模板）
-9. PUT    /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
-10. DELETE /api/knowledge/templates/{template_key} 删除自定义模板（管理员守卫，内置 3 套返 422 不可删，删前自动备份）
+6. POST   /api/knowledge/statutes/parse        T63 AI 辅助智能解析法条文本（只解析校验不入库，返回带 verify_status 与 conflict 的候选列表）
+7. POST   /api/knowledge/statutes/verify       T63 单条法条保存前真伪与格式预检端点
+8. GET    /api/knowledge/templates             动态扫描获取标准模板列表与元信息（含 is_builtin 标记）
+9. POST   /api/knowledge/templates/upload      上传 .docx/.pdf/.md/.txt 范本自动解析切分生成标准模板（管理员守卫）
+10. GET   /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码（支持内置与自定义模板）
+11. PUT   /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
+12. DELETE /api/knowledge/templates/{template_key} 删除自定义模板（管理员守卫，内置 3 套返 422 不可删，删前自动备份）
 """
 from datetime import datetime
 import json
@@ -26,15 +28,27 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 
 from backend import auth as auth_mod
+from backend.models import User, UserModelConfig
+from backend.utils.crypto import decrypt_api_key
+import core.llm_gateway as _llm_gateway_mod
+from core.llm_gateway import LLMClient, get_llm_client
 from core.parser import parse_document
 from core.rag import normalize_contract_type, reload_statutes_cache
 from core.splitter import split_clauses
+import core.statute_verifier as _statute_verifier_mod
+from core.statute_verifier import canonical_law_name, verify_statute
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _KNOWLEDGE_DIR = _ROOT / 'data' / 'knowledge'
 _STATUTES_PATH = _KNOWLEDGE_DIR / 'statutes.json'
 _TEMPLATES_DIR = _KNOWLEDGE_DIR / 'templates'
 _BACKUP_DIR = _KNOWLEDGE_DIR / 'backup'
+_OFFICIAL_DIR = _KNOWLEDGE_DIR / 'official'
+
+_ORIG_KNOWLEDGE_DIR = _KNOWLEDGE_DIR
+_ORIG_OFFICIAL_DIR = _OFFICIAL_DIR
+_ORIG_VERIFIER_OFFICIAL_DIR = _statute_verifier_mod.OFFICIAL_DIR
+_ORIG_GET_LLM_CLIENT = get_llm_client
 
 # T49/T52 内置标准模板映射（T52 架构约束 3：保留作为内置集合定义，不再当目录索引使用）
 TEMPLATE_MAPPING = {
@@ -48,6 +62,19 @@ MAX_TEMPLATE_UPLOAD_BYTES = 5 * 1024 * 1024
 ALLOWED_TEMPLATE_EXTS = {'.docx', '.pdf', '.md', '.txt'}
 _SAFE_TYPE_RE = re.compile(r'^[\u4e00-\u9fa5A-Za-z0-9\-]+$')
 _CLAUSE_HEAD_LINE_RE = re.compile(r'^(?:#+\s*)?(第[零一二三四五六七八九十百千万0-9]{1,7}[条章节])\s*(.*)$')
+
+_STATUTE_PARSE_SYSTEM_PROMPT = (
+    "你是资深中国法律文献结构化解析助手。请将用户粘贴的法律法规文本（可能是单条、多条或整节）"
+    "拆解为结构化的法条 JSON 数组。\n\n"
+    "【解析铁律】\n"
+    "1. 严禁篡改、删减、缩写或编造法条正文！content 必须 100% 保持输入文本中的原字原句，绝不能出现省略号（…或...）；\n"
+    "2. 条文号 article 必须统一为中文数字格式「第X条」（如：第五百八十六条、第一百五十三条），若输入为阿拉伯数字（如第586条）请转换为中文数字条文号；\n"
+    "3. 法规名称 law 必须带中文书名号《》（如：《中华人民共和国民法典》），若原文未写明法规名称，优先采用用户提供的 law_hint；\n"
+    "4. 为每条法条提炼简明明晰的主旨简称 title（4~16 字）与 3~6 个核心检索关键词 keywords；\n"
+    "5. 必须严格输出 JSON 对象且仅输出 JSON（不要输出任何 Markdown 解释文字）：\n"
+    '{"articles": [{"law": "《中华人民共和国民法典》", "article": "第五百八十六条", '
+    '"title": "定金合同与定金上限", "keywords": ["定金", "百分之二十", "担保"], "content": "完整法条原文"}]}'
+)
 
 
 class StatuteItem(BaseModel):
@@ -65,6 +92,28 @@ class StatuteUpdateRequest(BaseModel):
     target_article: Optional[str] = None
     title: str = Field(min_length=1, max_length=64)
     keywords: list[str] = Field(default_factory=list)
+    content: str = Field(min_length=1)
+
+
+class StatuteBatchImportRequest(BaseModel):
+    mode: Literal['append', 'replace'] = 'append'
+    articles: list[StatuteItem] = Field(min_length=1)
+
+
+class StatuteParseRequest(BaseModel):
+    """T63 POST /api/knowledge/statutes/parse 请求体（AI 辅助解析法条原文，不直接入库）。"""
+    raw_text: str = Field(min_length=1, max_length=50000)
+    law_hint: Optional[str] = Field(default=None, max_length=128)
+
+
+class StatuteVerifyRequest(BaseModel):
+    """T63 POST /api/knowledge/statutes/verify 请求体（单条法条真伪与格式预检）。"""
+    law: str = Field(min_length=1, max_length=128)
+    article: str = Field(min_length=1, max_length=64)
+    content: str = Field(min_length=1)
+
+
+class TemplateUpdateRequest(BaseModel):
     content: str = Field(min_length=1)
 
 
@@ -87,13 +136,239 @@ def _build_statute_entry(item, existing: dict | None = None) -> dict:
     }
 
 
-class StatuteBatchImportRequest(BaseModel):
-    mode: Literal['append', 'replace'] = 'append'
-    articles: list[StatuteItem] = Field(min_length=1)
+def _resolve_official_dir() -> Path:
+    """解析官方底表目录（兼容测试对 knowledge._OFFICIAL_DIR、statute_verifier.OFFICIAL_DIR 或 knowledge._KNOWLEDGE_DIR 的 monkeypatch）。"""
+    if _OFFICIAL_DIR is not _ORIG_OFFICIAL_DIR:
+        return Path(_OFFICIAL_DIR)
+    if _statute_verifier_mod.OFFICIAL_DIR is not _ORIG_VERIFIER_OFFICIAL_DIR:
+        return Path(_statute_verifier_mod.OFFICIAL_DIR)
+    if _KNOWLEDGE_DIR is not _ORIG_KNOWLEDGE_DIR:
+        return Path(_KNOWLEDGE_DIR) / 'official'
+    return Path(_OFFICIAL_DIR)
 
 
-class TemplateUpdateRequest(BaseModel):
-    content: str = Field(min_length=1)
+def _resolve_llm_client():
+    """获取默认 LLM 客户端（照搬 qa.py 模式，兼容测试对本模块或 core.llm_gateway.get_llm_client 的 monkeypatch）。"""
+    if get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return get_llm_client()
+    if _llm_gateway_mod.get_llm_client is not _ORIG_GET_LLM_CLIENT:
+        return _llm_gateway_mod.get_llm_client()
+    return _llm_gateway_mod.get_llm_client()
+
+
+def _build_user_llm_client(
+    base_url: str,
+    api_key: str,
+    model_flash: str,
+    model_flagship: Optional[str] = None,
+    supports_reasoning_effort: bool = False,
+) -> LLMClient:
+    """用 LLMClient(env_config, api_key) 构造用户专属客户端（照搬 qa.py 模式）。"""
+    builder = getattr(_llm_gateway_mod, 'build_client_from_user_config', None)
+    if callable(builder):
+        client = builder(
+            base_url=base_url,
+            api_key=api_key,
+            model_flash=model_flash,
+            model_flagship=model_flagship,
+            supports_reasoning_effort=supports_reasoning_effort,
+        )
+    else:
+        flash_clean = str(model_flash).strip()
+        flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
+        chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
+        env_config = {
+            'provider': 'user_custom',
+            'base_url': str(base_url).strip().rstrip('/'),
+            'models': {
+                'flash': flash_clean,
+                'flagship': flagship_clean,
+            },
+            'chat_options': chat_options,
+            'pricing': {},
+        }
+        client = _llm_gateway_mod.LLMClient(env_config, str(api_key).strip())
+
+    client.supports_reasoning_effort = bool(supports_reasoning_effort)
+    if not supports_reasoning_effort:
+        orig_chat = client.chat
+        orig_chat_stream = client.chat_stream
+
+        def _chat_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        def _chat_stream_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat_stream(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        client.chat = _chat_no_effort
+        client.chat_stream = _chat_stream_no_effort
+
+    return client
+
+
+def _resolve_user_custom_client(
+    session_factory,
+    user_payload: Optional[dict],
+) -> Optional[LLMClient]:
+    """根据当前 Bearer token 用户解析 enabled 的个人模型配置（未配置或异常静默返回 None）。"""
+    if session_factory is None or not user_payload or not isinstance(user_payload, dict):
+        return None
+    username = str(user_payload.get('sub') or user_payload.get('username') or '').strip()
+    if not username:
+        return None
+
+    session = session_factory()
+    try:
+        db_user = session.query(User).filter_by(username=username).first()
+        if db_user is None:
+            return None
+        cfg = session.query(UserModelConfig).filter_by(user_id=db_user.id).first()
+        if cfg is None or not bool(cfg.enabled):
+            return None
+        base_url = str(cfg.base_url or '').strip()
+        cipher_text = str(cfg.api_key_cipher or '').strip()
+        model_flash = str(cfg.model_flash or '').strip()
+        model_flagship = str(cfg.model_flagship or model_flash).strip() or model_flash
+        supports_effort = bool(cfg.supports_reasoning_effort)
+    except Exception:
+        return None
+    finally:
+        session.close()
+
+    if not base_url or not cipher_text or not model_flash:
+        return None
+
+    try:
+        plain_key = decrypt_api_key(cipher_text)
+        return _build_user_llm_client(
+            base_url=base_url,
+            api_key=plain_key,
+            model_flash=model_flash,
+            model_flagship=model_flagship,
+            supports_reasoning_effort=supports_effort,
+        )
+    except Exception:
+        return None
+
+
+def _parse_llm_statutes_json(raw_text: str) -> list[dict]:
+    """容错解析 LLM 返回的法条 JSON（兼容 ```json 围栏、{"articles": [...]} 或顶层 [...] 数组）。"""
+    if not raw_text or not isinstance(raw_text, str):
+        raise ValueError("LLM 返回内容为空")
+
+    cleaned = raw_text.strip()
+    fence_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    parsed_obj = None
+    try:
+        parsed_obj = json.loads(cleaned)
+    except json.JSONDecodeError:
+        first_brace = cleaned.find('{')
+        first_bracket = cleaned.find('[')
+        candidates_pos = [p for p in (first_brace, first_bracket) if p != -1]
+        if not candidates_pos:
+            raise
+        start_pos = min(candidates_pos)
+        parsed_obj, _ = json.JSONDecoder().raw_decode(cleaned[start_pos:])
+
+    if isinstance(parsed_obj, list):
+        return [item for item in parsed_obj if isinstance(item, dict)]
+    if isinstance(parsed_obj, dict):
+        for key in ('articles', 'items', 'statutes', 'data'):
+            val = parsed_obj.get(key)
+            if isinstance(val, list):
+                return [item for item in val if isinstance(item, dict)]
+        if 'article' in parsed_obj and 'content' in parsed_obj:
+            return [parsed_obj]
+    raise ValueError("LLM 未返回合法的法条数组结构")
+
+
+def parse_statutes_with_llm(
+    raw_text: str,
+    law_hint: Optional[str] = None,
+    client=None,
+    existing_articles: Optional[list[dict]] = None,
+    official_dir: Optional[Path] = None,
+) -> list[dict]:
+    """T63 调用 LLM 拆解法条文本并逐条运行 statute_verifier 真伪与查重校验（client=None 参数化）。"""
+    text_clean = (raw_text or '').strip()
+    if not text_clean:
+        raise ValueError("待解析的法条文本（raw_text）不能为空")
+
+    hint_clean = canonical_law_name(law_hint or '') if (law_hint and law_hint.strip()) else ''
+    if client is None:
+        client = _resolve_llm_client()
+
+    user_prompt = (
+        f"【所属法规提示（law_hint）】{hint_clean or '未指定（请从文本中识别，若无则填《中华人民共和国民法典》）'}\n"
+        f"【待拆解法条原文】\n{text_clean}\n\n"
+        '请严格按要求仅输出 JSON 对象：{"articles": [{"law": "《...》", "article": "第...条", '
+        '"title": "主旨简称", "keywords": ["关键词1", "关键词2"], "content": "原字原句法条正文"}]}'
+    )
+    messages = [
+        {'role': 'system', 'content': _STATUTE_PARSE_SYSTEM_PROMPT},
+        {'role': 'user', 'content': user_prompt},
+    ]
+
+    rsp = client.chat(messages, model_tier='flash')
+    raw_content = (getattr(rsp, 'content', None) or '').strip()
+    if not raw_content:
+        rsp = client.chat(messages, model_tier='flash')
+        raw_content = (getattr(rsp, 'content', None) or '').strip()
+    if not raw_content:
+        raise ValueError("大模型返回内容为空")
+
+    raw_items = _parse_llm_statutes_json(raw_content)
+    if not raw_items:
+        raise ValueError("未从文本中解析出有效法条条目")
+
+    resolved_official_dir = official_dir if official_dir is not None else _resolve_official_dir()
+    baseline = _statute_verifier_mod.load_official_baseline(resolved_official_dir)
+
+    candidates: list[dict] = []
+    for item in raw_items:
+        raw_law = str(item.get('law') or '').strip()
+        law_name = canonical_law_name(raw_law) if raw_law else (hint_clean or '《中华人民共和国民法典》')
+        article_no = str(item.get('article') or '').strip()
+        title_str = str(item.get('title') or '').strip() or f"{article_no}条文"
+        content_str = str(item.get('content') or '').strip()
+        raw_kws = item.get('keywords') or []
+        if isinstance(raw_kws, str):
+            keywords_list = [k.strip() for k in re.split(r'[,，;；\s]+', raw_kws) if k.strip()]
+        elif isinstance(raw_kws, list):
+            keywords_list = [str(k).strip() for k in raw_kws if str(k).strip()]
+        else:
+            keywords_list = []
+
+        v_res = verify_statute(
+            law=law_name,
+            article=article_no,
+            content=content_str,
+            existing_articles=existing_articles,
+            official_dir=resolved_official_dir,
+            official_baseline=baseline,
+        )
+
+        candidates.append({
+            'law': law_name,
+            'article': article_no,
+            'title': title_str[:64],
+            'content': content_str,
+            'keywords': keywords_list,
+            'verify_status': v_res['verify_status'],
+            'conflict': bool(v_res['conflict']),
+            'format_valid': bool(v_res['format_valid']),
+            'format_errors': list(v_res['format_errors']),
+            'similarity': float(v_res['similarity']),
+            'matched_article': v_res['matched_article'],
+            'official_content': v_res['official_content'],
+            'diffs': list(v_res['diffs']),
+            'verify_message': str(v_res['verify_message']),
+        })
+
+    return candidates
 
 
 def _ensure_knowledge_dirs():
@@ -165,14 +440,7 @@ def _atomic_write_text(file_path: Path, content: str, backup_prefix: str = 'temp
 
 
 def _validate_and_resolve_template_target(raw_type: str) -> tuple[str, str, Path]:
-    """T52 架构约束 1：清洗校验模板类型参数防路径穿越，由后端安全拼接目标文件名与路径。
-
-    规则：
-        - 严禁包含 '/'、'\\'、'..' 等路径字符；
-        - 仅允许中英文、数字与连字符（_SAFE_TYPE_RE），且 1 <= 长度 <= 32；
-        - 自动归一化剥离尾部“合同”二字（如“租赁合同”->“租赁”）；
-        - 内置类型映射为 TEMPLATE_MAPPING[key]，自定义类型固定拼接为 '标准{key}合同.md'。
-    """
+    """T52 架构约束 1：清洗校验模板类型参数防路径穿越，由后端安全拼接目标文件名与路径。"""
     if not isinstance(raw_type, str) or not raw_type.strip():
         raise HTTPException(status_code=422, detail='模板类型（type）不能为空')
     if '/' in raw_type or '\\' in raw_type or '..' in raw_type:
@@ -223,7 +491,6 @@ def _scan_all_templates_meta() -> list[dict]:
     items: list[dict] = []
     seen_filenames: set[str] = set()
 
-    # 1. 内置 3 套标准模板（is_builtin=True）
     for key, fname in TEMPLATE_MAPPING.items():
         seen_filenames.add(fname)
         fpath = _TEMPLATES_DIR / fname
@@ -246,7 +513,6 @@ def _scan_all_templates_meta() -> list[dict]:
             'is_builtin': True,
         })
 
-    # 2. 动态扫描目录下其余 *.md 自定义模板（is_builtin=False）
     for fpath in sorted(_TEMPLATES_DIR.glob('*.md'), key=lambda p: p.name):
         if not fpath.is_file() or fpath.name in seen_filenames:
             continue
@@ -400,22 +666,133 @@ def create_knowledge_router(session_factory) -> APIRouter:
             'available_laws': laws_set,
         }
 
+    @router.post('/statutes/verify')
+    def verify_single_statute(
+        req: StatuteVerifyRequest,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T63 单条法条真伪与格式预检端点（管理员守卫）。"""
+        auth_mod.require_admin(user_payload)
+        data = _load_statutes_raw()
+        existing_articles = data.get('articles', [])
+        v_res = verify_statute(
+            law=req.law.strip(),
+            article=req.article.strip(),
+            content=req.content.strip(),
+            existing_articles=existing_articles,
+            official_dir=_resolve_official_dir(),
+        )
+        return v_res
+
+    @router.post('/statutes/parse')
+    def parse_statutes_endpoint(
+        req: StatuteParseRequest,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T63 AI 辅助智能解析法条文本（只解析与真伪校验，不直接入库）。"""
+        auth_mod.require_admin(user_payload)
+        raw_clean = (req.raw_text or '').strip()
+        if not raw_clean:
+            raise HTTPException(status_code=422, detail='待解析的法条文本（raw_text）不能为空白字符串')
+
+        data = _load_statutes_raw()
+        existing_articles = data.get('articles', [])
+
+        active_client = None
+        if get_llm_client is not _ORIG_GET_LLM_CLIENT or _llm_gateway_mod.get_llm_client is not _ORIG_GET_LLM_CLIENT:
+            try:
+                active_client = _resolve_llm_client()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"未配置可用的大模型 API Key，无法执行法条智能解析（{exc}）。请先在右上角「模型配置」中配置 Key 或设置服务端环境变量。",
+                ) from exc
+        else:
+            active_client = _resolve_user_custom_client(session_factory, user_payload)
+            if active_client is None:
+                try:
+                    active_client = _resolve_llm_client()
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"未配置可用的大模型 API Key，无法执行法条智能解析（{exc}）。请先在右上角「模型配置」中配置 Key 或设置服务端环境变量。",
+                    ) from exc
+
+        try:
+            candidates = parse_statutes_with_llm(
+                raw_text=raw_clean,
+                law_hint=req.law_hint,
+                client=active_client,
+                existing_articles=existing_articles,
+                official_dir=_resolve_official_dir(),
+            )
+        except HTTPException:
+            raise
+        except ValueError as ve:
+            raise HTTPException(status_code=422, detail=f"法条智能解析失败：{ve}") from ve
+        except RuntimeError as re_err:
+            err_msg = str(re_err)
+            if '未配置' in err_msg or 'API_KEY' in err_msg or 'api_key' in err_msg.lower():
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"未配置可用的大模型 API Key，无法执行法条智能解析（{err_msg}）",
+                ) from re_err
+            raise HTTPException(
+                status_code=502,
+                detail=f"大模型法条解析服务暂不可用：{err_msg}",
+            ) from re_err
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"大模型法条解析服务异常：{exc}",
+            ) from exc
+
+        return {
+            'status': 'ok',
+            'total': len(candidates),
+            'items': candidates,
+            'candidates': candidates,
+        }
+
     @router.post('/statutes')
     def add_statute(
         item: StatuteItem,
         user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
     ):
-        """新增法条（管理员守卫，原子写 + 自动备份 + BM25 热刷新 + 审计留痕）。"""
+        """新增法条（管理员守卫，T63 同款真伪/查重/格式校验 + 原子写 + 自动备份 + BM25 热刷新 + 审计留痕）。"""
         auth_mod.require_admin(user_payload)
         data = _load_statutes_raw()
         articles = data.get('articles', [])
 
         law = item.law.strip()
         article = item.article.strip()
-        for ex in articles:
-            if ex.get('law') == law and ex.get('article') == article:
-                raise HTTPException(status_code=422, detail=f"法条已存在：{law} {article}（如需修改请使用编辑功能）")
+        content = item.content.strip()
 
+        v_res = verify_statute(
+            law=law,
+            article=article,
+            content=content,
+            existing_articles=articles,
+            official_dir=_resolve_official_dir(),
+        )
+
+        if v_res['conflict']:
+            raise HTTPException(
+                status_code=422,
+                detail=f"法条已存在：{law} {article}（如需修改请使用编辑功能）",
+            )
+
+        if not v_res['format_valid']:
+            raise HTTPException(
+                status_code=422,
+                detail=f"法条格式校验未通过：{'；'.join(v_res['format_errors'])}",
+            )
+
+        if v_res['verify_status'] in ('tampered', 'mismatched_article'):
+            raise HTTPException(
+                status_code=422,
+                detail=f"法条真伪校验未通过（{v_res['verify_status']}）：{v_res['verify_message']}",
+            )
 
         new_entry = _build_statute_entry(item)
         articles.append(new_entry)
@@ -434,10 +811,27 @@ def create_knowledge_router(session_factory) -> APIRouter:
             tenant_id=user_payload.get('tenant_id'),
             action='knowledge_update',
             target=f"statutes:{law}-{article}",
-            detail=json.dumps({'operation': 'add', 'title': item.title.strip()}, ensure_ascii=False),
+            detail=json.dumps(
+                {
+                    'operation': 'add',
+                    'title': item.title.strip(),
+                    'verify_status': v_res['verify_status'],
+                },
+                ensure_ascii=False,
+            ),
         )
 
-        return {'status': 'ok', 'message': f'法条 {law} {article} 已添加并刷新检索索引', 'entry': new_entry}
+        msg = f"法条 {law} {article} 已添加并刷新检索索引"
+        if v_res['verify_status'] == 'unverifiable':
+            msg = f"{msg}（提示：该法规不在官方底表中，状态为未核验）"
+
+        return {
+            'status': 'ok',
+            'message': msg,
+            'entry': new_entry,
+            'verify_status': v_res['verify_status'],
+            'verify_message': v_res['verify_message'],
+        }
 
     @router.put('/statutes')
     def update_statute(
@@ -595,17 +989,7 @@ def create_knowledge_router(session_factory) -> APIRouter:
         type: str = Form(...),
         user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
     ):
-        """T52 上传 .docx/.pdf/.md/.txt 公司范本自动解析切分生成标准模板 Markdown。
-
-        规格:
-            1. require_admin 管理员守卫（非 admin 返 403）；
-            2. type 清洗防路径穿越（仅允许中英文/数字/连字符，长度<=32，剥离尾部'合同'）；
-            3. 文件大小 <= 5MB（超限 422），扩展名限 .docx/.pdf/.md/.txt；
-            4. 写临时文件 -> parse_document 提取全文 -> split_clauses 切条款 ->
-               每条冠 '# 第X条' 标准头拼 Markdown -> 原子写 templates/标准{type}合同.md
-               （写前自动备份 + 审计 action='knowledge_update'）；
-            5. 返回解析统计（条款数 clause_count / 总字数 char_count / 前 3 条预览 preview_clauses）。
-        """
+        """T52 上传 .docx/.pdf/.md/.txt 公司范本自动解析切分生成标准模板 Markdown。"""
         auth_mod.require_admin(user_payload)
         tpl_type, fname, target_path = _validate_and_resolve_template_target(type)
 

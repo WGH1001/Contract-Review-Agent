@@ -285,7 +285,7 @@ export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
 }
 
-/** T49/T51/T52 法规条文与标准模板知识库热管理类型定义 */
+/** T49/T51/T52/T63 法规条文与标准模板知识库热管理类型定义 */
 export type StatuteSortBy = 'created_at' | 'updated_at' | 'law' | 'title'
 export type StatuteSortOrder = 'asc' | 'desc'
 
@@ -321,6 +321,8 @@ export interface StatuteMutationResponse {
   status: string
   message: string
   entry?: StatuteItem
+  verify_status?: StatuteVerifyStatus
+  verify_message?: string
 }
 
 export interface StatuteBatchImportRequest {
@@ -332,6 +334,73 @@ export interface StatuteBatchImportResponse {
   status: string
   imported_count: number
   total_count: number
+}
+
+/** T63 法条真伪核验状态枚举 */
+export type StatuteVerifyStatus =
+  | 'verified'
+  | 'tampered'
+  | 'mismatched_article'
+  | 'not_found'
+  | 'unverifiable'
+
+/** T63 官方原文与输入文本的逐处差异片段 */
+export interface StatuteContentDiffItem {
+  op: string
+  official: string
+  input: string
+  expected?: string
+  actual?: string
+  context_official?: string
+  context_input?: string
+  detail: string
+}
+
+/** T63 单条法条真伪与格式核验结果 */
+export interface StatuteVerifyResult {
+  verify_status: StatuteVerifyStatus
+  conflict: boolean
+  format_valid: boolean
+  format_errors: string[]
+  similarity: number
+  matched_article: string | null
+  official_content: string | null
+  diffs: StatuteContentDiffItem[]
+  verify_message: string
+}
+
+/** T63 AI 智能拆解候选法条项（含真伪核验与查重结果） */
+export interface StatuteParseCandidateItem extends StatuteItem {
+  verify_status: StatuteVerifyStatus
+  conflict: boolean
+  format_valid: boolean
+  format_errors: string[]
+  similarity: number
+  matched_article: string | null
+  official_content: string | null
+  diffs: StatuteContentDiffItem[]
+  verify_message: string
+}
+
+/** T63 POST /api/knowledge/statutes/parse 请求体 */
+export interface StatuteParseRequest {
+  raw_text: string
+  law_hint?: string
+}
+
+/** T63 POST /api/knowledge/statutes/parse 响应体 */
+export interface StatuteParseResponse {
+  status: string
+  total: number
+  items: StatuteParseCandidateItem[]
+  candidates?: StatuteParseCandidateItem[]
+}
+
+/** T63 POST /api/knowledge/statutes/verify 请求体 */
+export interface StatuteVerifyRequest {
+  law: string
+  article: string
+  content: string
 }
 
 export interface TemplateMetaItem {

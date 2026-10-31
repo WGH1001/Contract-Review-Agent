@@ -17,10 +17,14 @@ import type {
   StatuteBatchImportResponse,
   StatuteItem,
   StatuteMutationResponse,
+  StatuteParseRequest,
+  StatuteParseResponse,
   StatuteSortBy,
   StatuteSortOrder,
   StatutesListResponse,
   StatuteUpdateRequest,
+  StatuteVerifyRequest,
+  StatuteVerifyResult,
   TaskDetailResponse,
   TaskListResponse,
   TaskOut,
@@ -222,7 +226,7 @@ export const auditApi = {
   },
 }
 
-/** T49/T51/T52 法规与标准模板知识库热管理 API */
+/** T49/T51/T52/T63 法规与标准模板知识库热管理 API */
 export const knowledgeApi = {
   listStatutes(params?: {
     keyword?: string
@@ -245,6 +249,18 @@ export const knowledgeApi = {
   },
   batchImportStatutes(payload: StatuteBatchImportRequest): Promise<StatuteBatchImportResponse> {
     return post<StatuteBatchImportResponse>('/knowledge/statutes/batch', payload)
+  },
+  /** T63 AI 辅助智能拆解法条文本并执行官方底表真伪核验（不直接入库） */
+  parse(payload: StatuteParseRequest): Promise<StatuteParseResponse> {
+    return post<StatuteParseResponse>('/knowledge/statutes/parse', payload)
+  },
+  /** T63 parseStatutes 别名（与 parse 等价，便于语义调用） */
+  parseStatutes(payload: StatuteParseRequest): Promise<StatuteParseResponse> {
+    return post<StatuteParseResponse>('/knowledge/statutes/parse', payload)
+  },
+  /** T63 单条法条保存前真伪与格式核验 */
+  verifyStatute(payload: StatuteVerifyRequest): Promise<StatuteVerifyResult> {
+    return post<StatuteVerifyResult>('/knowledge/statutes/verify', payload)
   },
   listTemplates(): Promise<TemplatesListResponse> {
     return get<TemplatesListResponse>('/knowledge/templates')

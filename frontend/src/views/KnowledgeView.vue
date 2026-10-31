@@ -5,12 +5,20 @@ import { useRouter } from 'vue-router'
 import { knowledgeApi } from '@/api'
 import type {
   StatuteItem,
+  StatuteParseCandidateItem,
   StatuteSortBy,
   StatuteSortOrder,
+  StatuteVerifyResult,
+  StatuteVerifyStatus,
   TemplateMetaItem,
   TemplateUploadResponse,
 } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+
+interface SmartCandidateRow extends StatuteParseCandidateItem {
+  selected: boolean
+  showDiffs: boolean
+}
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -46,6 +54,8 @@ const pagedStatutes = computed<StatuteItem[]>(() => {
 const statuteDialogVisible = ref<boolean>(false)
 const isEditingStatute = ref<boolean>(false)
 const savingStatute = ref<boolean>(false)
+const verifyingSingle = ref<boolean>(false)
+const manualVerifyResult = ref<StatuteVerifyResult | null>(null)
 const targetLawOrig = ref<string>('')
 const targetArticleOrig = ref<string>('')
 const keywordsInputStr = ref<string>('')
@@ -63,6 +73,67 @@ const importingBatch = ref<boolean>(false)
 const importMode = ref<'append' | 'replace'>('append')
 const importJsonText = ref<string>('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
+
+// ── T63 AI 辅助智能导入与真伪核验弹窗状态 ─────────────────────────
+const smartImportDialogVisible = ref<boolean>(false)
+const smartLawHint = ref<string>('《中华人民共和国民法典》')
+const smartRawText = ref<string>('')
+const parsingSmart = ref<boolean>(false)
+const confirmingSmartImport = ref<boolean>(false)
+const smartCandidates = ref<SmartCandidateRow[]>([])
+
+const VERIFY_STATUS_META: Record<
+  StatuteVerifyStatus,
+  { label: string; colorClass: string }
+> = {
+  verified: { label: '已核验真品', colorClass: 'v-verified' },
+  tampered: { label: '内容疑似篡改', colorClass: 'v-tampered' },
+  mismatched_article: { label: '条文号错配', colorClass: 'v-mismatched' },
+  not_found: { label: '底表无此条', colorClass: 'v-notfound' },
+  unverifiable: { label: '未核验', colorClass: 'v-unverifiable' },
+}
+
+function isCandidateSelectable(row: SmartCandidateRow): boolean {
+  if (row.conflict) return false
+  if (!row.format_valid) return false
+  if (row.verify_status === 'tampered' || row.verify_status === 'mismatched_article') {
+    return false
+  }
+  return true
+}
+
+const selectableCandidatesCount = computed<number>(() => {
+  return smartCandidates.value.filter((c) => isCandidateSelectable(c)).length
+})
+
+const selectedSmartCandidates = computed<SmartCandidateRow[]>(() => {
+  return smartCandidates.value.filter((c) => c.selected && isCandidateSelectable(c))
+})
+
+const isAllSelectableChecked = computed<boolean>(() => {
+  const selectable = smartCandidates.value.filter((c) => isCandidateSelectable(c))
+  if (selectable.length === 0) return false
+  return selectable.every((c) => c.selected)
+})
+
+function toggleAllSmartCandidates(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked
+  for (const row of smartCandidates.value) {
+    if (isCandidateSelectable(row)) {
+      row.selected = checked
+    } else {
+      row.selected = false
+    }
+  }
+}
+
+function getVerifyBadgeLabel(status: StatuteVerifyStatus): string {
+  return VERIFY_STATUS_META[status]?.label || status
+}
+
+function getVerifyBadgeClass(status: StatuteVerifyStatus): string {
+  return VERIFY_STATUS_META[status]?.colorClass || 'v-unverifiable'
+}
 
 // ── 2. 标准合同模板在线维护与 T52 自定义上传状态 ─────────────────
 const loadingTemplates = ref<boolean>(false)
@@ -158,6 +229,7 @@ function toggleStatuteSortOrder(): void {
 
 function openAddStatuteDialog(): void {
   isEditingStatute.value = false
+  manualVerifyResult.value = null
   targetLawOrig.value = ''
   targetArticleOrig.value = ''
   keywordsInputStr.value = ''
@@ -173,6 +245,7 @@ function openAddStatuteDialog(): void {
 
 function openEditStatuteDialog(row: StatuteItem): void {
   isEditingStatute.value = true
+  manualVerifyResult.value = null
   targetLawOrig.value = row.law
   targetArticleOrig.value = row.article
   keywordsInputStr.value = (row.keywords || []).join('，')
@@ -184,6 +257,28 @@ function openEditStatuteDialog(row: StatuteItem): void {
     content: row.content,
   }
   statuteDialogVisible.value = true
+}
+
+async function handleManualPreVerify(): Promise<StatuteVerifyResult | null> {
+  const law = statuteForm.value.law.trim()
+  const article = statuteForm.value.article.trim()
+  const content = statuteForm.value.content.trim()
+  if (!law || !article || !content) {
+    ElMessage.warning('请先填写法规名称、条文编号与法条全文后再执行真伪核验')
+    return null
+  }
+  verifyingSingle.value = true
+  try {
+    const vRes = await knowledgeApi.verifyStatute({ law, article, content })
+    manualVerifyResult.value = vRes
+    return vRes
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '真伪校验请求失败')
+    return null
+  } finally {
+    verifyingSingle.value = false
+  }
 }
 
 async function handleSaveStatute(): Promise<void> {
@@ -217,6 +312,22 @@ async function handleSaveStatute(): Promise<void> {
       })
       ElMessage.success(res.message || '法条已更新并热刷新 BM25 索引')
     } else {
+      // T63 改动 4：手动单条添加保存前调用 statute_verifier 同款校验
+      const vRes = await knowledgeApi.verifyStatute({ law, article, content })
+      manualVerifyResult.value = vRes
+      if (vRes.conflict) {
+        ElMessage.error(`保存被阻断：库内已存在 ${law} ${article}（conflict）`)
+        return
+      }
+      if (!vRes.format_valid) {
+        ElMessage.error(`格式校验未通过：${vRes.format_errors.join('；')}`)
+        return
+      }
+      if (vRes.verify_status === 'tampered' || vRes.verify_status === 'mismatched_article') {
+        ElMessage.error(`真伪校验未通过（${getVerifyBadgeLabel(vRes.verify_status)}）：${vRes.verify_message}`)
+        return
+      }
+
       const res = await knowledgeApi.addStatute({
         law,
         article,
@@ -224,7 +335,11 @@ async function handleSaveStatute(): Promise<void> {
         keywords: parsedKeywords,
         content,
       })
-      ElMessage.success(res.message || '新法条已入库并热刷新 BM25 索引')
+      if (vRes.verify_status === 'unverifiable') {
+        ElMessage.warning(res.message || '法条已入库（提示：该法规不在官方底表中，状态为未核验）')
+      } else {
+        ElMessage.success(res.message || '新法条已通过真伪校验并入库')
+      }
     }
     statuteDialogVisible.value = false
     await fetchStatutes()
@@ -256,6 +371,106 @@ async function handleDeleteStatute(row: StatuteItem): Promise<void> {
     if (axiosErr?.response?.data?.detail || axiosErr?.message) {
       ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '删除法条失败')
     }
+  }
+}
+
+// ── T63 AI 智能导入弹窗方法 ────────────────────────────────────────
+function openSmartImportDialog(): void {
+  smartLawHint.value = '《中华人民共和国民法典》'
+  smartRawText.value = ''
+  smartCandidates.value = []
+  smartImportDialogVisible.value = true
+}
+
+function fillSampleSmartText(): void {
+  smartLawHint.value = '《中华人民共和国民法典》'
+  smartRawText.value =
+    '《中华人民共和国民法典》\n' +
+    '第五百八十六条 当事人可以约定一方向对方给付定金作为债权的担保。定金合同自实际交付定金时成立。定金的数额由当事人约定；但是，不得超过主合同标的额的百分之二十，超过部分不产生定金的效力。实际交付的定金数额多于或者少于约定数额的，视为变更约定的定金数额。\n\n' +
+    '《中华人民共和国招标投标法》\n' +
+    '第四十六条 招标人和中标人应当自中标通知书发出之日起三十日内，按照招标文件和中标人的投标文件订立书面合同。招标人和中标人不得再行订立背离合同实质性内容的其他协议。'
+}
+
+async function handleParseSmartStatutes(): Promise<void> {
+  if (parsingSmart.value) return
+  const raw = smartRawText.value.trim()
+  if (!raw) {
+    ElMessage.warning('请先粘贴需要解析的法条文本（支持单条、多条或整章粘贴）')
+    return
+  }
+
+  parsingSmart.value = true
+  try {
+    const res = await knowledgeApi.parse({
+      raw_text: raw,
+      law_hint: smartLawHint.value.trim() || undefined,
+    })
+    const list = res.items || res.candidates || []
+    smartCandidates.value = list.map((item) => {
+      const selectable =
+        !item.conflict &&
+        item.format_valid &&
+        item.verify_status !== 'tampered' &&
+        item.verify_status !== 'mismatched_article'
+      const autoCheck =
+        selectable &&
+        (item.verify_status === 'verified' || item.verify_status === 'unverifiable')
+      return {
+        ...item,
+        selected: autoCheck,
+        showDiffs:
+          item.verify_status === 'tampered' || item.verify_status === 'mismatched_article',
+      }
+    })
+    if (smartCandidates.value.length === 0) {
+      ElMessage.warning('未从粘贴文本中拆解出有效法条，请检查文本内容')
+    } else {
+      ElMessage.success(
+        `AI 拆解完成：共识别 ${smartCandidates.value.length} 条候选法条，已完成官方底表真伪比对`,
+      )
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || 'AI 智能解析法条失败',
+    )
+  } finally {
+    parsingSmart.value = false
+  }
+}
+
+async function handleConfirmSmartImport(): Promise<void> {
+  if (confirmingSmartImport.value) return
+  const chosen = selectedSmartCandidates.value
+  if (chosen.length === 0) {
+    ElMessage.warning('请至少勾选 1 条通过校验且未冲突的候选法条')
+    return
+  }
+
+  const articlesToImport: StatuteItem[] = chosen.map((c) => ({
+    law: c.law,
+    article: c.article,
+    title: c.title,
+    keywords: c.keywords || [],
+    content: c.content,
+  }))
+
+  confirmingSmartImport.value = true
+  try {
+    const res = await knowledgeApi.batchImportStatutes({
+      mode: 'append',
+      articles: articlesToImport,
+    })
+    ElMessage.success(
+      `成功确认入库 ${res.imported_count} 条法条，当前法规库共 ${res.total_count} 条（BM25 检索索引已实时刷新）`,
+    )
+    smartImportDialogVisible.value = false
+    await fetchStatutes()
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '批量确认入库失败')
+  } finally {
+    confirmingSmartImport.value = false
   }
 }
 
@@ -608,6 +823,9 @@ onMounted(() => {
           <el-button :loading="loadingStatutes" @click="fetchStatutes">刷新</el-button>
 
           <div class="toolbar-right">
+            <el-button type="success" plain @click="openSmartImportDialog">
+              AI 智能导入
+            </el-button>
             <el-button type="primary" plain @click="openBatchImportDialog">
               JSON 批量导入
             </el-button>
@@ -822,11 +1040,11 @@ onMounted(() => {
         </div>
       </template>
 
-      <!-- 新增/编辑单条法条弹窗 -->
+      <!-- 新增/编辑单条法条弹窗（T63 集成保存前真伪与格式核验） -->
       <el-dialog
         v-model="statuteDialogVisible"
         :title="isEditingStatute ? '编辑修订法规条文' : '新增法规或司法解释条文'"
-        width="620px"
+        width="640px"
       >
         <div class="dialog-form">
           <div class="form-row2">
@@ -838,7 +1056,7 @@ onMounted(() => {
               />
             </div>
             <div class="field-item">
-              <label class="field-label">2. 条文编号</label>
+              <label class="field-label">2. 条文编号（中文数字第X条）</label>
               <el-input
                 v-model="statuteForm.article"
                 placeholder="如：第五百八十五条"
@@ -863,7 +1081,7 @@ onMounted(() => {
           </div>
 
           <div class="field-item">
-            <label class="field-label">5. 法条全文</label>
+            <label class="field-label">5. 法条全文（不少于 10 字，禁含省略号）</label>
             <el-input
               v-model="statuteForm.content"
               type="textarea"
@@ -871,12 +1089,265 @@ onMounted(() => {
               placeholder="请输入权威法条原文全文…"
             />
           </div>
+
+          <!-- T63 单条真伪核验结果反馈框 -->
+          <div
+            v-if="manualVerifyResult"
+            class="manual-verify-box"
+            :class="getVerifyBadgeClass(manualVerifyResult.verify_status)"
+          >
+            <div class="mv-header">
+              <span class="verify-status-tag" :class="getVerifyBadgeClass(manualVerifyResult.verify_status)">
+                {{ getVerifyBadgeLabel(manualVerifyResult.verify_status) }}
+              </span>
+              <span v-if="manualVerifyResult.conflict" class="conflict-tag">库内已存在 (conflict)</span>
+              <span class="mv-msg">{{ manualVerifyResult.verify_message }}</span>
+            </div>
+            <div v-if="!manualVerifyResult.format_valid" class="mv-errors">
+              <div v-for="(fErr, eIdx) in manualVerifyResult.format_errors" :key="eIdx">
+                • {{ fErr }}
+              </div>
+            </div>
+            <div
+              v-if="manualVerifyResult.diffs && manualVerifyResult.diffs.length > 0"
+              class="diff-detail-list"
+            >
+              <div
+                v-for="(dItem, dIdx) in manualVerifyResult.diffs"
+                :key="dIdx"
+                class="diff-detail-row"
+              >
+                <span class="diff-bullet">差异 {{ dIdx + 1 }}：</span>
+                <span>{{ dItem.detail }}</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <template #footer>
-          <el-button @click="statuteDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingStatute" @click="handleSaveStatute">
-            保存并刷新检索索引
+          <div class="dialog-footer-between">
+            <el-button
+              v-if="!isEditingStatute"
+              :loading="verifyingSingle"
+              @click="handleManualPreVerify"
+            >
+              真伪预检
+            </el-button>
+            <span v-else></span>
+            <div class="footer-btn-right">
+              <el-button @click="statuteDialogVisible = false">取消</el-button>
+              <el-button type="primary" :loading="savingStatute" @click="handleSaveStatute">
+                保存并刷新检索索引
+              </el-button>
+            </div>
+          </div>
+        </template>
+      </el-dialog>
+
+      <!-- T63 AI 智能导入与真伪校验弹窗 -->
+      <el-dialog
+        v-model="smartImportDialogVisible"
+        title="AI 辅助智能导入法条（自动拆解 + 官方底表真伪核验）"
+        width="960px"
+        :close-on-click-modal="false"
+      >
+        <div
+          class="dialog-form"
+          v-loading="parsingSmart"
+          element-loading-text="正在调用大模型拆解法条并与官方底表逐字比对真伪…"
+        >
+          <el-alert
+            title="粘贴整条、多条或整节法律法规原文 -> 点击「AI 解析并核验真伪」 -> 预览核验标签与差异详情 -> 勾选确认入库（绝不静默直写）。"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <div class="smart-top-row">
+            <div class="smart-law-hint">
+              <label class="field-label">默认所属法规提示（可选，原文未注明法典名时采用）</label>
+              <el-input
+                v-model="smartLawHint"
+                placeholder="如：《中华人民共和国民法典》"
+              />
+            </div>
+            <div class="smart-top-actions">
+              <el-button size="small" @click="fillSampleSmartText">
+                填入测试法条文本
+              </el-button>
+              <el-button
+                type="primary"
+                :loading="parsingSmart"
+                @click="handleParseSmartStatutes"
+              >
+                AI 解析并核验真伪
+              </el-button>
+            </div>
+          </div>
+
+          <div class="field-item">
+            <label class="field-label">粘贴法规条文原文（支持整章/多条混合粘贴）</label>
+            <el-input
+              v-model="smartRawText"
+              type="textarea"
+              :rows="5"
+              placeholder="请直接粘贴法条文本，例如：第五百八十六条 当事人可以约定一方向对方给付定金作为债权的担保……"
+            />
+          </div>
+
+          <!-- 解析后的候选表格 -->
+          <div v-if="smartCandidates.length > 0" class="smart-candidates-section">
+            <div class="smart-candidates-hd">
+              <div class="sc-left">
+                <label class="select-all-label">
+                  <input
+                    type="checkbox"
+                    :checked="isAllSelectableChecked"
+                    :disabled="selectableCandidatesCount === 0"
+                    @change="toggleAllSmartCandidates"
+                  />
+                  <span>全选可导入项</span>
+                </label>
+                <span class="sc-summary">
+                  共解析 <b>{{ smartCandidates.length }}</b> 条 · 已勾选
+                  <b>{{ selectedSmartCandidates.length }}</b> 条可入库
+                </span>
+              </div>
+              <div class="sc-legend">
+                <span class="verify-status-tag v-verified">verified 绿：底表核验一致</span>
+                <span class="verify-status-tag v-tampered">tampered/mismatched 红：篡改或错号</span>
+                <span class="verify-status-tag v-notfound">not_found 橙：底表无此条</span>
+                <span class="verify-status-tag v-unverifiable">unverifiable 灰：未核验法规</span>
+              </div>
+            </div>
+
+            <el-table :data="smartCandidates" border stripe style="width: 100%" max-height="360">
+              <el-table-column label="选择" width="58" align="center">
+                <template #default="{ row }">
+                  <input
+                    type="checkbox"
+                    v-model="row.selected"
+                    :disabled="!isCandidateSelectable(row)"
+                    class="candidate-checkbox"
+                  />
+                </template>
+              </el-table-column>
+
+              <el-table-column label="法规与条文号" width="210">
+                <template #default="{ row }">
+                  <div class="cand-law-cell">
+                    <div class="law-title">{{ row.law }}</div>
+                    <code class="article-code statute-article-no">{{ row.article }}</code>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column prop="title" label="主旨与关键词" width="175">
+                <template #default="{ row }">
+                  <div class="cand-title-cell">
+                    <b>{{ row.title }}</b>
+                    <div class="kw-tags-wrap" style="margin-top: 4px">
+                      <span
+                        v-for="kw in (row.keywords || []).slice(0, 3)"
+                        :key="kw"
+                        class="kw-pill"
+                      >
+                        {{ kw }}
+                      </span>
+                    </div>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="真伪核验状态与差异" width="240">
+                <template #default="{ row }">
+                  <div class="cand-verify-cell">
+                    <div class="cv-badges">
+                      <span
+                        class="verify-status-tag"
+                        :class="getVerifyBadgeClass(row.verify_status)"
+                      >
+                        {{ getVerifyBadgeLabel(row.verify_status) }}
+                      </span>
+                      <span v-if="row.conflict" class="conflict-tag">
+                        已存在 (禁选)
+                      </span>
+                      <span v-if="!row.format_valid" class="conflict-tag">
+                        格式不合规
+                      </span>
+                    </div>
+                    <div class="cv-message">{{ row.verify_message }}</div>
+                    <div v-if="!row.format_valid" class="mv-errors">
+                      <div v-for="(fe, fIdx) in row.format_errors" :key="fIdx">
+                        • {{ fe }}
+                      </div>
+                    </div>
+                    <div
+                      v-if="
+                        (row.verify_status === 'tampered' ||
+                          row.verify_status === 'mismatched_article') &&
+                        row.diffs &&
+                        row.diffs.length > 0
+                      "
+                      class="cv-diff-toggle"
+                    >
+                      <el-button
+                        size="small"
+                        link
+                        type="danger"
+                        @click="row.showDiffs = !row.showDiffs"
+                      >
+                        {{
+                          row.showDiffs
+                            ? '收起差异片段 ▲'
+                            : `展开差异片段 (${row.diffs.length}处) ▼`
+                        }}
+                      </el-button>
+                    </div>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="拆解正文与官方对照" min-width="250">
+                <template #default="{ row }">
+                  <div class="cand-content-wrap">
+                    <div class="cand-content-text">{{ row.content }}</div>
+                    <div
+                      v-if="row.showDiffs && row.diffs && row.diffs.length > 0"
+                      class="diff-detail-list"
+                    >
+                      <div
+                        v-for="(dItem, dIdx) in row.diffs"
+                        :key="dIdx"
+                        class="diff-detail-row"
+                      >
+                        <div class="diff-line-title">
+                          差异 {{ dIdx + 1 }}：{{ dItem.detail }}
+                        </div>
+                        <div v-if="dItem.official" class="diff-off-line">
+                          <b>官方底表：</b>{{ dItem.official }}
+                        </div>
+                        <div v-if="dItem.input" class="diff-inp-line">
+                          <b>当前输入：</b>{{ dItem.input }}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
+
+        <template #footer>
+          <el-button @click="smartImportDialogVisible = false">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="confirmingSmartImport"
+            :disabled="selectedSmartCandidates.length === 0"
+            @click="handleConfirmSmartImport"
+          >
+            确认入库选中项 ({{ selectedSmartCandidates.length }})
           </el-button>
         </template>
       </el-dialog>
@@ -1161,6 +1632,239 @@ onMounted(() => {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+
+/* ── T63 真伪核验彩色标签与智能导入样式 ── */
+.verify-status-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.verify-status-tag.v-verified {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.verify-status-tag.v-tampered,
+.verify-status-tag.v-mismatched {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.verify-status-tag.v-notfound {
+  background: #ffedd5;
+  color: #c2410c;
+  border: 1px solid #fdba74;
+}
+
+.verify-status-tag.v-unverifiable {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.conflict-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  white-space: nowrap;
+}
+
+.smart-top-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.smart-law-hint {
+  flex: 1;
+  min-width: 240px;
+}
+
+.smart-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.smart-candidates-section {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.smart-candidates-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.sc-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.select-all-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+  cursor: pointer;
+}
+
+.sc-summary {
+  font-size: 12.5px;
+  color: var(--txt-sec);
+}
+
+.sc-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.candidate-checkbox {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.candidate-checkbox:disabled {
+  cursor: not-allowed;
+}
+
+.cand-law-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.cand-verify-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cv-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.cv-message {
+  font-size: 11.5px;
+  color: var(--txt-sec);
+  line-height: 1.45;
+}
+
+.cand-content-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cand-content-text {
+  font-size: 12.5px;
+  color: var(--txt);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.diff-detail-list {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  font-size: 12px;
+  color: #881337;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diff-detail-row {
+  line-height: 1.5;
+}
+
+.diff-line-title {
+  font-weight: 700;
+}
+
+.diff-off-line {
+  color: #166534;
+  background: #dcfce7;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 2px;
+}
+
+.diff-inp-line {
+  color: #991b1b;
+  background: #fee2e2;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 2px;
+}
+
+.manual-verify-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  font-size: 12.5px;
+}
+
+.mv-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mv-msg {
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.mv-errors {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #dc2626;
+}
+
+.dialog-footer-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.footer-btn-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ── 标准模板目录卡片与编辑器双栏样式 ── */
