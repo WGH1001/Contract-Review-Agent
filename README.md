@@ -98,7 +98,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 | 文档 | 内容 |
 |---|---|
 | `HANDOVER_V2.md` | **必读当前交接主文档**：版本、基线、架构、运行入口、工程红线 |
-| `HANDOVER_V2_TASK_ARCHIVE.md` | 按需读：T52~T58 任务卡归档、目标、关键改动与验收摘要 |
+| `HANDOVER_V2_TASK_ARCHIVE.md` | 按需读：T52~T61 任务卡归档、目标、关键改动与验收摘要 |
 | `HANDOVER_V1_ARCHIVE.md` | 按需读：V1 历史交接、实测数据与架构决策 |
 | `HANDOVER_V2_ARCHIVE.md` | 按需读：v2.0.1~18 发版档案、旧任务卡与踩坑；v2.0.19+ 记录见当前主文档与任务卡归档 |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
@@ -126,6 +126,13 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 - ✅ **T56** 审计日志 CSV 导出 + 报告中心批量打包 ZIP — v2.0.23
 - ✅ **T57** 双版本合同比对与防暗改引擎（条款级对齐 + 暗改雷达）— v2.0.25
 - ✅ **T58** 审查详情合同快速切换 + 深度档四工具预算 — v2.0.26
+- ✅ **T59** 生产态 UI 收口与界面降噪（全站清 emoji / 侧栏矢量图标 / 账号菜单收拢 / `SEED_DEMO_DATA` 空库开关）— v2.0.27
+- ✅ **T60** 用户级模型页面配置（页面填 Key 即用 / HMAC-CTR 加密落库 / SSRF 校验 / 四类静默回退 / 能力位屏蔽 `reasoning_effort`）— v2.0.28
+- ✅ **T61** 自定义红线数值阈值模式（锚点定位 + 百分比/金额/天数提取 + 防 ReDoS 自定义正则 + 四运算符）+ 演示部门精简 — v2.0.29
+- ✅ **T62** Nginx 入口层与四容器编排（对外 80 反代 app:8000 / app 端口不对外 / SSE 三件套实测 / `APP_PORT` 变量化）— v2.0.29 部署层
+- ✅ **T63** 法条库智能导入与真伪校验（AI 切分草稿 + 人工确认 / `core/statute_verifier` 官方底表四+1 类判定 verified·tampered·mismatched_article·not_found·unverifiable）— v2.0.30
+- ✅ **T64** 法条库一键同步与离线双通道（白名单锁定法源 / 确定性正则切条零 Token / sync·last·export/import-package 四端点 / 全链路零 LLM）— v2.0.30
+- ✅ **T65** flk 2026 版在线链路重写与白名单全量接入（SPA JS 逆向 highSearch→download/pc→官方 docx 直链 / `flk_id` 固定标识 / 同名多版本只取 sxx=3 / 10 部 1788 条）— v2.0.30
 
 ## 🤝 协作模式
 
