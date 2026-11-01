@@ -53,6 +53,10 @@ const scopeOptions = [
   { label: '民法典 · 物权编（第205~462条）', value: 'mfd_wuquan' },
   { label: '民法典 · 侵权责任编（第1164~1260条）', value: 'mfd_qinquan' },
   { label: '民法典 · 人格权/婚姻/继承编（第989~1163条）', value: 'mfd_renge' },
+  {
+    label: '专项单行法规（招投标/政府采购/支付条例/反不正当竞争/著作权/劳动合同）',
+    value: 'special',
+  },
   { label: '全部条文（全量底表）', value: 'all' },
 ]
 
@@ -97,6 +101,12 @@ function cnArticleToNumber(article: string): number | null {
 }
 
 const scopedStatutes = computed<StatuteItem[]>(() => {
+  // 专项单行法规视图：6 部单行法（民法典与最高法司法解释之外的全部白名单法规）
+  if (scopeFilter.value === 'special') {
+    return statutesList.value.filter(
+      (item) => item.law !== MFD_LAW_NAME && !item.law.startsWith('最高人民法院'),
+    )
+  }
   const ranges = SCOPE_RANGES[scopeFilter.value]
   if (!ranges) return statutesList.value
   return statutesList.value.filter((item) => {
