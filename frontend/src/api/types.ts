@@ -285,7 +285,7 @@ export interface QaSessionDetail extends QaSessionMeta {
   messages: QaMessage[]
 }
 
-/** T49/T51/T52/T63 法规条文与标准模板知识库热管理类型定义 */
+/** T49/T51/T52/T63/T64 法规条文与标准模板知识库热管理类型定义 */
 export type StatuteSortBy = 'created_at' | 'updated_at' | 'law' | 'title'
 export type StatuteSortOrder = 'asc' | 'desc'
 
@@ -401,6 +401,70 @@ export interface StatuteVerifyRequest {
   law: string
   article: string
   content: string
+}
+
+/** T64 权威法条同步新增条目 */
+export interface LawSyncAddedItem {
+  law: string
+  article: string
+  title: string
+  content: string
+}
+
+/** T64 权威法条同步修订条目（保留修订前后原文痕迹） */
+export interface LawSyncUpdatedItem {
+  law: string
+  article: string
+  title: string
+  old_content: string
+  new_content: string
+}
+
+/** T64 权威法条同步失败条目 */
+export interface LawSyncFailedItem {
+  law: string
+  query?: string
+  error: string
+}
+
+/** T64 POST /api/knowledge/sync 与 GET /api/knowledge/sync/last 响应契约 */
+export interface LawSyncResult {
+  has_record?: boolean
+  status: 'ok' | 'partial' | 'failed' | 'never' | string
+  mode: 'online' | 'offline_package' | string | null
+  synced_at: string | null
+  synced_laws: string[]
+  official_files_updated: string[]
+  added_count: number
+  updated_count: number
+  unchanged_count: number
+  total_count: number
+  added_items: LawSyncAddedItem[]
+  updated_items: LawSyncUpdatedItem[]
+  failed_laws: LawSyncFailedItem[]
+  message: string
+}
+
+/** T64 官方底表离线包单部法规结构 */
+export interface LawSyncPackageLawItem {
+  law: string
+  slug?: string
+  official_file?: string
+  articles: Array<{
+    article: string
+    content: string
+    title?: string
+    keywords?: string[]
+  }>
+}
+
+/** T64 GET /api/knowledge/sync/export-package 响应契约 */
+export interface LawSyncExportPackage {
+  package_version: string
+  exported_at: string
+  total_laws: number
+  total_articles: number
+  laws: LawSyncPackageLawItem[]
 }
 
 export interface TemplateMetaItem {

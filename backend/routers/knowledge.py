@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T49 / T51 / T52 / T63 · 法条与标准模板知识库管理路由：/api/knowledge。
+"""T49 / T51 / T52 / T63 / T64 · 法条与标准模板知识库管理路由：/api/knowledge。
 
 支持：
 1. GET    /api/knowledge/statutes              查询法条列表（登录用户可用，支持关键词、法典筛选与四键排序）
@@ -9,13 +9,18 @@
 5. POST   /api/knowledge/statutes/batch        批量导入法条包（管理员守卫，支持 append 或 replace 模式）
 6. POST   /api/knowledge/statutes/parse        T63 AI 辅助智能解析法条文本（只解析校验不入库，返回带 verify_status 与 conflict 的候选列表）
 7. POST   /api/knowledge/statutes/verify       T63 单条法条保存前真伪与格式预检端点
-8. GET    /api/knowledge/templates             动态扫描获取标准模板列表与元信息（含 is_builtin 标记）
-9. POST   /api/knowledge/templates/upload      上传 .docx/.pdf/.md/.txt 范本自动解析切分生成标准模板（管理员守卫）
-10. GET   /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码（支持内置与自定义模板）
-11. PUT   /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
-12. DELETE /api/knowledge/templates/{template_key} 删除自定义模板（管理员守卫，内置 3 套返 422 不可删，删前自动备份）
+8. POST   /api/knowledge/sync                  T64 一键同步白名单权威法条库（0 Token 正则切条 + diff 入库 + 同步更新 statutes.json 与 official/ 底表）
+9. GET    /api/knowledge/sync/last             T64 获取上次法条同步记录与更新清单
+10. GET   /api/knowledge/sync/export-package   T64 导出官方底表与法规同步离线包（JSON）
+11. POST  /api/knowledge/sync/import-package   T64 导入离线底表包或官方 .docx/.pdf/.txt/.json 法规文件（双账同步）
+12. GET   /api/knowledge/templates             动态扫描获取标准模板列表与元信息（含 is_builtin 标记）
+13. POST  /api/knowledge/templates/upload      上传 .docx/.pdf/.md/.txt 范本自动解析切分生成标准模板（管理员守卫）
+14. GET   /api/knowledge/templates/{template_key} 获取指定模板 Markdown 源码（支持内置与自定义模板）
+15. PUT   /api/knowledge/templates/{template_key} 更新指定模板 Markdown 源码（管理员守卫，原子写 + 自动备份 + 审计留痕）
+16. DELETE /api/knowledge/templates/{template_key} 删除自定义模板（管理员守卫，内置 3 套返 422 不可删，删前自动备份）
 """
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,12 +29,20 @@ import shutil
 import tempfile
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from backend import auth as auth_mod
 from backend.models import User, UserModelConfig
 from backend.utils.crypto import decrypt_api_key
+import core.law_fetcher as _law_fetcher_mod
+from core.law_fetcher import (
+    LawFetchError,
+    diff_and_merge_law_articles,
+    fetch_whitelist_laws,
+    parse_official_law_file,
+    split_law_articles,
+)
 import core.llm_gateway as _llm_gateway_mod
 from core.llm_gateway import LLMClient, get_llm_client
 from core.parser import parse_document
@@ -44,10 +57,15 @@ _STATUTES_PATH = _KNOWLEDGE_DIR / 'statutes.json'
 _TEMPLATES_DIR = _KNOWLEDGE_DIR / 'templates'
 _BACKUP_DIR = _KNOWLEDGE_DIR / 'backup'
 _OFFICIAL_DIR = _KNOWLEDGE_DIR / 'official'
+_LAST_SYNC_PATH = _KNOWLEDGE_DIR / 'last_sync.json'
+_WHITELIST_PATH = _ROOT / 'config' / 'law_whitelist.yaml'
 
 _ORIG_KNOWLEDGE_DIR = _KNOWLEDGE_DIR
 _ORIG_OFFICIAL_DIR = _OFFICIAL_DIR
+_ORIG_LAST_SYNC_PATH = _LAST_SYNC_PATH
+_ORIG_WHITELIST_PATH = _WHITELIST_PATH
 _ORIG_VERIFIER_OFFICIAL_DIR = _statute_verifier_mod.OFFICIAL_DIR
+_ORIG_FETCHER_WHITELIST_PATH = _law_fetcher_mod.WHITELIST_PATH
 _ORIG_GET_LLM_CLIENT = get_llm_client
 
 # T49/T52 内置标准模板映射（T52 架构约束 3：保留作为内置集合定义，不再当目录索引使用）
@@ -113,6 +131,11 @@ class StatuteVerifyRequest(BaseModel):
     content: str = Field(min_length=1)
 
 
+class LawSyncRequest(BaseModel):
+    """T64 POST /api/knowledge/sync 可选请求体（laws 为空时同步白名单全部已启用法规）。"""
+    laws: Optional[list[str]] = None
+
+
 class TemplateUpdateRequest(BaseModel):
     content: str = Field(min_length=1)
 
@@ -145,6 +168,24 @@ def _resolve_official_dir() -> Path:
     if _KNOWLEDGE_DIR is not _ORIG_KNOWLEDGE_DIR:
         return Path(_KNOWLEDGE_DIR) / 'official'
     return Path(_OFFICIAL_DIR)
+
+
+def _resolve_last_sync_path() -> Path:
+    """解析上次同步记录文件路径（兼容测试 monkeypatch _LAST_SYNC_PATH 或 _KNOWLEDGE_DIR）。"""
+    if _LAST_SYNC_PATH is not _ORIG_LAST_SYNC_PATH:
+        return Path(_LAST_SYNC_PATH)
+    if _KNOWLEDGE_DIR is not _ORIG_KNOWLEDGE_DIR:
+        return Path(_KNOWLEDGE_DIR) / 'last_sync.json'
+    return Path(_LAST_SYNC_PATH)
+
+
+def _resolve_whitelist_path() -> Path:
+    """解析白名单配置文件路径（兼容测试 monkeypatch _WHITELIST_PATH 或 law_fetcher.WHITELIST_PATH）。"""
+    if _WHITELIST_PATH is not _ORIG_WHITELIST_PATH:
+        return Path(_WHITELIST_PATH)
+    if _law_fetcher_mod.WHITELIST_PATH is not _ORIG_FETCHER_WHITELIST_PATH:
+        return Path(_law_fetcher_mod.WHITELIST_PATH)
+    return Path(_WHITELIST_PATH)
 
 
 def _resolve_llm_client():
@@ -375,6 +416,7 @@ def _ensure_knowledge_dirs():
     _KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
     _TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
     _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    _resolve_official_dir().mkdir(parents=True, exist_ok=True)
 
 
 def _load_statutes_raw() -> dict:
@@ -399,6 +441,7 @@ def _load_statutes_raw() -> dict:
 
 def _atomic_write_json(file_path: Path, data: dict, backup_prefix: str = 'statutes'):
     _ensure_knowledge_dirs()
+    file_path.parent.mkdir(parents=True, exist_ok=True)
     if file_path.exists():
         ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         backup_path = _BACKUP_DIR / f"{backup_prefix}_{ts}.json"
@@ -437,6 +480,204 @@ def _atomic_write_text(file_path: Path, content: str, backup_prefix: str = 'temp
         if tmp_path.exists():
             tmp_path.unlink()
         raise HTTPException(status_code=500, detail=f'写入模板文件失败: {e}') from e
+
+
+def _resolve_official_target_file(
+    official_dir: Path,
+    law_canon: str,
+    preferred_filename: str = '',
+) -> Path:
+    """定位某部法规在 data/knowledge/official/ 下的目标 JSON 文件路径。
+
+    优先级：
+    1. 若 official_dir 下已有某个 *.json 的 law 字段等于 law_canon，直接复用该文件；
+    2. 若传入了合法的 preferred_filename（如 min-fa-dian.json），使用该文件名；
+    3. 查白名单配置中匹配的 official_file；
+    4. 按法规名哈希生成稳定的 official_<hash8>.json。
+    """
+    official_dir.mkdir(parents=True, exist_ok=True)
+    for fpath in sorted(official_dir.glob('*.json')):
+        if not fpath.is_file():
+            continue
+        try:
+            obj = json.loads(fpath.read_text(encoding='utf-8'))
+            if isinstance(obj, dict) and canonical_law_name(str(obj.get('law') or '')) == law_canon:
+                return fpath
+        except Exception:
+            continue
+
+    clean_pref = Path(preferred_filename).name if preferred_filename else ''
+    if clean_pref and clean_pref.endswith('.json') and '..' not in clean_pref:
+        return official_dir / clean_pref
+
+    try:
+        wl = _law_fetcher_mod.load_law_whitelist(_resolve_whitelist_path(), only_enabled=False)
+        for w in wl:
+            if w['law'] == law_canon and w.get('official_file'):
+                return official_dir / Path(w['official_file']).name
+    except Exception:
+        pass
+
+    digest = hashlib.sha256(law_canon.encode('utf-8')).hexdigest()[:8]
+    return official_dir / f"official_{digest}.json"
+
+
+def _sync_official_baseline_files(official_dir: Path, incoming_laws: list[dict]) -> list[str]:
+    """将同步进来的法规条文合并更新至 data/knowledge/official/*.json（走 _atomic_write_json 自动备份）。"""
+    updated_files: list[str] = []
+    official_dir.mkdir(parents=True, exist_ok=True)
+
+    for law_pack in (incoming_laws or []):
+        if not isinstance(law_pack, dict):
+            continue
+        law_canon = canonical_law_name(str(law_pack.get('law') or ''))
+        inc_articles = law_pack.get('articles') or []
+        if not law_canon or not isinstance(inc_articles, list) or not inc_articles:
+            continue
+
+        pref_file = str(law_pack.get('official_file') or '').strip()
+        target_path = _resolve_official_target_file(official_dir, law_canon, preferred_filename=pref_file)
+
+        existing_list: list[dict] = []
+        if target_path.is_file():
+            try:
+                old_obj = json.loads(target_path.read_text(encoding='utf-8'))
+                if isinstance(old_obj, dict) and isinstance(old_obj.get('articles'), list):
+                    existing_list = [
+                        {'article': str(a.get('article') or '').strip(), 'content': str(a.get('content') or '').strip()}
+                        for a in old_obj['articles']
+                        if isinstance(a, dict) and a.get('article') and a.get('content')
+                    ]
+            except Exception:
+                existing_list = []
+
+        pos_by_art = {item['article']: idx for idx, item in enumerate(existing_list)}
+        for a in inc_articles:
+            if not isinstance(a, dict):
+                continue
+            art_no = str(a.get('article') or '').strip()
+            cnt_str = str(a.get('content') or '').strip()
+            if not art_no or not cnt_str:
+                continue
+            if art_no in pos_by_art:
+                existing_list[pos_by_art[art_no]] = {'article': art_no, 'content': cnt_str}
+            else:
+                pos_by_art[art_no] = len(existing_list)
+                existing_list.append({'article': art_no, 'content': cnt_str})
+
+        official_payload = {
+            'law': law_canon,
+            'articles': existing_list,
+        }
+        _atomic_write_json(
+            target_path,
+            official_payload,
+            backup_prefix=f"official_{target_path.stem}",
+        )
+        updated_files.append(target_path.name)
+
+    return updated_files
+
+
+def _apply_laws_sync_and_persist(
+    session_factory,
+    user_payload: Optional[dict],
+    incoming_laws: list[dict],
+    failed_laws: Optional[list[dict]] = None,
+    sync_mode: str = 'online',
+) -> dict:
+    """执行双账同步（statutes.json + official/*.json）并持久化 last_sync.json 与审计日志（0 Token）。"""
+    failed_list = list(failed_laws or [])
+    now = _now_timestamp()
+    data = _load_statutes_raw()
+    existing_articles = data.get('articles', [])
+
+    if incoming_laws:
+        diff_res = diff_and_merge_law_articles(
+            existing_statutes=existing_articles,
+            incoming_laws=incoming_laws,
+            now_str=now,
+        )
+        data['articles'] = diff_res['merged_articles']
+        if 'meta' in data and isinstance(data['meta'], dict):
+            data['meta']['count'] = len(data['articles'])
+            data['meta']['updated_at'] = datetime.now().strftime('%Y-%m-%d')
+
+        _atomic_write_json(_STATUTES_PATH, data, backup_prefix='statutes_sync')
+        official_updated_files = _sync_official_baseline_files(
+            _resolve_official_dir(), incoming_laws
+        )
+        reload_statutes_cache()
+
+        added_count = diff_res['added_count']
+        updated_count = diff_res['updated_count']
+        unchanged_count = diff_res['unchanged_count']
+        added_items = diff_res['added_items']
+        updated_items = diff_res['updated_items']
+    else:
+        official_updated_files = []
+        added_count = 0
+        updated_count = 0
+        unchanged_count = 0
+        added_items = []
+        updated_items = []
+
+    synced_laws = [canonical_law_name(str(p.get('law') or '')) for p in (incoming_laws or []) if isinstance(p, dict) and p.get('law')]
+
+    if incoming_laws and not failed_list:
+        status = 'ok'
+        msg = f"同步完成：新增 {added_count} 条，修订更新 {updated_count} 条，未变化 {unchanged_count} 条"
+    elif incoming_laws and failed_list:
+        status = 'partial'
+        msg = (
+            f"部分同步完成：成功 {len(synced_laws)} 部（新增 {added_count} 条 / 更新 {updated_count} 条），"
+            f"失败 {len(failed_list)} 部"
+        )
+    else:
+        status = 'failed'
+        first_err = failed_list[0].get('error', '未知原因') if failed_list else '未获取到任何法规数据'
+        msg = f"在线同步未获取到数据（{first_err}），请使用离线底表包或官方文档导入"
+
+    sync_record = {
+        'has_record': True,
+        'status': status,
+        'mode': sync_mode,
+        'synced_at': now,
+        'synced_laws': synced_laws,
+        'official_files_updated': official_updated_files,
+        'added_count': added_count,
+        'updated_count': updated_count,
+        'unchanged_count': unchanged_count,
+        'total_count': len(data.get('articles', [])),
+        'added_items': added_items,
+        'updated_items': updated_items,
+        'failed_laws': failed_list,
+        'message': msg,
+    }
+
+    _atomic_write_json(_resolve_last_sync_path(), sync_record, backup_prefix='last_sync')
+
+    if user_payload:
+        auth_mod.record_audit(
+            session_factory,
+            user_name=user_payload.get('sub', 'admin'),
+            role=user_payload.get('role', 'admin'),
+            tenant_id=user_payload.get('tenant_id'),
+            action='knowledge_update',
+            target=f'statutes:sync_{sync_mode}',
+            detail=json.dumps(
+                {
+                    'status': status,
+                    'mode': sync_mode,
+                    'added_count': added_count,
+                    'updated_count': updated_count,
+                    'failed_count': len(failed_list),
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    return sync_record
 
 
 def _validate_and_resolve_template_target(raw_type: str) -> tuple[str, str, Path]:
@@ -665,6 +906,271 @@ def create_knowledge_router(session_factory) -> APIRouter:
             'items': display_items,
             'available_laws': laws_set,
         }
+
+    # ── T64 权威法规白名单一键同步与离线包导入/导出四端点（纯确定性，零大模型调用） ──
+    @router.post('/sync')
+    def sync_whitelist_laws(
+        req: Optional[LawSyncRequest] = None,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T64 按白名单同步权威法规库：在线抓取 -> 确定性正则切条 -> 与 statutes.json diff ->
+        新增自动入库、修订覆盖并保留痕迹 -> 同步更新 statutes.json 与 official/ 底表。
+        """
+        auth_mod.require_admin(user_payload)
+        laws_filter = req.laws if (req is not None and req.laws) else None
+
+        try:
+            fetch_res = _law_fetcher_mod.fetch_whitelist_laws(
+                whitelist_path=_resolve_whitelist_path(),
+                laws_filter=laws_filter,
+            )
+        except LawFetchError as lfe:
+            raise HTTPException(status_code=422, detail=str(lfe)) from lfe
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"执行法规白名单同步失败：{exc}") from exc
+
+        fetched_laws = fetch_res.get('fetched_laws') or []
+        failed_laws = fetch_res.get('failed_laws') or []
+
+        return _apply_laws_sync_and_persist(
+            session_factory=session_factory,
+            user_payload=user_payload,
+            incoming_laws=fetched_laws,
+            failed_laws=failed_laws,
+            sync_mode='online',
+        )
+
+    @router.get('/sync/last')
+    def get_last_sync_record(
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T64 获取上次法条同步记录与更新清单（管理员守卫）。"""
+        auth_mod.require_admin(user_payload)
+        last_path = _resolve_last_sync_path()
+        if not last_path.is_file():
+            return {
+                'has_record': False,
+                'status': 'never',
+                'mode': None,
+                'synced_at': None,
+                'synced_laws': [],
+                'official_files_updated': [],
+                'added_count': 0,
+                'updated_count': 0,
+                'unchanged_count': 0,
+                'total_count': len(_load_statutes_raw().get('articles', [])),
+                'added_items': [],
+                'updated_items': [],
+                'failed_laws': [],
+                'message': '暂无历史同步记录',
+            }
+        try:
+            record = json.loads(last_path.read_text(encoding='utf-8'))
+            if isinstance(record, dict):
+                record.setdefault('has_record', True)
+                return record
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"读取上次同步记录失败：{exc}") from exc
+        raise HTTPException(status_code=500, detail='上次同步记录格式非法')
+
+    @router.get('/sync/export-package')
+    def export_official_sync_package(
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T64 导出官方底表与法规同步离线包（供内网离线环境一键升级）。"""
+        auth_mod.require_admin(user_payload)
+        official_dir = _resolve_official_dir()
+        statutes_data = _load_statutes_raw()
+        statutes_articles = statutes_data.get('articles', [])
+
+        meta_by_key: dict[tuple[str, str], dict] = {}
+        for row in statutes_articles:
+            if not isinstance(row, dict):
+                continue
+            lk = canonical_law_name(str(row.get('law') or ''))
+            ak = str(row.get('article') or '').strip()
+            if lk and ak:
+                meta_by_key[(lk, ak)] = row
+
+        laws_list: list[dict] = []
+        total_articles = 0
+
+        if official_dir.is_dir():
+            for fpath in sorted(official_dir.glob('*.json')):
+                if not fpath.is_file():
+                    continue
+                try:
+                    raw_obj = json.loads(fpath.read_text(encoding='utf-8'))
+                except Exception:
+                    continue
+                if not isinstance(raw_obj, dict):
+                    continue
+                law_canon = canonical_law_name(str(raw_obj.get('law') or ''))
+                if not law_canon:
+                    continue
+                art_items: list[dict] = []
+                for a in (raw_obj.get('articles') or []):
+                    if not isinstance(a, dict):
+                        continue
+                    art_no = str(a.get('article') or '').strip()
+                    cnt_str = str(a.get('content') or '').strip()
+                    if not art_no or not cnt_str:
+                        continue
+                    meta_row = meta_by_key.get((law_canon, art_no), {})
+                    art_entry: dict = {
+                        'article': art_no,
+                        'content': cnt_str,
+                    }
+                    title_str = str(a.get('title') or meta_row.get('title') or '').strip()
+                    if title_str:
+                        art_entry['title'] = title_str
+                    kws_list = a.get('keywords') or meta_row.get('keywords')
+                    if isinstance(kws_list, list) and kws_list:
+                        art_entry['keywords'] = list(kws_list)
+                    art_items.append(art_entry)
+
+                if art_items:
+                    total_articles += len(art_items)
+                    laws_list.append({
+                        'law': law_canon,
+                        'slug': fpath.stem,
+                        'official_file': fpath.name,
+                        'articles': art_items,
+                    })
+
+        return {
+            'package_version': '2.0',
+            'exported_at': _now_timestamp(),
+            'total_laws': len(laws_list),
+            'total_articles': total_articles,
+            'laws': laws_list,
+        }
+
+    @router.post('/sync/import-package')
+    async def import_official_sync_package(
+        request: Request,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T64 离线升级通道：导入官方底表包（JSON）或官方 .docx/.pdf/.txt/.json 法规文件，
+        自动切条并与 statutes.json 及 official/ 底表双账同步。
+        """
+        auth_mod.require_admin(user_payload)
+        content_type = (request.headers.get('content-type') or '').lower()
+        incoming_laws: list[dict] = []
+
+        if 'multipart/form-data' in content_type:
+            form = await request.form()
+            upload = form.get('file')
+            law_param = str(form.get('law') or '').strip()
+            if upload is None or not hasattr(upload, 'read'):
+                raise HTTPException(status_code=422, detail='请上传有效的离线法规包或官方文档（file）')
+            orig_name = getattr(upload, 'filename', '') or 'official_law.json'
+            ext = Path(orig_name).suffix.lower()
+            if ext not in {'.json', '.docx', '.pdf', '.txt', '.md'}:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"不支持的离线法规文件格式：{ext or '无扩展名'}（仅支持 .json / .docx / .pdf / .txt / .md）",
+                )
+            raw_bytes = await upload.read()
+            if not raw_bytes:
+                raise HTTPException(status_code=422, detail='上传的离线法规文件内容为空')
+
+            if ext == '.json':
+                try:
+                    payload = json.loads(raw_bytes.decode('utf-8'))
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail=f"离线包 JSON 解析失败：{exc}") from exc
+                incoming_laws = _normalize_imported_package_payload(payload, default_law=law_param)
+            else:
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    tmp_file = Path(tmp_dir) / f"official_import{ext}"
+                    tmp_file.write_bytes(raw_bytes)
+                    try:
+                        parsed_law = parse_official_law_file(tmp_file, law_name=law_param or None)
+                    except LawFetchError as lfe:
+                        raise HTTPException(status_code=422, detail=str(lfe)) from lfe
+                    incoming_laws = [parsed_law]
+        else:
+            try:
+                payload = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail=f"请求体必须为合法的 JSON 或 multipart 文件：{exc}") from exc
+            incoming_laws = _normalize_imported_package_payload(payload)
+
+        if not incoming_laws:
+            raise HTTPException(status_code=422, detail='导入包中未包含有效的法规与条文数据')
+
+        return _apply_laws_sync_and_persist(
+            session_factory=session_factory,
+            user_payload=user_payload,
+            incoming_laws=incoming_laws,
+            failed_laws=[],
+            sync_mode='offline_package',
+        )
+
+    def _normalize_imported_package_payload(
+        payload: object,
+        default_law: str = '',
+    ) -> list[dict]:
+        """兼容解析离线底表包：支持 {'laws': [...]}、单部 {'law': '...', 'articles': [...]} 或 {'law': '...', 'raw_text': '...'}。"""
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=422, detail='离线包顶层必须为 JSON 对象')
+
+        raw_laws_list: list[dict] = []
+        if isinstance(payload.get('laws'), list):
+            raw_laws_list = [x for x in payload['laws'] if isinstance(x, dict)]
+        elif isinstance(payload.get('articles'), list):
+            raw_laws_list = [payload]
+        elif isinstance(payload.get('raw_text'), str) and payload['raw_text'].strip():
+            law_canon = canonical_law_name(str(payload.get('law') or default_law))
+            if not law_canon:
+                raise HTTPException(status_code=422, detail='导入纯文本法规时必须提供法规名称（law）')
+            sliced = split_law_articles(payload['raw_text'])
+            if not sliced:
+                raise HTTPException(status_code=422, detail='未能从文本中切分出符合『第X条』格式的条文')
+            return [{
+                'law': law_canon,
+                'official_file': str(payload.get('official_file') or ''),
+                'articles': sliced,
+            }]
+        else:
+            raise HTTPException(status_code=422, detail='离线包缺少 laws 或 articles 字段')
+
+        normalized: list[dict] = []
+        for item in raw_laws_list:
+            law_canon = canonical_law_name(str(item.get('law') or default_law))
+            if not law_canon:
+                continue
+            arts = item.get('articles')
+            if isinstance(arts, list) and arts:
+                clean_arts = [
+                    {
+                        'article': str(a.get('article') or '').strip(),
+                        'content': str(a.get('content') or '').strip(),
+                        **(
+                            {'title': str(a['title']).strip()}
+                            if a.get('title')
+                            else {}
+                        ),
+                        **(
+                            {'keywords': list(a['keywords'])}
+                            if isinstance(a.get('keywords'), list)
+                            else {}
+                        ),
+                    }
+                    for a in arts
+                    if isinstance(a, dict)
+                    and str(a.get('article') or '').strip()
+                    and str(a.get('content') or '').strip()
+                ]
+                if clean_arts:
+                    normalized.append({
+                        'law': law_canon,
+                        'slug': str(item.get('slug') or ''),
+                        'official_file': str(item.get('official_file') or ''),
+                        'articles': clean_arts,
+                    })
+        return normalized
 
     @router.post('/statutes/verify')
     def verify_single_statute(

@@ -7,6 +7,8 @@ import type {
   FindingOut,
   ChangePasswordRequest,
   ChangePasswordResponse,
+  LawSyncExportPackage,
+  LawSyncResult,
   LoginResponse,
   MeResponse,
   QARequest,
@@ -226,7 +228,7 @@ export const auditApi = {
   },
 }
 
-/** T49/T51/T52/T63 法规与标准模板知识库热管理 API */
+/** T49/T51/T52/T63/T64 法规与标准模板知识库热管理 API */
 export const knowledgeApi = {
   listStatutes(params?: {
     keyword?: string
@@ -261,6 +263,30 @@ export const knowledgeApi = {
   /** T63 单条法条保存前真伪与格式核验 */
   verifyStatute(payload: StatuteVerifyRequest): Promise<StatuteVerifyResult> {
     return post<StatuteVerifyResult>('/knowledge/statutes/verify', payload)
+  },
+  /** T64 按白名单一键同步权威法条库（0 Token 正则切条 + 双账 diff 入库） */
+  syncLaws(laws?: string[]): Promise<LawSyncResult> {
+    const body = laws && laws.length > 0 ? { laws } : {}
+    return post<LawSyncResult>('/knowledge/sync', body)
+  },
+  /** T64 获取上次法条同步记录与更新清单 */
+  getLastSync(): Promise<LawSyncResult> {
+    return get<LawSyncResult>('/knowledge/sync/last')
+  },
+  /** T64 导出官方底表离线升级包 JSON */
+  exportSyncPackage(): Promise<LawSyncExportPackage> {
+    return get<LawSyncExportPackage>('/knowledge/sync/export-package')
+  },
+  /** T64 导入官方底表离线包（JSON 对象或含 .json/.docx/.pdf/.txt 的 FormData） */
+  importSyncPackage(
+    payloadOrForm: FormData | Record<string, unknown>,
+  ): Promise<LawSyncResult> {
+    if (typeof FormData !== 'undefined' && payloadOrForm instanceof FormData) {
+      return post<LawSyncResult>('/knowledge/sync/import-package', payloadOrForm, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    }
+    return post<LawSyncResult>('/knowledge/sync/import-package', payloadOrForm)
   },
   listTemplates(): Promise<TemplatesListResponse> {
     return get<TemplatesListResponse>('/knowledge/templates')

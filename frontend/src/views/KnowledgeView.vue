@@ -3,7 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { knowledgeApi } from '@/api'
+import { downloadBlob } from '@/api/download'
 import type {
+  LawSyncResult,
   StatuteItem,
   StatuteParseCandidateItem,
   StatuteSortBy,
@@ -81,6 +83,15 @@ const smartRawText = ref<string>('')
 const parsingSmart = ref<boolean>(false)
 const confirmingSmartImport = ref<boolean>(false)
 const smartCandidates = ref<SmartCandidateRow[]>([])
+
+// ── T64 法条库一键同步（白名单权威库）与离线底表升级状态 ──────────
+const syncingLaws = ref<boolean>(false)
+const syncDialogVisible = ref<boolean>(false)
+const lastSyncRecord = ref<LawSyncResult | null>(null)
+const exportingSyncPkg = ref<boolean>(false)
+const importingSyncPkg = ref<boolean>(false)
+const syncOfflineLawName = ref<string>('')
+const syncPkgFileInputRef = ref<HTMLInputElement | null>(null)
 
 const VERIFY_STATUS_META: Record<
   StatuteVerifyStatus,
@@ -211,6 +222,16 @@ async function fetchStatutes(): Promise<void> {
   }
 }
 
+async function fetchLastSyncRecord(): Promise<void> {
+  if (!authStore.isAdmin) return
+  try {
+    const res = await knowledgeApi.getLastSync()
+    lastSyncRecord.value = res
+  } catch {
+    // 静默忽略首次加载异常
+  }
+}
+
 function handleSearchStatutes(): void {
   currentPage.value = 1
   fetchStatutes()
@@ -225,6 +246,103 @@ function toggleStatuteSortOrder(): void {
   statuteSortOrder.value =
     statuteSortOrder.value === 'desc' ? 'asc' : 'desc'
   handleStatuteSortChange()
+}
+
+function handleMoreCommand(cmd: string): void {
+  if (cmd === 'add-single') {
+    openAddStatuteDialog()
+    return
+  }
+  if (cmd === 'batch-json') {
+    openBatchImportDialog()
+  }
+}
+
+// ── T64 一键同步与离线底表升级方法 ────────────────────────────────
+async function handleOneClickSync(): Promise<void> {
+  if (syncingLaws.value) return
+  syncingLaws.value = true
+  try {
+    const res = await knowledgeApi.syncLaws()
+    lastSyncRecord.value = res
+    syncDialogVisible.value = true
+    await fetchStatutes()
+    if (res.status === 'ok') {
+      ElMessage.success(res.message || '权威法条库一键同步完成')
+    } else if (res.status === 'partial') {
+      ElMessage.warning(res.message || '部分权威法规同步成功，请查看更新清单详情')
+    } else {
+      ElMessage.warning(res.message || '在线同步未获取到数据，可使用下方离线底表包或官方文档导入')
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || '法条库一键同步请求失败',
+    )
+    syncDialogVisible.value = true
+  } finally {
+    syncingLaws.value = false
+  }
+}
+
+function openSyncResultDialog(): void {
+  syncDialogVisible.value = true
+  void fetchLastSyncRecord()
+}
+
+async function handleExportSyncPackage(): Promise<void> {
+  if (exportingSyncPkg.value) return
+  exportingSyncPkg.value = true
+  try {
+    const pkg = await knowledgeApi.exportSyncPackage()
+    const blob = new Blob([JSON.stringify(pkg, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    })
+    const dateTag = (pkg.exported_at || '').slice(0, 10).replace(/-/g, '') || 'latest'
+    downloadBlob(blob, `official-laws-package-${dateTag}.json`)
+    ElMessage.success(
+      `已导出官方底表离线包（共 ${pkg.total_laws} 部法规、${pkg.total_articles} 条法条）`,
+    )
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '导出离线底表包失败')
+  } finally {
+    exportingSyncPkg.value = false
+  }
+}
+
+function triggerSyncPkgFileSelect(): void {
+  syncPkgFileInputRef.value?.click()
+}
+
+async function handleSyncPkgFileChange(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  input.value = ''
+
+  const fd = new FormData()
+  fd.append('file', file)
+  if (syncOfflineLawName.value.trim()) {
+    fd.append('law', syncOfflineLawName.value.trim())
+  }
+
+  importingSyncPkg.value = true
+  try {
+    const res = await knowledgeApi.importSyncPackage(fd)
+    lastSyncRecord.value = res
+    await fetchStatutes()
+    ElMessage.success(
+      `离线升级完成：新增 ${res.added_count} 条、修订更新 ${res.updated_count} 条（底表与法规库已同步刷新）`,
+    )
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || '导入离线底表包或官方文档失败',
+    )
+  } finally {
+    importingSyncPkg.value = false
+  }
 }
 
 function openAddStatuteDialog(): void {
@@ -641,7 +759,6 @@ function openUploadTemplateDialog(): void {
 function handleUploadFileSelect(uploadFile: { raw?: File; name?: string }): void {
   if (uploadFile && uploadFile.raw) {
     uploadSelectedFile.value = uploadFile.raw
-    // 若尚未填写类型名称，根据文件名智能推荐（剥离前缀“标准”与尾部“合同/范本”）
     if (!uploadTplType.value.trim() && uploadFile.name) {
       const stem = uploadFile.name.replace(/\.[^.]+$/, '').trim()
       const cleaned = stem
@@ -727,6 +844,7 @@ function handleTabSwitch(tab: 'statutes' | 'templates'): void {
 onMounted(() => {
   if (authStore.isAdmin) {
     fetchStatutes()
+    void fetchLastSyncRecord()
   }
 })
 </script>
@@ -777,6 +895,7 @@ onMounted(() => {
     <template v-else>
       <!-- ══════════════ Tab 1：法规条文库管理 ══════════════ -->
       <template v-if="activeTab === 'statutes'">
+        <!-- T64 顶栏重构：删除冗余刷新按钮；右侧操作区严格 3 个视觉元素（一键同步 + AI 智能导入 + 更多 ▾） -->
         <div class="cra-card filter-toolbar">
           <el-input
             v-model="keywordFilter"
@@ -819,19 +938,36 @@ onMounted(() => {
             {{ statuteSortOrder === 'desc' ? '↓ 降序' : '↑ 升序' }}
           </el-button>
 
-          <el-button type="primary" @click="handleSearchStatutes">检索条文</el-button>
-          <el-button :loading="loadingStatutes" @click="fetchStatutes">刷新</el-button>
+          <el-button type="primary" :loading="loadingStatutes" @click="handleSearchStatutes">
+            检索条文
+          </el-button>
 
           <div class="toolbar-right">
+            <el-button
+              type="primary"
+              :loading="syncingLaws"
+              @click="handleOneClickSync"
+            >
+              一键同步
+            </el-button>
             <el-button type="success" plain @click="openSmartImportDialog">
               AI 智能导入
             </el-button>
-            <el-button type="primary" plain @click="openBatchImportDialog">
-              JSON 批量导入
-            </el-button>
-            <el-button type="primary" @click="openAddStatuteDialog">
-              ＋ 新增单条法条
-            </el-button>
+            <el-dropdown trigger="click" @command="handleMoreCommand">
+              <el-button>
+                更多 ▾
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="add-single">
+                    ＋ 新增单条法条
+                  </el-dropdown-item>
+                  <el-dropdown-item command="batch-json">
+                    JSON 批量导入
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
 
@@ -842,10 +978,19 @@ onMounted(() => {
               <template v-if="statutesMeta.updated_at">
                 · 最近更新：<code>{{ statutesMeta.updated_at }}</code>
               </template>
+              <template v-if="lastSyncRecord && lastSyncRecord.synced_at">
+                · 上次同步：<code>{{ lastSyncRecord.synced_at }}</code>
+                （新增 {{ lastSyncRecord.added_count }} / 更新 {{ lastSyncRecord.updated_count }}）
+              </template>
             </span>
-            <span class="meta-tip">
-              新增或修改后的法条将立即同步至检索索引，法务问答与审查可即刻引用
-            </span>
+            <div class="meta-right-actions">
+              <el-button size="small" link type="primary" @click="openSyncResultDialog">
+                同步清单与离线包升级
+              </el-button>
+              <span class="meta-tip">
+                新增或修改后的法条将立即同步至检索索引
+              </span>
+            </div>
           </div>
 
           <el-table v-loading="loadingStatutes" :data="pagedStatutes" stripe style="width: 100%">
@@ -855,7 +1000,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行；168px 预留 9 字条文号（如“第一千二百三十四条”）避免溢出触发 text-overflow 渲染出被裁剪的“..”假省略号 -->
+            <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行；168px 预留 9 字条文号避免假省略号 -->
             <el-table-column prop="article" label="条文号" width="168">
               <template #default="{ row }">
                 <code class="article-code statute-article-no">{{ row.article }}</code>
@@ -898,7 +1043,7 @@ onMounted(() => {
 
             <el-table-column prop="content" label="法条正文原文" min-width="280">
               <template #default="{ row }">
-                <!-- EP tooltip 替代原生 title：悬浮完整正文可滚动、可选中复制（原生 title 浮层不可复制） -->
+                <!-- EP tooltip 替代原生 title：悬浮完整正文可滚动、可选中复制 -->
                 <el-tooltip
                   placement="top"
                   :show-after="250"
@@ -978,7 +1123,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- T52 动态模板列表（内置显示内置徽标不可删，is_builtin=false 显示删除按钮） -->
+          <!-- T52 动态模板列表 -->
           <div class="tpl-cards-strip">
             <div
               v-for="tpl in templatesMetaList"
@@ -1039,6 +1184,201 @@ onMounted(() => {
           </div>
         </div>
       </template>
+
+      <!-- T64 一键同步更新清单与离线底表包升级弹窗 -->
+      <el-dialog
+        v-model="syncDialogVisible"
+        title="权威法条库同步清单与离线底表升级"
+        width="820px"
+      >
+        <div class="dialog-form">
+          <el-alert
+            title="同步设计基线：法源范围由人工白名单（config/law_whitelist.yaml）锁定，条文切分采用确定性正则（0 Token、零幻觉），同步结果同时更新 statutes.json 与 official/ 官方底表。"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <!-- 本次/上次同步摘要卡片 -->
+          <div v-if="lastSyncRecord && lastSyncRecord.has_record" class="sync-summary-box">
+            <div class="sync-stat-header">
+              <span
+                class="verify-status-tag"
+                :class="
+                  lastSyncRecord.status === 'ok'
+                    ? 'v-verified'
+                    : lastSyncRecord.status === 'partial'
+                      ? 'v-notfound'
+                      : 'v-tampered'
+                "
+              >
+                {{
+                  lastSyncRecord.status === 'ok'
+                    ? '同步成功'
+                    : lastSyncRecord.status === 'partial'
+                      ? '部分同步'
+                      : '在线抓取受阻'
+                }}
+              </span>
+              <span class="sync-mode-pill">
+                通道：{{ lastSyncRecord.mode === 'offline_package' ? '离线包/官方文档导入' : '白名单在线同步' }}
+              </span>
+              <span class="sync-time-txt" v-if="lastSyncRecord.synced_at">
+                时间：<code>{{ lastSyncRecord.synced_at }}</code>
+              </span>
+            </div>
+
+            <div class="sync-metrics-row">
+              <div class="sync-metric-card added">
+                <div class="sm-num">+{{ lastSyncRecord.added_count }}</div>
+                <div class="sm-lbl">新增入库法条</div>
+              </div>
+              <div class="sync-metric-card updated">
+                <div class="sm-num">{{ lastSyncRecord.updated_count }}</div>
+                <div class="sm-lbl">修订更新法条</div>
+              </div>
+              <div class="sync-metric-card unchanged">
+                <div class="sm-num">{{ lastSyncRecord.unchanged_count }}</div>
+                <div class="sm-lbl">核验无变化</div>
+              </div>
+              <div class="sync-metric-card total">
+                <div class="sm-num">{{ lastSyncRecord.total_count }}</div>
+                <div class="sm-lbl">当前库内总条数</div>
+              </div>
+            </div>
+
+            <div class="sync-msg-bar">{{ lastSyncRecord.message }}</div>
+
+            <!-- 失败原因明细（绝不静默） -->
+            <div
+              v-if="lastSyncRecord.failed_laws && lastSyncRecord.failed_laws.length > 0"
+              class="sync-failed-box"
+            >
+              <div class="sf-title">
+                未完成在线抓取的法规（共 {{ lastSyncRecord.failed_laws.length }} 部）：
+              </div>
+              <div
+                v-for="(fItem, fIdx) in lastSyncRecord.failed_laws"
+                :key="fIdx"
+                class="sf-row"
+              >
+                <b>{{ fItem.law }}：</b><span>{{ fItem.error }}</span>
+              </div>
+            </div>
+
+            <!-- 新增条文清单 -->
+            <div
+              v-if="lastSyncRecord.added_items && lastSyncRecord.added_items.length > 0"
+              class="sync-detail-block"
+            >
+              <div class="sdb-title">
+                本次新增入库条文（前 {{ Math.min(20, lastSyncRecord.added_items.length) }} / {{ lastSyncRecord.added_items.length }} 条）：
+              </div>
+              <div class="sdb-scroll">
+                <div
+                  v-for="(aItem, aIdx) in lastSyncRecord.added_items.slice(0, 20)"
+                  :key="aIdx"
+                  class="sdb-item"
+                >
+                  <span class="law-title">{{ aItem.law }}</span>
+                  <code class="article-code">{{ aItem.article }}</code>
+                  <b>{{ aItem.title }}</b>
+                  <div class="sdb-content">{{ aItem.content }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 修订条文前后痕迹清单 -->
+            <div
+              v-if="lastSyncRecord.updated_items && lastSyncRecord.updated_items.length > 0"
+              class="sync-detail-block"
+            >
+              <div class="sdb-title">
+                本次修订更新条文痕迹（共 {{ lastSyncRecord.updated_items.length }} 条）：
+              </div>
+              <div class="sdb-scroll">
+                <div
+                  v-for="(uItem, uIdx) in lastSyncRecord.updated_items.slice(0, 20)"
+                  :key="uIdx"
+                  class="sdb-item"
+                >
+                  <div>
+                    <span class="law-title">{{ uItem.law }}</span>
+                    <code class="article-code" style="margin-left: 6px">{{ uItem.article }}</code>
+                    <b style="margin-left: 6px">{{ uItem.title }}</b>
+                  </div>
+                  <div class="diff-inp-line" style="margin-top: 4px">
+                    <b>修订前：</b>{{ uItem.old_content }}
+                  </div>
+                  <div class="diff-off-line" style="margin-top: 4px">
+                    <b>修订后（官方底表）：</b>{{ uItem.new_content }}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <el-empty v-else description="暂无历史同步记录，可点击上方「一键同步」或使用下方离线底表包升级" :image-size="60" />
+
+          <!-- 离线底表包导出与官方 docx/PDF/JSON 导入升级区 -->
+          <div class="offline-upgrade-box">
+            <div class="ou-hd">
+              <div>
+                <div class="ou-title">内网离线升级通道（官方底表包导出 / 官方 docx·PDF·JSON 导入）</div>
+                <div class="ou-sub">
+                  当部署在内网隔离环境或上游网站改版时，可直接导入官方公布的法律 .docx / .pdf / .txt 原件或导出的离线底表 .json 包，自动切条并同步更新底表与法规库。
+                </div>
+              </div>
+            </div>
+
+            <div class="ou-controls">
+              <el-input
+                v-model="syncOfflineLawName"
+                placeholder="导入单个 docx/PDF 时可指定法规名（如：《中华人民共和国招标投标法》，留空自动识别）"
+                style="flex: 1; min-width: 240px"
+                clearable
+              />
+              <input
+                ref="syncPkgFileInputRef"
+                type="file"
+                accept=".json,.docx,.pdf,.txt,.md"
+                style="display: none"
+                @change="handleSyncPkgFileChange"
+              />
+              <el-button
+                type="primary"
+                plain
+                :loading="importingSyncPkg"
+                @click="triggerSyncPkgFileSelect"
+              >
+                导入离线包 / 官方文档 (.json/.docx/.pdf)
+              </el-button>
+              <el-button
+                :loading="exportingSyncPkg"
+                @click="handleExportSyncPackage"
+              >
+                导出当前官方底表包 (.json)
+              </el-button>
+            </div>
+          </div>
+        </div>
+
+        <template #footer>
+          <div class="dialog-footer-between">
+            <el-button
+              type="primary"
+              plain
+              :loading="syncingLaws"
+              @click="handleOneClickSync"
+            >
+              重新执行在线同步
+            </el-button>
+            <el-button type="primary" @click="syncDialogVisible = false">
+              关闭
+            </el-button>
+          </div>
+        </template>
+      </el-dialog>
 
       <!-- 新增/编辑单条法条弹窗（T63 集成保存前真伪与格式核验） -->
       <el-dialog
@@ -1544,6 +1884,12 @@ onMounted(() => {
   color: var(--txt-sec);
 }
 
+.meta-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .meta-tip {
   font-size: 11.5px;
   color: var(--mut);
@@ -1632,6 +1978,173 @@ onMounted(() => {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+
+/* ── T64 权威同步结果清单与离线升级弹窗样式 ── */
+.sync-summary-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sync-stat-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sync-mode-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--txt-sec);
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.sync-time-txt {
+  font-size: 12px;
+  color: var(--mut);
+  margin-left: auto;
+}
+
+.sync-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.sync-metric-card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.sync-metric-card .sm-num {
+  font-size: 20px;
+  font-weight: 800;
+  font-family: Consolas, monospace;
+}
+
+.sync-metric-card .sm-lbl {
+  font-size: 11.5px;
+  color: var(--mut);
+  margin-top: 2px;
+}
+
+.sync-metric-card.added .sm-num {
+  color: #15803d;
+}
+
+.sync-metric-card.updated .sm-num {
+  color: var(--blue);
+}
+
+.sync-metric-card.unchanged .sm-num {
+  color: #475569;
+}
+
+.sync-metric-card.total .sm-num {
+  color: var(--navy);
+}
+
+.sync-msg-bar {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.sync-failed-box {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #991b1b;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sf-title {
+  font-weight: 800;
+  margin-bottom: 2px;
+}
+
+.sf-row {
+  line-height: 1.5;
+}
+
+.sync-detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sdb-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.sdb-scroll {
+  max-height: 200px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.sdb-item {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.sdb-content {
+  margin-top: 4px;
+  color: var(--txt-sec);
+  line-height: 1.5;
+}
+
+.offline-upgrade-box {
+  border: 1px dashed #93c5fd;
+  background: #eff6ff;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ou-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.ou-sub {
+  font-size: 11.5px;
+  color: var(--txt-sec);
+  margin-top: 2px;
+}
+
+.ou-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* ── T63 真伪核验彩色标签与智能导入样式 ── */
