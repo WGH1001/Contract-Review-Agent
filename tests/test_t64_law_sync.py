@@ -25,7 +25,11 @@ from backend.worker import TaskWorker, reset_worker
 import core.law_fetcher as law_fetcher_mod
 from core.law_fetcher import (
     LawFetchError,
+    build_download_request,
+    build_search_request,
     diff_and_merge_law_articles,
+    load_law_whitelist,
+    parse_download_response,
     parse_official_law_file,
     parse_search_response,
     split_law_articles,
@@ -436,3 +440,171 @@ def test_04_sync_endpoint_mock_fetch_branches_and_zero_llm_check(t64_env, monkey
     assert "llm_gateway" not in fetcher_src
     assert "get_llm_client" not in fetcher_src
     assert "LLMClient" not in fetcher_src
+
+
+def test_05_parse_search_response_highsearch_exact_and_sxx_filter():
+    """⑤（T65）flk 2026 版检索响应解析：剥离高亮标记、标题归一化精确匹配、同名多版本只取 sxx=3 有效版。"""
+    payload = {
+        "total": 12,
+        "rows": [
+            {
+                "bbbs": "bbb-old-2017",
+                "title": "中华人民共和国<em class='highlight'>反不正当竞争法</em>",
+                "sxx": 2,
+                "gbrq": "2017-11-04",
+                "flxz": "法律",
+            },
+            {
+                "bbbs": "bbb-cur-2025",
+                "title": "中华人民共和国<em class='highlight'>反不正当竞争法</em>",
+                "sxx": 3,
+                "gbrq": "2025-06-27",
+                "flxz": "法律",
+            },
+            {
+                "bbbs": "bbb-other",
+                "title": "某省实施《中华人民共和国反不正当竞争法》办法",
+                "sxx": 3,
+                "gbrq": "2020-01-01",
+                "flxz": "地方性法规",
+            },
+        ],
+    }
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    res = parse_search_response(
+        raw, content_type="application/json", expected_law="《中华人民共和国反不正当竞争法》"
+    )
+    assert res["id"] == "bbb-cur-2025"
+    assert res["title"] == "中华人民共和国反不正当竞争法"
+    assert res["sxx"] == 3
+    assert res["law_type"] == "法律"
+
+    # 无 sxx=3 有效版本（仅已修改/已废止）→ 显式报错不静默
+    payload_invalid = {
+        "rows": [
+            {"bbbs": "bbb-x", "title": "中华人民共和国合同法", "sxx": 1, "gbrq": "1999-03-15"},
+        ]
+    }
+    with pytest.raises(LawFetchError) as exc_invalid:
+        parse_search_response(
+            json.dumps(payload_invalid, ensure_ascii=False).encode("utf-8"),
+            content_type="application/json",
+            expected_law="《中华人民共和国合同法》",
+        )
+    assert "有效" in str(exc_invalid.value)
+
+    # 无精确同名命中 → 报错并附实际候选
+    with pytest.raises(LawFetchError) as exc_noexact:
+        parse_search_response(raw, content_type="application/json", expected_law="《不存在的法规》")
+    assert "精确同名" in str(exc_noexact.value)
+
+    # 司法解释标题含书名号 vs 白名单 query 不含 → 归一化后仍精确匹配
+    payload_jieshi = {
+        "rows": [
+            {
+                "bbbs": "bbb-jieshi",
+                "title": "最高人民法院关于适用《中华人民共和国民法典》总则编若干问题的解释",
+                "sxx": 3,
+                "gbrq": "2022-02-25",
+                "flxz": "司法解释",
+            }
+        ]
+    }
+    res_jieshi = parse_search_response(
+        json.dumps(payload_jieshi, ensure_ascii=False).encode("utf-8"),
+        content_type="application/json",
+        expected_law="《最高人民法院关于适用〈中华人民共和国民法典〉总则编若干问题的解释》",
+    )
+    assert res_jieshi["id"] == "bbb-jieshi"
+
+
+def test_06_flk_id_passthrough_and_download_chain():
+    """⑥（T65）flk_id 白名单透传 + 新三步链路：flk_id 跳过搜索 -> download/pc 取直链 -> docx 切条。"""
+    # 搜索请求体硬校验字段（缺 link / orderByParam 上游即"系统异常"）
+    spec = build_search_request("中华人民共和国民法典")
+    assert spec["method"] == "POST"
+    body_obj = json.loads(spec["body"].decode("utf-8"))
+    assert body_obj["dataList"][0]["fieldName"] == "title"
+    assert body_obj["dataList"][0]["searchType"] == 1
+    assert body_obj["dataList"][0]["link"] == 0
+    assert "orderByParam" in body_obj
+
+    dl_addr = build_download_request("bbb-123")
+    assert dl_addr["method"] == "GET"
+    assert "format=docx" in dl_addr["url"]
+    assert "bbbs=bbb-123" in dl_addr["url"]
+
+    # parse_download_response：提取 data.url；内网 urlIn 显式报错；SPA HTML 显式报错
+    ok_payload = json.dumps(
+        {"code": 200, "msg": "操作成功", "data": {"url": "https://flkoss.example.com/a.docx", "urlIn": "http://172.16.0.1/a.docx"}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    assert parse_download_response(ok_payload)["download_url"] == "https://flkoss.example.com/a.docx"
+
+    intranet_payload = json.dumps(
+        {"code": 200, "msg": "操作成功", "data": {"urlIn": "http://172.16.0.1/a.docx"}}
+    ).encode("utf-8")
+    with pytest.raises(LawFetchError) as exc_intra:
+        parse_download_response(intranet_payload)
+    assert "内网" in str(exc_intra.value)
+
+    spa_html = "<!DOCTYPE html><html><body><div id='app'></div></body></html>".encode("utf-8")
+    with pytest.raises(LawFetchError) as exc_spa_dl:
+        parse_download_response(spa_html, content_type="text/html")
+    assert "SPA" in str(exc_spa_dl.value) or "HTML" in str(exc_spa_dl.value)
+
+    # 白名单 flk_id 透传
+    import tempfile as _tempfile
+
+    with _tempfile.TemporaryDirectory() as td:
+        wl = Path(td) / "law_whitelist.yaml"
+        wl.write_text(
+            "source:\n"
+            "  name: \"国家法律法规数据库\"\n"
+            "laws:\n"
+            "  - slug: \"test\"\n"
+            "    law: \"《测试法》\"\n"
+            "    flk_id: \"bbb-fixed-id\"\n"
+            "    enabled: true\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        entries = load_law_whitelist(wl, only_enabled=True)
+        assert len(entries) == 1
+        assert entries[0]["flk_id"] == "bbb-fixed-id"
+
+    # fetch_single_law 全链路（flk_id 跳过搜索）：sender 按 URL 分流返回 download/pc JSON 与 docx 字节
+    doc = docx.Document()
+    doc.add_paragraph("《测试法》")
+    doc.add_paragraph("第一条 为了测试新同步链路。")
+    doc.add_paragraph("一、总则")
+    doc.add_paragraph("第二条 法条正文必须完整。")
+    buf = io.BytesIO()
+    doc.save(buf)
+    docx_bytes = buf.getvalue()
+
+    dl_json = json.dumps(
+        {"code": 200, "msg": "操作成功", "data": {"url": "https://flkoss.example.com/test.docx"}},
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    def fake_sender(req_spec, timeout=10.0):
+        url = str(req_spec.get("url") or "")
+        if "/law-search/download/pc" in url:
+            return 200, {"content-type": "application/json"}, dl_json
+        if url.startswith("https://flkoss.example.com/"):
+            return 200, {"content-type": "application/octet-stream"}, docx_bytes
+        raise AssertionError(f"意外请求：{url}")
+
+    res = law_fetcher_mod.fetch_single_law(
+        {"law": "《测试法》", "slug": "test", "official_file": "test.json", "flk_id": "bbb-fixed-id"},
+        http_sender=fake_sender,
+    )
+    assert res["law"] == "《测试法》"
+    art_nos = [a["article"] for a in res["articles"]]
+    assert art_nos == ["第一条", "第二条"]
+    by_no = {a["article"]: a["content"] for a in res["articles"]}
+    # “一、总则”节标题未被拼入上一条（T65 新增过滤规则）
+    assert "总则" not in by_no["第一条"]
+    assert by_no["第一条"] == "为了测试新同步链路。"

@@ -1,26 +1,31 @@
 # ==============================================================================
-# T64 · 企业合同审查权威法规同步白名单配置（人工审定范围，0 幻觉底座）
+# T64/T65 · 企业合同审查权威法规同步白名单配置（人工审定范围，0 幻觉底座）
 # 说明：
 #   1. 法源相关性由本白名单人工锁定，同步器仅抓取 enabled: true 的权威法规；
-#   2. 国家法律法规数据库（flk.npc.gov.cn）已改版为纯前端 SPA，旧接口返回 HTML 时
-#      抓取器会显式报错并引导使用「离线底表包 / 官方 docx/PDF 导入」双通道升级；
-#   3. 本地探测到新接口后，可直接修改下方 source 段参数或通过环境变量覆盖。
+#   2. flk_id = 国家法律法规数据库法规唯一标识（bbbs），长期固定；配置后同步跳过搜索
+#      直取官方 docx 下载，不受同名多版本干扰（2026-11-01 逐部实测 sxx=3 现行有效版本）；
+#   3. 在线链路：highSearch 精确搜索（未配 flk_id 时）-> download/pc 取 docx 直链 -> 确定性切条；
+#      同名多版本法规（如反不正当竞争法三版）一律只接受 sxx=3 现行有效版本，废止/已修改版本显式报错；
+#   4. 反爬兜底：flk 限流或验证码拦截时，从详情页右上角「下载」官方 docx 走
+#      「知识库 -> 一键同步 -> 导入离线包/官方文档」通道，效果等同。
 # ==============================================================================
 
 source:
   name: "国家法律法规数据库"
-  search_url: "https://flk.npc.gov.cn/api/"
-  detail_url: "https://flk.npc.gov.cn/api/detail"
-  download_base_url: "https://wb.flk.npc.gov.cn"
-  timeout_sec: 10.0
+  search_url: "https://flk.npc.gov.cn/law-search/highSearch/highSearch"
+  detail_url: "https://flk.npc.gov.cn/law-search/search/flfgDetails"
+  download_url: "https://flk.npc.gov.cn/law-search/download/pc"
+  timeout_sec: 20.0
   max_retries: 2
   user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
-# 初始启用集 = data/knowledge/official/ 已有 4 部核心法规（共 1389 条）
+# 启用集 = 核心主轴 4 部（已有官方底表）+ 专项单行法 6 部（2026-11-01 全量接入）
 laws:
+  # ── 核心主轴：民法典 + 三部配套司法解释（官方底表已双源验证） ──
   - slug: "min-fa-dian"
     law: "《中华人民共和国民法典》"
     query: "中华人民共和国民法典"
+    flk_id: "ff808081729d1efe01729d50b5c500bf"
     official_file: "min-fa-dian.json"
     category: "核心主轴法典"
     enabled: true
@@ -28,6 +33,7 @@ laws:
   - slug: "he-tong-bian-tong-ze-jie-shi"
     law: "《最高人民法院关于适用〈中华人民共和国民法典〉合同编通则若干问题的解释》"
     query: "最高人民法院关于适用中华人民共和国民法典合同编通则若干问题的解释"
+    flk_id: "ff8081818c24e05b018c814e6de45ab5"
     official_file: "he-tong-bian-tong-ze-jie-shi.json"
     category: "最高法司法解释"
     enabled: true
@@ -35,6 +41,7 @@ laws:
   - slug: "zong-ze-bian-jie-shi"
     law: "《最高人民法院关于适用〈中华人民共和国民法典〉总则编若干问题的解释》"
     query: "最高人民法院关于适用中华人民共和国民法典总则编若干问题的解释"
+    flk_id: "ff80818181cdceb30181d2c0af9e2339"
     official_file: "zong-ze-bian-jie-shi.json"
     category: "最高法司法解释"
     enabled: true
@@ -42,51 +49,60 @@ laws:
   - slug: "wu-quan-bian-jie-shi-1"
     law: "《最高人民法院关于适用〈中华人民共和国民法典〉物权编的解释（一）》"
     query: "最高人民法院关于适用中华人民共和国民法典物权编的解释"
+    flk_id: "ff80808177e75f880178006e5ae91ae3"
     official_file: "wu-quan-bian-jie-shi-1.json"
     category: "最高法司法解释"
     enabled: true
 
-  # ----------------------------------------------------------------------------
-  # 候选池备查（专项单行法规，按需将 enabled 改为 true 或导入对应官方文件即可启用）
-  # ----------------------------------------------------------------------------
-  # - slug: "zhao-biao-tou-biao-fa"
-  #   law: "《中华人民共和国招标投标法》"
-  #   query: "中华人民共和国招标投标法"
-  #   official_file: "zhao-biao-tou-biao-fa.json"
-  #   category: "采购与招投标专项法"
-  #   enabled: false
-  #
-  # - slug: "zheng-fu-cai-gou-fa"
-  #   law: "《中华人民共和国政府采购法》"
-  #   query: "中华人民共和国政府采购法"
-  #   official_file: "zheng-fu-cai-gou-fa.json"
-  #   category: "采购与招投标专项法"
-  #   enabled: false
-  #
-  # - slug: "zhong-xiao-qi-ye-kuan-xiang-zhi-fu-tiao-li"
-  #   law: "《保障中小企业款项支付条例》"
-  #   query: "保障中小企业款项支付条例"
-  #   official_file: "zhong-xiao-qi-ye-kuan-xiang-zhi-fu-tiao-li.json"
-  #   category: "付款账期行政法规"
-  #   enabled: false
-  #
-  # - slug: "fan-bu-zheng-dang-jing-zheng-fa"
-  #   law: "《中华人民共和国反不正当竞争法》"
-  #   query: "中华人民共和国反不正当竞争法"
-  #   official_file: "fan-bu-zheng-dang-jing-zheng-fa.json"
-  #   category: "商业秘密与保密协议专项法"
-  #   enabled: false
-  #
-  # - slug: "zhu-zuo-quan-fa"
-  #   law: "《中华人民共和国著作权法》"
-  #   query: "中华人民共和国著作权法"
-  #   official_file: "zhu-zuo-quan-fa.json"
-  #   category: "知识产权与软件研发专项法"
-  #   enabled: false
-  #
-  # - slug: "lao-dong-he-tong-fa"
-  #   law: "《中华人民共和国劳动合同法》"
-  #   query: "中华人民共和国劳动合同法"
-  #   official_file: "lao-dong-he-tong-fa.json"
-  #   category: "劳动用工专项法"
-  #   enabled: false
+  # ── 采购与招投标专项 ──
+  - slug: "zhao-biao-tou-biao-fa"
+    law: "《中华人民共和国招标投标法》"
+    query: "中华人民共和国招标投标法"
+    flk_id: "2c909fdd678bf17901678bf88f170b31"
+    official_file: "zhao-biao-tou-biao-fa.json"
+    category: "采购与招投标专项法"
+    enabled: true
+
+  - slug: "zheng-fu-cai-gou-fa"
+    law: "《中华人民共和国政府采购法》"
+    query: "中华人民共和国政府采购法"
+    flk_id: "2c909fdd678bf17901678bf77e170753"
+    official_file: "zheng-fu-cai-gou-fa.json"
+    category: "采购与招投标专项法"
+    enabled: true
+
+  # ── 付款账期专项（2025-03-17 修订版） ──
+  - slug: "zhong-xiao-qi-ye-kuan-xiang-zhi-fu-tiao-li"
+    law: "《保障中小企业款项支付条例》"
+    query: "保障中小企业款项支付条例"
+    flk_id: "ff808181927f1276019610f4dde60a27"
+    official_file: "zhong-xiao-qi-ye-kuan-xiang-zhi-fu-tiao-li.json"
+    category: "付款账期行政法规"
+    enabled: true
+
+  # ── 商业竞争与保密专项（2025-06-27 修订版） ──
+  - slug: "fan-bu-zheng-dang-jing-zheng-fa"
+    law: "《中华人民共和国反不正当竞争法》"
+    query: "中华人民共和国反不正当竞争法"
+    flk_id: "ff808181971552b40197b1016efc5437"
+    official_file: "fan-bu-zheng-dang-jing-zheng-fa.json"
+    category: "商业秘密与保密协议专项法"
+    enabled: true
+
+  # ── 知识产权与软件研发专项（2020-11-11 修正版） ──
+  - slug: "zhu-zuo-quan-fa"
+    law: "《中华人民共和国著作权法》"
+    query: "中华人民共和国著作权法"
+    flk_id: "ff808081752b7d430175e4766bab1557"
+    official_file: "zhu-zuo-quan-fa.json"
+    category: "知识产权与软件研发专项法"
+    enabled: true
+
+  # ── 劳动用工专项（2012-12-28 修正版） ──
+  - slug: "lao-dong-he-tong-fa"
+    law: "《中华人民共和国劳动合同法》"
+    query: "中华人民共和国劳动合同法"
+    flk_id: "2c909fdd678bf17901678bf74d7106b3"
+    official_file: "lao-dong-he-tong-fa.json"
+    category: "劳动用工专项法"
+    enabled: true

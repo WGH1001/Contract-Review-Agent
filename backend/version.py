@@ -5,4 +5,4 @@ FastAPI 实例、/api/health、/api/agent/manifest 三处版本号统一引用�
 杜绝散落硬编码漂移（此前 health=2.0.0 / manifest=2.0.17 / 实际 v2.0.19）。
 发版时只改这一处。
 """
-APP_VERSION = '2.0.29'
+APP_VERSION = '2.0.30'

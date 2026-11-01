@@ -10,8 +10,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.29**
-- 后端：**363 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.30**
+- 后端：**373 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 压测：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
 - 运行形态：Nginx 入口（对外 80，T62）+ app + PostgreSQL 16 + Redis 7，Docker 四容器
@@ -310,6 +310,31 @@ docker compose up -d --force-recreate app
 
 **分工**：实现 AI = Gemini（T63 同线程续派）。**时点：2026-11-01 午间已落地并验收（8e752cb）**——架构侧验收：test_t64 全绿 + **371 pytest 零回归**（367+4）+ build 零错误；交稿修三处（链接污染 2 处、bytes 字面量含中文语法错、测试 monkeypatch 无限递归）；sync 端点零 LLM 断言成立（knowledge.py 的 LLM 引用全在 T63 parse 段）。**flk 新接口探测**：挖出新 API 路径 `/law-search/highSearch/highSearch`（搜索）与 `/law-search/download/pc`（下载）——端点存活且返回 JSON（朴素请求返回"系统异常"=请求体格式待逆向，抓包浏览器会话或深挖 JS 包），同时发现 `/law-search/index/captchaImage` 验证码端点（官方已上防爬）；受阻则走官方文件导入降级通道（已实现且测试覆盖）。
 
+### T65 · flk 2026 版在线同步链路重写与白名单全量接入（2026-11-01 立卡即落地）
+
+**背景**：T64 上线时 flk 旧 `/api/*` 已死、新接口请求体未逆向，一键同步的在线通道实际不可用（只能走离线导入降级）。本卡由架构侧直接实现：从前端 SPA JS 包（`assets/index-BZ9XHUiV.js`）完成逆向并全链路实测打通。
+
+**逆向成果（三步链路，全程零 token 零验证码）**：
+
+1. 搜索 `POST /law-search/highSearch/highSearch`，请求体 `{"dataList":[{"fieldName":"title","values":["<标题>"],"link":0,"searchType":1}],"orderByParam":{"order":"gbrq","sort":"DESC"},"pageNum":1,"pageSize":50}`——**缺 `link` 或 `orderByParam` 上游即返回"系统异常"**（此前卡壳的真因，与代理无关）；searchType 1=精确/2=模糊；返回 rows 含 bbbs 与 `<em class='highlight'>` 高亮标题；
+2. 下载地址 `GET /law-search/download/pc?format=docx&bbbs=<id>&fileId=` → `data.url` 官方 docx OSS 直链（urlIn 为内网地址不可用，显式报错）；
+3. `GET data.url` 下载官方 docx → python-docx 解析 → 确定性切条。
+
+**改动清单**：
+
+1. `core/law_fetcher.py` 重写在线链路：`build_search_request` / `build_download_request` / `parse_search_response`（高亮剥离 + 标题归一化精确匹配 + **同名多版本只取 sxx=3 现行有效**，废止/已修改显式报错）/ `parse_download_response` + `fetch_single_law` 新三步链路（保留 `http_sender` 注入点与全部显式报错风格）；
+2. 白名单机制升级：`config/law_whitelist.yaml` 每条法规新增 `flk_id`（bbbs 长期固定，配置后跳过搜索直取下载）；**启用集扩至 10 部**——核心 4 部（民法典 + 三部司法解释，bbbs 逐部实测）+ 专项 6 部（招投标法/政府采购法/保障中小企业款项支付条例/反不正当竞争法/著作权法/劳动合同法，均选 sxx=3 现行版本：反不正当竞争 2025 版、支付条例 2025 版等）；
+3. 切条引擎补齐 `_DIVISION_LINE_RE`：新增 附则 / 题注 / "一、二、三"编号节标题 过滤——实测修复官方 docx 中 16 处节标题被拼进条文尾部的问题（合同编通则解释 8 处 + 总则编解释 8 处）；
+4. 新增 pytest 2 项（test_05 检索响应解析/sxx 过滤/书名号归一化、test_06 flk_id 透传 + 下载链路全链路 mock + 节标题过滤），零回归。
+
+**质量闸门（入库不伤账的铁证）**：flk 官方 docx 经 `split_law_articles` 解析后与官方底表逐条全同——民法典 **1260/1260**、合同编通则解释 **69/69**、总则编解释 **39/39**、物权编解释（一）**21/21**；即同步只会精确修正 statutes.json 的 23 处笔误（T64 卡内"16 处"实为部分统计，全量重扫为 23：单字笔误 4 + 缺句缺段 15 + 通则解释整条错挂 4），不会对 official/ 底表产生任何伪更新。
+
+**实测**：白名单 10 部法规真实抓取 **10/10 成功，共 1788 条，9.1 秒**（含民法典 1260 条全文）。
+
+**验收**：**373 pytest 全绿**（371+2）。
+
+**待办**：① 重启后端后在知识库页执行一键同步（修平 statutes.json 23 处 + 入库 6 部新法约 400 条，同步记录/备份自动落盘）；② 容器镜像下次 `--build` 收编 T65；③ push 积压（远端落后多笔，推送需开代理）。
+
 ## 9. 质量与性能基线
 
 ### 9.1 V1 核心实测
@@ -320,7 +345,7 @@ docker compose up -d --force-recreate app
 
 ### 9.2 V2 当前基线
 
-- 后端 363 项 pytest；
+- 后端 373 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 容器化部署端到端约 1.5s；

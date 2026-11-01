@@ -4,12 +4,14 @@
 设计铁律：
 1. 法源范围由 config/law_whitelist.yaml 人工白名单锁定，绝不抓取白名单外内容；
 2. 条文切分采用确定性正则（split_law_articles），全程零大模型调用，杜绝任何生成式幻觉；
-3. 在线检索与详情抓取采用“接口可配置 + 请求构造/重试/UA/响应解析各自独立函数 + 失败显式报错不静默”架构，
-   检测到 flk.npc.gov.cn 返回前端 SPA HTML 时立即抛出清晰的 LawFetchError；
+3. 在线抓取走 flk.npc.gov.cn 2026 版三步链路（2026-11-01 从前端 SPA JS 包逆向并全链路实测）：
+   ① 精确搜索 POST /law-search/highSearch/highSearch（dataList+orderByParam+分页，缺任一字段上游报"系统异常"）
+   ② 下载地址 GET /law-search/download/pc?format=docx&bbbs=<id>&fileId= -> data.url 官方 docx OSS 直链
+   ③ GET data.url 下载官方 docx -> python-docx 逐段解析 -> split_law_articles 确定性切条；
+   白名单可配置 flk_id（法规唯一标识 bbbs 长期固定）跳过搜索直取下载，少一次请求且不受同名多版本干扰；
 4. 完整支持离线降级通道：支持直接解析官方 .docx / .pdf / .txt / .json 文件并切条比对入库。
 """
 from datetime import datetime
-import io
 import json
 import os
 from pathlib import Path
@@ -34,9 +36,13 @@ DEFAULT_USER_AGENT = (
     'Chrome/128.0.0.0 Safari/537.36'
 )
 
-# 编 / 分编 / 章 / 节 / 目录 / 纯页码行过滤正则
+# 编 / 分编 / 章 / 节 / 附则 / 题注 / 目录 / “一、二、三”编号节标题 / 纯页码行过滤正则
+# 说明：“第X(分)编/章/节”为民法典类结构；司法解释类官方 docx 用“一、总则”式一级节标题，
+# 两者若不过滤都会被拼进上一条条文末尾（T65 实测合同编通则解释 8 处 + 总则编解释 8 处）。
 _DIVISION_LINE_RE = re.compile(
-    r'^(?:第[一二三四五六七八九十百零]+(?:编|分编|章|节)(?:[\s\u3000：:]|$)|目[\s\u3000]*录$)'
+    r'^(?:第[一二三四五六七八九十百零]+(?:编|分编|章|节)(?:[\s\u3000：:]|$)'
+    r'|目[\s\u3000]*录$|附[\s\u3000]*则$|题[\s\u3000]*注$'
+    r'|[一二三四五六七八九十]+、[^，。；：]{1,30}$)'
 )
 _PAGE_NUMBER_LINE_RE = re.compile(r'^(?:-\s*\d+\s*-|\d+|第\s*\d+\s*页)$')
 
@@ -72,10 +78,10 @@ def load_fetcher_config(whitelist_path: Optional[Path] = None) -> dict:
     path = Path(whitelist_path) if whitelist_path is not None else WHITELIST_PATH
     cfg = {
         'name': '国家法律法规数据库',
-        'search_url': 'https://flk.npc.gov.cn/api/',
-        'detail_url': 'https://flk.npc.gov.cn/api/detail',
-        'download_base_url': 'https://wb.flk.npc.gov.cn',
-        'timeout_sec': 10.0,
+        'search_url': 'https://flk.npc.gov.cn/law-search/highSearch/highSearch',
+        'detail_url': 'https://flk.npc.gov.cn/law-search/search/flfgDetails',
+        'download_url': 'https://flk.npc.gov.cn/law-search/download/pc',
+        'timeout_sec': 20.0,
         'max_retries': 2,
         'user_agent': DEFAULT_USER_AGENT,
     }
@@ -94,6 +100,8 @@ def load_fetcher_config(whitelist_path: Optional[Path] = None) -> dict:
         cfg['search_url'] = os.environ['LAW_SYNC_SEARCH_URL'].strip()
     if os.environ.get('LAW_SYNC_DETAIL_URL'):
         cfg['detail_url'] = os.environ['LAW_SYNC_DETAIL_URL'].strip()
+    if os.environ.get('LAW_SYNC_DOWNLOAD_URL'):
+        cfg['download_url'] = os.environ['LAW_SYNC_DOWNLOAD_URL'].strip()
     if os.environ.get('LAW_SYNC_TIMEOUT_SEC'):
         try:
             cfg['timeout_sec'] = float(os.environ['LAW_SYNC_TIMEOUT_SEC'])
@@ -139,6 +147,7 @@ def load_law_whitelist(
             'slug': slug or 'custom-law',
             'law': law_name,
             'query': query,
+            'flk_id': str(item.get('flk_id') or '').strip(),
             'official_file': official_file or 'custom-law.json',
             'category': str(item.get('category') or '商事法规').strip(),
             'enabled': enabled,
@@ -154,25 +163,51 @@ def build_user_agent(custom_ua: Optional[str] = None) -> str:
 
 
 def build_search_request(query: str, config: Optional[dict] = None) -> dict:
-    """独立构造法规检索请求描述字典（method / url / headers / params）。"""
+    """独立构造 flk 2026 版高级检索请求（POST JSON，标题精确匹配）。
+
+    上游硬校验：dataList 条目缺 link 字段、或缺 orderByParam 对象，均返回 code=500 "系统异常"。
+    searchType 固定 1（精确）+ fieldName=title，杜绝模糊搜索噪声；pageSize=50 覆盖同名多版本法规。
+    """
     cfg = config or load_fetcher_config()
     q_clean = (query or '').strip()
     if not q_clean:
         raise ValueError("法规检索词（query）不能为空")
 
-    params = {
-        'searchType': 'title;vague',
-        'sortTr': 'f_bbrq_s;desc',
-        'gbrqStart': '',
-        'gbrqEnd': '',
-        'sxrqStart': '',
-        'sxrqEnd': '',
-        'sort': 'true',
-        'page': '1',
-        'size': '10',
-        'kw': q_clean,
+    payload = {
+        'dataList': [
+            {'fieldName': 'title', 'values': [q_clean], 'link': 0, 'searchType': 1},
+        ],
+        'orderByParam': {'order': 'gbrq', 'sort': 'DESC'},
+        'pageNum': 1,
+        'pageSize': 50,
     }
-    base_url = str(cfg.get('search_url') or 'https://flk.npc.gov.cn/api/').strip()
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    headers = {
+        'User-Agent': build_user_agent(cfg.get('user_agent')),
+        'Accept': 'application/json, text/plain, */*',
+        'Content-Type': 'application/json;charset=UTF-8',
+        'Origin': 'https://flk.npc.gov.cn',
+        'Referer': 'https://flk.npc.gov.cn/',
+    }
+    base_url = str(cfg.get('search_url') or 'https://flk.npc.gov.cn/law-search/highSearch/highSearch').strip()
+    return {
+        'method': 'POST',
+        'url': base_url,
+        'headers': headers,
+        'params': None,
+        'body': body,
+    }
+
+
+def build_download_request(law_id: str, config: Optional[dict] = None, fmt: str = 'docx') -> dict:
+    """独立构造法规官方文档下载地址请求（GET，返回 data.url = 官方 docx OSS 直链）。"""
+    cfg = config or load_fetcher_config()
+    id_clean = (law_id or '').strip()
+    if not id_clean:
+        raise ValueError("法规下载 ID（law_id/bbbs）不能为空")
+
+    params = {'format': fmt, 'bbbs': id_clean, 'fileId': ''}
+    base_url = str(cfg.get('download_url') or 'https://flk.npc.gov.cn/law-search/download/pc').strip()
     sep = '&' if '?' in base_url else '?'
     full_url = f"{base_url}{sep}{urlencode(params)}"
     headers = {
@@ -189,28 +224,14 @@ def build_search_request(query: str, config: Optional[dict] = None) -> dict:
     }
 
 
-def build_detail_request(law_id: str, config: Optional[dict] = None) -> dict:
-    """独立构造法规正文详情/附件元数据请求描述字典。"""
-    cfg = config or load_fetcher_config()
-    id_clean = (law_id or '').strip()
-    if not id_clean:
-        raise ValueError("法规详情 ID（law_id）不能为空")
+def _strip_flk_highlight(title: str) -> str:
+    """剥离 flk 搜索结果标题中的高亮标记（<em class='highlight'>...</em>）。"""
+    return re.sub(r"<em class='highlight'>(.*?)</em>", r'\1', title or '', flags=re.S)
 
-    detail_url = str(cfg.get('detail_url') or 'https://flk.npc.gov.cn/api/detail').strip()
-    body_bytes = urlencode({'id': id_clean}).encode('utf-8')
-    headers = {
-        'User-Agent': build_user_agent(cfg.get('user_agent')),
-        'Accept': 'application/json, text/plain, */*',
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'Referer': 'https://flk.npc.gov.cn/',
-    }
-    return {
-        'method': 'POST',
-        'url': detail_url,
-        'headers': headers,
-        'params': {'id': id_clean},
-        'body': body_bytes,
-    }
+
+def _normalize_law_title(title: str) -> str:
+    """法规标题归一化：去书名号/空白，供搜索结果与白名单期望名比对（司法解释官方标题含《》而白名单 query 无）。"""
+    return re.sub(r'[《》〈〉\s\u3000]+', '', title or '')
 
 
 def request_with_retry(
@@ -281,7 +302,12 @@ def parse_search_response(
     content_type: str = '',
     expected_law: str = '',
 ) -> dict:
-    """独立解析检索响应：若返回 SPA HTML 或非 JSON 结构，显式抛出 LawFetchError。"""
+    """独立解析 flk 2026 版高级检索响应：标题归一化精确匹配 + 时效性过滤，返回法规唯一 ID。
+
+    - 若返回 SPA HTML 或非 JSON 结构，显式抛出 LawFetchError（不静默）；
+    - 同名多版本法规（如反不正当竞争法 2025/2019/2017 三版）只接受 sxx=3（现行有效）版本；
+    - 无精确同名命中或无有效版本时显式报错并附上实际返回的候选标题，绝不静默挑第一条。
+    """
     if not raw_bytes:
         raise LawFetchError("权威法规源检索响应为空")
 
@@ -300,95 +326,94 @@ def parse_search_response(
     if not isinstance(data, dict):
         raise LawFetchError("检索响应 JSON 顶层不是对象")
 
-    # 兼容直接返回含 articles 或 text 的自定义探测网关结构
-    if isinstance(data.get('articles'), list) and data['articles']:
-        return {
-            'id': str(data.get('id') or 'direct'),
-            'title': str(data.get('law') or data.get('title') or expected_law),
-            'articles': data['articles'],
-        }
-    if isinstance(data.get('content'), str) and data['content'].strip():
-        return {
-            'id': str(data.get('id') or 'direct_text'),
-            'title': str(data.get('law') or data.get('title') or expected_law),
-            'content': data['content'],
-        }
-
-    result_block = data.get('result') or data
-    rows = (
-        result_block.get('data')
-        if isinstance(result_block, dict)
-        else (data.get('data') if isinstance(data.get('data'), list) else None)
-    )
+    rows = data.get('rows')
     if not isinstance(rows, list) or not rows:
         raise LawFetchError(f"未在权威法规源检索到匹配法规：{expected_law or '未知法规'}")
 
-    expected_clean = (expected_law or '').strip('《》 \t\r\n')
-    chosen = rows[0]
+    expected_norm = _normalize_law_title(expected_law)
+    candidates = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        r_title = str(row.get('title') or row.get('law') or '').strip('《》 \t\r\n')
-        if expected_clean and r_title == expected_clean:
-            chosen = row
-            break
+        r_title = _strip_flk_highlight(str(row.get('title') or '')).strip()
+        if expected_norm and _normalize_law_title(r_title) == expected_norm:
+            candidates.append((r_title, row))
 
-    if not isinstance(chosen, dict):
-        raise LawFetchError("检索结果条目结构非法")
+    if not candidates:
+        head_titles = [
+            _strip_flk_highlight(str(r.get('title') or '')).strip()
+            for r in rows[:3] if isinstance(r, dict)
+        ]
+        raise LawFetchError(
+            f"权威法规源无精确同名法规：「{expected_law}」"
+            f"（实际返回候选：{' / '.join(t for t in head_titles if t) or '无'}）"
+        )
 
-    law_id = str(chosen.get('id') or chosen.get('bbbs') or '').strip()
-    if not law_id and not chosen.get('articles') and not chosen.get('content'):
-        raise LawFetchError("检索结果缺少法规标识（id / bbbs）")
+    # 同名多版本：优先 sxx=3（现行有效）；sxx 缺失视为未知，仅在唯一候选时放行
+    valid = [(t, r) for t, r in candidates if str(r.get('sxx') or '') == '3']
+    if valid:
+        chosen_title, chosen = valid[0]
+    elif len(candidates) == 1 and candidates[0][1].get('sxx') is None:
+        chosen_title, chosen = candidates[0]
+    else:
+        sxx_list = [str(r.get('sxx')) for _, r in candidates]
+        raise LawFetchError(
+            f"「{expected_law}」在权威库中无现行有效版本（候选时效性 sxx={','.join(sxx_list)}，"
+            "1=已废止/2=已修改/4=尚未生效），请人工核对白名单指向的版本"
+        )
+
+    law_id = str(chosen.get('bbbs') or chosen.get('id') or '').strip()
+    if not law_id:
+        raise LawFetchError("检索结果缺少法规标识（bbbs）")
 
     return {
         'id': law_id,
-        'title': str(chosen.get('title') or chosen.get('law') or expected_law),
-        'articles': chosen.get('articles') if isinstance(chosen.get('articles'), list) else None,
-        'content': chosen.get('content') if isinstance(chosen.get('content'), str) else None,
+        'title': chosen_title,
+        'sxx': chosen.get('sxx'),
+        'publish_date': str(chosen.get('gbrq') or '').strip(),
+        'law_type': str(chosen.get('flxz') or '').strip(),
     }
 
 
-def parse_detail_response(raw_bytes: bytes, content_type: str = '') -> dict:
-    """独立解析法规详情响应：提取全文文本、结构化条文列表或 docx/pdf 下载路径。"""
+def parse_download_response(raw_bytes: bytes, content_type: str = '') -> dict:
+    """独立解析 flk 下载地址响应（GET /law-search/download/pc）：提取 data.url 官方文档直链。"""
     if not raw_bytes:
-        raise LawFetchError("权威法规源详情响应为空")
+        raise LawFetchError("权威法规源下载地址响应为空")
 
     text = raw_bytes.decode('utf-8', errors='replace')
     if _detect_spa_html_payload(text, content_type):
         raise LawFetchError(
-            "国家法律法规数据库详情端点返回 SPA HTML 页面而非 JSON 数据，请使用离线包或官方文档导入"
+            "国家法律法规数据库（flk.npc.gov.cn）下载端点返回 SPA HTML 页面而非 JSON 数据，"
+            "请使用离线包或官方文档导入"
         )
 
     try:
         data = json.loads(text)
     except Exception as exc:
-        raise LawFetchError(f"详情响应非合法 JSON 格式：{exc}") from exc
+        raise LawFetchError(f"下载地址响应非合法 JSON 格式：{exc}") from exc
 
     if not isinstance(data, dict):
-        raise LawFetchError("详情响应 JSON 顶层不是对象")
+        raise LawFetchError("下载地址响应 JSON 顶层不是对象")
 
-    if isinstance(data.get('articles'), list) and data['articles']:
-        return {'articles': data['articles'], 'content': '', 'download_url': ''}
-    if isinstance(data.get('content'), str) and data['content'].strip():
-        return {'articles': None, 'content': data['content'], 'download_url': ''}
+    code = data.get('code')
+    if code is not None and str(code) != '200':
+        raise LawFetchError(f"下载地址接口返回错误 code={code}：{data.get('msg') or '未知错误'}")
 
-    res_body = data.get('result') or data.get('data') or {}
-    if isinstance(res_body, dict):
-        if isinstance(res_body.get('articles'), list) and res_body['articles']:
-            return {'articles': res_body['articles'], 'content': '', 'download_url': ''}
-        if isinstance(res_body.get('content'), str) and res_body['content'].strip():
-            return {'articles': None, 'content': res_body['content'], 'download_url': ''}
+    data_block = data.get('data') or {}
+    if not isinstance(data_block, dict):
+        raise LawFetchError("下载地址响应缺少 data 对象")
 
-        body_files = res_body.get('body') or res_body.get('files') or []
-        if isinstance(body_files, list):
-            for f_item in body_files:
-                if not isinstance(f_item, dict):
-                    continue
-                path_str = str(f_item.get('path') or f_item.get('url') or '').strip()
-                if path_str:
-                    return {'articles': None, 'content': '', 'download_url': path_str}
+    # url=外网 OSS 直链（优先）；urlIn=内网地址（172.16.x）公网不可达，仅在缺失 url 时报错提示
+    file_url = str(data_block.get('url') or '').strip()
+    if not file_url:
+        url_in = str(data_block.get('urlIn') or '').strip()
+        if url_in:
+            raise LawFetchError(f"下载地址仅返回内网地址（urlIn={url_in}），公网环境无法抓取官方文档")
+        raise LawFetchError("下载地址响应中未找到官方文档直链（data.url）")
+    if not file_url.startswith(('http://', 'https://')):
+        raise LawFetchError(f"官方文档直链格式非法：{file_url[:80]}")
 
-    raise LawFetchError("详情响应中未找到有效法规正文或文档下载链接")
+    return {'download_url': file_url}
 
 
 def split_law_articles(raw_text: str) -> list[dict]:
@@ -562,103 +587,82 @@ def fetch_single_law(
     config: Optional[dict] = None,
     http_sender: Optional[Callable] = None,
 ) -> dict:
-    """按白名单单条配置执行在线检索 -> 获取详情/下载正文 -> 正则切条。"""
+    """按白名单单条配置抓取整部法规：搜索（可被 flk_id 跳过）-> 下载官方 docx -> 确定性切条。
+
+    链路（2026 版 flk）：
+    1. 若白名单配置了 flk_id（法规唯一标识 bbbs，长期固定）则跳过搜索，直接进入下载环节；
+    2. 否则 POST /law-search/highSearch/highSearch 标题精确搜索 -> 取 sxx=3 有效版本的 bbbs；
+    3. GET /law-search/download/pc?format=docx&bbbs=<id>&fileId= -> data.url 官方 docx OSS 直链；
+    4. 下载文档字节流 -> 复用 parse_official_law_file（python-docx / PyMuPDF）解析切条。
+    """
     cfg = config or load_fetcher_config()
     law_name = canonical_law_name(str(law_entry.get('law') or ''))
     query = str(law_entry.get('query') or law_name.strip('《》')).strip()
     slug = str(law_entry.get('slug') or 'custom-law').strip()
     official_file = str(law_entry.get('official_file') or f"{slug}.json").strip()
-    timeout = float(cfg.get('timeout_sec', 10.0))
+    timeout = float(cfg.get('timeout_sec', 20.0))
     max_retries = int(cfg.get('max_retries', 2))
 
-    search_spec = build_search_request(query, config=cfg)
-    _, s_headers, s_bytes = request_with_retry(
-        search_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
-    )
-    s_info = parse_search_response(
-        s_bytes,
-        content_type=s_headers.get('content-type', ''),
-        expected_law=law_name,
-    )
-
-    if isinstance(s_info.get('articles'), list) and s_info['articles']:
-        articles = [
-            {
-                'article': str(a.get('article') or '').strip(),
-                'content': str(a.get('content') or '').strip(),
-            }
-            for a in s_info['articles']
-            if isinstance(a, dict)
-            and str(a.get('article') or '').strip()
-            and str(a.get('content') or '').strip()
-        ]
-        if not articles:
-            raise LawFetchError(f"{law_name} 在线返回条文列表为空")
-        return {
-            'law': law_name,
-            'slug': slug,
-            'official_file': official_file,
-            'articles': articles,
-        }
-
-    if isinstance(s_info.get('content'), str) and s_info['content'].strip():
-        articles = split_law_articles(s_info['content'])
-        if not articles:
-            raise LawFetchError(f"{law_name} 正文切条结果为空")
-        return {
-            'law': law_name,
-            'slug': slug,
-            'official_file': official_file,
-            'articles': articles,
-        }
-
-    detail_spec = build_detail_request(s_info['id'], config=cfg)
-    _, d_headers, d_bytes = request_with_retry(
-        detail_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
-    )
-    d_info = parse_detail_response(
-        d_bytes, content_type=d_headers.get('content-type', '')
-    )
-
-    if isinstance(d_info.get('articles'), list) and d_info['articles']:
-        articles = [
-            {
-                'article': str(a.get('article') or '').strip(),
-                'content': str(a.get('content') or '').strip(),
-            }
-            for a in d_info['articles']
-            if isinstance(a, dict)
-            and str(a.get('article') or '').strip()
-            and str(a.get('content') or '').strip()
-        ]
-    elif d_info.get('content'):
-        articles = split_law_articles(d_info['content'])
-    elif d_info.get('download_url'):
-        dl_path = str(d_info['download_url']).strip()
-        if dl_path.startswith('http://') or dl_path.startswith('https://'):
-            dl_url = dl_path
-        else:
-            dl_base = str(cfg.get('download_base_url') or 'https://wb.flk.npc.gov.cn').rstrip('/')
-            dl_url = f"{dl_base}/{dl_path.lstrip('/')}"
-        dl_spec = {
-            'method': 'GET',
-            'url': dl_url,
-            'headers': {'User-Agent': build_user_agent(cfg.get('user_agent'))},
-            'body': None,
-        }
-        _, _, file_bytes = request_with_retry(
-            dl_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
-        )
-        if dl_url.lower().endswith('.docx') or file_bytes[:2] == b'PK':
-            import docx
-            doc_obj = docx.Document(io.BytesIO(file_bytes))
-            full_txt = '\n'.join(p.text for p in doc_obj.paragraphs if p.text)
-            articles = split_law_articles(full_txt)
-        else:
-            articles = split_law_articles(file_bytes.decode('utf-8', errors='replace'))
+    flk_id = str(law_entry.get('flk_id') or '').strip()
+    if flk_id:
+        law_id = flk_id
     else:
-        articles = []
+        search_spec = build_search_request(query, config=cfg)
+        _, s_headers, s_bytes = request_with_retry(
+            search_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
+        )
+        s_info = parse_search_response(
+            s_bytes,
+            content_type=s_headers.get('content-type', ''),
+            expected_law=law_name,
+        )
+        law_id = s_info['id']
 
+    dl_addr_spec = build_download_request(law_id, config=cfg, fmt='docx')
+    _, addr_headers, addr_bytes = request_with_retry(
+        dl_addr_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
+    )
+    dl_info = parse_download_response(
+        addr_bytes, content_type=addr_headers.get('content-type', '')
+    )
+    file_url = dl_info['download_url']
+
+    file_spec = {
+        'method': 'GET',
+        'url': file_url,
+        'headers': {'User-Agent': build_user_agent(cfg.get('user_agent'))},
+        'body': None,
+    }
+    _, _, file_bytes = request_with_retry(
+        file_spec, max_retries=max_retries, timeout=timeout, http_sender=http_sender
+    )
+    if not file_bytes:
+        raise LawFetchError(f"官方文档下载内容为空：{law_name}")
+
+    # 后缀判定：docx 为 PK 魔数；否则按 URL 后缀，最终兜底 .txt 纯文本解析
+    if file_bytes[:2] == b'PK':
+        suffix = '.docx'
+    elif file_url.lower().endswith('.pdf') or file_bytes[:4] == b'%PDF':
+        suffix = '.pdf'
+    else:
+        suffix = '.txt'
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_file = Path(tmp_dir) / f"flk_law{suffix}"
+        tmp_file.write_bytes(file_bytes)
+        parsed = parse_official_law_file(tmp_file, law_name=law_name)
+
+    articles = [
+        {
+            'article': str(a.get('article') or '').strip(),
+            'content': str(a.get('content') or '').strip(),
+        }
+        for a in (parsed.get('articles') or [])
+        if isinstance(a, dict)
+        and str(a.get('article') or '').strip()
+        and str(a.get('content') or '').strip()
+    ]
     if not articles:
         raise LawFetchError(f"未能从上游切分出有效法条：{law_name}")
 
