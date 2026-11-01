@@ -109,8 +109,10 @@ const scopedStatutes = computed<StatuteItem[]>(() => {
   }
   const ranges = SCOPE_RANGES[scopeFilter.value]
   if (!ranges) return statutesList.value
+  // 五个分编视图只看民法典本身；仅「常用」视图放行司法解释与专项法规
+  const mfdOnly = scopeFilter.value !== 'common'
   return statutesList.value.filter((item) => {
-    if (item.law !== MFD_LAW_NAME) return true
+    if (item.law !== MFD_LAW_NAME) return !mfdOnly
     const num = cnArticleToNumber(item.article)
     if (num === null) return true
     return ranges.some(([lo, hi]) => num >= lo && num <= hi)
