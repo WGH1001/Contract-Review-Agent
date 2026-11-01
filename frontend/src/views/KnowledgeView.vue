@@ -40,6 +40,77 @@ const pageSize = ref<number>(15)
 const statuteSortBy = ref<StatuteSortBy>('created_at')
 const statuteSortOrder = ref<StatuteSortOrder>('desc')
 
+// ── 章节/范围筛选（纯前端客户端过滤，不动后端与底表数据） ──────────────
+// 默认「合同审查常用」：民法典仅放行合同审查高相关区间
+//（总则编 133~204 = 民事法律行为/代理/诉讼时效 + 物权编 386~457 = 担保物权分编 + 合同编 463~988），
+// 司法解释与专项法规整体放行；切「全部条文」即回全量 1788 条，查验能力不受损。
+const scopeFilter = ref<string>('common')
+
+const scopeOptions = [
+  { label: '合同审查常用（合同编 + 司法解释 + 物权/总则重点）', value: 'common' },
+  { label: '民法典 · 合同编（第463~988条）', value: 'mfd_contract' },
+  { label: '民法典 · 总则编（第1~204条）', value: 'mfd_zongze' },
+  { label: '民法典 · 物权编（第205~462条）', value: 'mfd_wuquan' },
+  { label: '民法典 · 侵权责任编（第1164~1260条）', value: 'mfd_qinquan' },
+  { label: '民法典 · 人格权/婚姻/继承编（第989~1163条）', value: 'mfd_renge' },
+  { label: '全部条文（全量底表）', value: 'all' },
+]
+
+const MFD_LAW_NAME = '《中华人民共和国民法典》'
+const SCOPE_RANGES: Record<string, Array<[number, number]>> = {
+  common: [
+    [133, 204],
+    [386, 457],
+    [463, 988],
+  ],
+  mfd_contract: [[463, 988]],
+  mfd_zongze: [[1, 204]],
+  mfd_wuquan: [[205, 462]],
+  mfd_qinquan: [[1164, 1260]],
+  mfd_renge: [[989, 1163]],
+}
+
+// 中文条文号 -> 阿拉伯数字（支持 一/十/两/零/百/千 组合，如 第五百八十五条 -> 585）
+function cnArticleToNumber(article: string): number | null {
+  const matched = /^第([一二三四五六七八九十百千零两]+)条/.exec((article || '').trim())
+  if (!matched) return null
+  const digitMap: Record<string, number> = {
+    零: 0, 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+  }
+  let section = 0
+  let digit = 0
+  for (const ch of matched[1]) {
+    if (ch in digitMap) {
+      digit = digitMap[ch]
+    } else if (ch === '十') {
+      section += (digit || 1) * 10
+      digit = 0
+    } else if (ch === '百') {
+      section += (digit || 1) * 100
+      digit = 0
+    } else if (ch === '千') {
+      section += (digit || 1) * 1000
+      digit = 0
+    }
+  }
+  return section + digit
+}
+
+const scopedStatutes = computed<StatuteItem[]>(() => {
+  const ranges = SCOPE_RANGES[scopeFilter.value]
+  if (!ranges) return statutesList.value
+  return statutesList.value.filter((item) => {
+    if (item.law !== MFD_LAW_NAME) return true
+    const num = cnArticleToNumber(item.article)
+    if (num === null) return true
+    return ranges.some(([lo, hi]) => num >= lo && num <= hi)
+  })
+})
+
+function handleScopeChange(): void {
+  currentPage.value = 1
+}
+
 const statuteSortOptions = [
   { label: '添加时间', value: 'created_at' },
   { label: '修改时间', value: 'updated_at' },
@@ -49,7 +120,7 @@ const statuteSortOptions = [
 
 const pagedStatutes = computed<StatuteItem[]>(() => {
   const start = (currentPage.value - 1) * pageSize.value
-  return statutesList.value.slice(start, start + pageSize.value)
+  return scopedStatutes.value.slice(start, start + pageSize.value)
 })
 
 // 新增/编辑单条法条弹窗状态
@@ -922,6 +993,19 @@ onMounted(() => {
           </el-select>
 
           <el-select
+            v-model="scopeFilter"
+            style="width: 250px"
+            @change="handleScopeChange"
+          >
+            <el-option
+              v-for="opt in scopeOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+
+          <el-select
             v-model="statuteSortBy"
             style="width: 140px"
             @change="handleStatuteSortChange"
@@ -975,6 +1059,9 @@ onMounted(() => {
           <div class="meta-strip">
             <span>
               当前匹配条文：<b>{{ statutesList.length }}</b> 条
+              <template v-if="scopeFilter !== 'all'">
+                · 本视图命中：<b>{{ scopedStatutes.length }}</b> 条
+              </template>
               <template v-if="statutesMeta.updated_at">
                 · 最近更新：<code>{{ statutesMeta.updated_at }}</code>
               </template>
@@ -1076,7 +1163,7 @@ onMounted(() => {
               v-model:current-page="currentPage"
               v-model:page-size="pageSize"
               :page-sizes="[10, 15, 30, 50]"
-              :total="statutesList.length"
+              :total="scopedStatutes.length"
               layout="total, sizes, prev, pager, next"
             />
           </div>
