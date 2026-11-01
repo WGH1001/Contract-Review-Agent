@@ -308,7 +308,9 @@ docker compose up -d --force-recreate app
 
 **明确不做**：LLM 生成/改写任何法条内容；静默直写（更新清单必须落盘可查）；爬取白名单外任何内容；本卡不改 `statutes.json` 结构与审查内核。
 
-**分工**：待用户裁定（架构侧直接改 vs 派发实现 AI）。
+**分工**：实现 AI = Gemini（T63 同线程续派）。**时点：2026-11-01 午间已落地并验收（8e752cb）**——架构侧验收：test_t64 全绿 + **371 pytest 零回归**（367+4）+ build 零错误；交稿修三处（链接污染 2 处、bytes 字面量含中文语法错、测试 monkeypatch 无限递归）；sync 端点零 LLM 断言成立（knowledge.py 的 LLM 引用全在 T63 parse 段）。**flk 新接口探测**：挖出新 API 路径 `/law-search/highSearch/highSearch`（搜索）与 `/law-search/download/pc`（下载）——端点存活且返回 JSON（朴素请求返回"系统异常"=请求体格式待逆向，抓包浏览器会话或深挖 JS 包），同时发现 `/law-search/index/captchaImage` 验证码端点（官方已上防爬）；受阻则走官方文件导入降级通道（已实现且测试覆盖）。
+
+## 9. 质量与性能基线
 
 ### 9.1 V1 核心实测
 
