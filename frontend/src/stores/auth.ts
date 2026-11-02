@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi } from '@/api'
 import type { UserInfo } from '@/api/types'
+import { useQaChatStore } from '@/stores/qaChat'
 
 export interface TenantOption {
   id: number
@@ -195,6 +196,12 @@ export const useAuthStore = defineStore('auth', () => {
     tenantId.value = 3
     tenantName.value = '法务部'
     localStorage.removeItem(STORAGE_KEY)
+    // T66：问答页对话记录与「上次会话」指针一并清空，避免换账号后残留上一个人的提问内容
+    try {
+      useQaChatStore().reset()
+    } catch {
+      // Pinia 尚未激活时忽略（正常登出流程不会走到这里）
+    }
   }
 
   return {

@@ -14,18 +14,25 @@ TEMPLATES_DIR = ROOT / 'data' / 'knowledge' / 'templates'
 
 
 def test_statutes_json_schema_and_count():
-    """① statutes.json 可解析、≥60 条、每条五字段齐全且正文无截断。"""
+    """① statutes.json 可解析、≥1700 条（T64/T65 全量法条库）、每条五字段齐全且正文非截断。
+
+    重定标说明（T65 真同步后，2026-11-02）：数据从精选 65 条扩为 10 部法规 1788 条，
+    旧断言按精选库水准定的 keywords>=3 / content>=15 已不适用——
+    全库最短正文为 8 字（民法典第一千一百二十六条"继承权男女平等"，官方原文如此，
+    不可编造凑长）；泛化条文关键词自动生成仅 1 个亦属正常。防截断意图改由
+    official/ 官方底表逐条比对承担（statute_verifier / T64 同步校验）。
+    """
     assert STATUTES_FILE.exists(), "data/knowledge/statutes.json 不存在"
     data = json.loads(STATUTES_FILE.read_text(encoding='utf-8'))
     assert isinstance(data, dict)
     assert 'meta' in data and 'articles' in data
     articles = data['articles']
-    assert len(articles) >= 60
+    assert len(articles) >= 1700
     required = {'law', 'article', 'title', 'keywords', 'content'}
     for item in articles:
         assert required.issubset(item.keys())
-        assert isinstance(item['keywords'], list) and len(item['keywords']) >= 3
-        assert len(item['content'].strip()) >= 15
+        assert isinstance(item['keywords'], list) and len(item['keywords']) >= 1
+        assert len(str(item['content']).strip()) >= 8
 
 
 def test_search_statutes_high_relevance_hit_585():

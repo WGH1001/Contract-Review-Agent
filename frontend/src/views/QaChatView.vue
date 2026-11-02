@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 
 import { modelConfigApi, qaApi, tasksApi } from '@/api'
@@ -8,12 +9,17 @@ import { qaSessionsApi } from '@/api/qaSessions'
 import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useQaChatStore } from '@/stores/qaChat'
 import QaMessageList from '@/components/QaMessageList.vue'
+
+// T66：显式组件名，供 App.vue 的 KeepAlive include 匹配（页面切走不销毁，对话不丢）
+defineOptions({ name: 'QaChatView' })
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const qaChat = useQaChatStore()
 
 // 部门过滤范围：默认当前部门，若 query.taskId 指向其他部门任务则自动切换至 'all'
 const scopeMode = ref<'current' | 'all'>('current')
@@ -26,17 +32,15 @@ const sending = ref<boolean>(false)
 const effortMode = ref<'low' | 'high' | 'max'>('low')
 // T60：用户配置能力位（supports_reasoning_effort=false 时隐藏三档思考按钮）
 const supportsReasoningEffort = ref<boolean>(true)
-let activeAbortController: AbortController | null = null
 
-// 按 taskId 内存缓存各合同的多轮对话记录（刷新即清，与抽屉一致）
-const sessionMap = ref<Record<number, QaMessage[]>>({})
+// T66：对话记录与当前会话 id 移入 Pinia store —— 组件卸载不再带走对话内容，
+// 切到别的页面再回来可直接复用内存里的记录；刷新页面由 localStorage + 后端会话详情恢复。
+const { sessionMap, activeSessionIds } = storeToRefs(qaChat)
 
 // ── T44 问答历史会话：后端持久化 + 左侧历史侧栏 ──
 const sessions = ref<QaSessionMeta[]>([])
 const sessionsScope = ref<'current' | 'all'>('current')
 const sessionsLoading = ref<boolean>(false)
-// 当前打开的历史会话 id（按 taskId 记忆；无则代表未持久化的新会话）
-const activeSessionIds = ref<Record<number, number>>({})
 
 async function refreshUserModelCapability(): Promise<void> {
   try {
@@ -96,6 +100,9 @@ async function handleNewConversation(): Promise<void> {
   activeSessionIds.value = rest
   const task = doneTasks.value.find((t) => t.id === tid)
   sessionMap.value = { ...sessionMap.value, [tid]: task ? [buildWelcomeMessage(task)] : [] }
+  // T66：已开新对话，刷新时不该再跳回旧会话
+  const last = qaChat.readLastSession()
+  if (last && last.taskId === tid) qaChat.clearLastSession()
   ElMessage.info('已开启新对话（原会话仍保留在历史列表）')
 }
 
@@ -111,6 +118,8 @@ async function openSession(meta: QaSessionMeta): Promise<void> {
     abortActiveStream()
     sessionMap.value = { ...sessionMap.value, [meta.task_id]: msgs }
     activeSessionIds.value = { ...activeSessionIds.value, [meta.task_id]: meta.id }
+    // T66：打开哪个会话就记住哪个，刷新后回到这里
+    qaChat.rememberLastSession(meta.task_id, meta.id)
     // 跨合同自动切换（fetchDoneTasks 自带「不在当前范围→切全部范围」逻辑）
     if (meta.task_id !== selectedTaskId.value || !doneTasks.value.some((t) => t.id === meta.task_id)) {
       scopeMode.value = 'all'
@@ -141,6 +150,9 @@ async function deleteSession(meta: QaSessionMeta): Promise<void> {
       delete rest[meta.task_id]
       activeSessionIds.value = rest
       sessionMap.value = { ...sessionMap.value, [meta.task_id]: task ? [buildWelcomeMessage(task)] : [] }
+      // T66：被删的会话若正是上次记住的那条，指针一并清掉，避免刷新时请求已删除的 id
+      const last = qaChat.readLastSession()
+      if (last && last.sessionId === meta.id) qaChat.clearLastSession()
     }
     ElMessage.success('会话已删除')
   } catch {
@@ -189,12 +201,16 @@ async function persistSessionFor(taskId: number, finalAnswer: string): Promise<v
         : m,
     )
     const sid = activeSessionIds.value[taskId]
+    let finalSid: number | undefined = sid
     if (sid) {
       await qaSessionsApi.update(sid, { messages: snapshot })
     } else {
       const detail = await qaSessionsApi.create({ task_id: taskId, messages: snapshot })
       activeSessionIds.value = { ...activeSessionIds.value, [taskId]: detail.id }
+      finalSid = detail.id
     }
+    // T66：记住上次打开的会话（只存 id 不存内容），刷新页面后据此恢复
+    if (finalSid != null) qaChat.rememberLastSession(taskId, finalSid)
     void refreshSessions()
   } catch {
     // 持久化失败静默——不影响当次问答，下次完成再同步
@@ -212,10 +228,8 @@ const PRESET_CHIPS: string[] = [
 const smartChips = ref<string[]>([...PRESET_CHIPS])
 
 function abortActiveStream(): void {
-  if (activeAbortController) {
-    activeAbortController.abort()
-    activeAbortController = null
-  }
+  // T66：中断句柄在 store 里，跨组件生命周期仍可中断（切合同/新对话/删会话时用）
+  qaChat.abortActiveStream()
 }
 
 const selectedTask = computed<TaskOut | null>(() => {
@@ -371,7 +385,7 @@ async function handleSendQuestion(question: string): Promise<void> {
   const startMs = performance.now()
   abortActiveStream()
   const controller = new AbortController()
-  activeAbortController = controller
+  qaChat.setStreamController(controller)
 
   const getTarget = () => list.find((m) => m.id === placeholderId)
   let serverErrorHandled = false
@@ -546,8 +560,8 @@ async function handleSendQuestion(question: string): Promise<void> {
       }
     }
   } finally {
-    if (activeAbortController === controller) {
-      activeAbortController = null
+    if (qaChat.isCurrentStream(controller)) {
+      qaChat.setStreamController(null)
     }
     sending.value = false
   }
@@ -574,12 +588,66 @@ watch(
   },
 )
 
-onMounted(() => {
+/** T66：刷新页面后恢复上次打开的会话（内存里已有时不重复请求） */
+async function restoreLastSession(preferTaskId: number | null): Promise<void> {
+  const last = qaChat.readLastSession()
+  if (!last) return
+  // URL 明确指定了别的合同 → 尊重 URL，不强行拉回上次那条
+  if (preferTaskId != null && preferTaskId !== last.taskId) return
+  if (!doneTasks.value.some((t) => t.id === last.taskId)) return
+  // 同一浏览器会话内切走再回来：store 里已有记录，零请求恢复
+  if (activeSessionIds.value[last.taskId]) return
+  // T66b：该合同的记录里若存在未完成的流式消息（思考中/生成中），
+  // 说明有一轮进行中的问答——保留实时状态，绝不用已持久化的旧快照覆盖
+  const existing = sessionMap.value[last.taskId]
+  if (existing?.some((m) => m.streaming || m.loading)) return
+  try {
+    const detail = await qaSessionsApi.detail(last.sessionId)
+    const msgs = (detail.messages || []) as QaMessage[]
+    if (!msgs.length) {
+      qaChat.clearLastSession()
+      return
+    }
+    sessionMap.value = { ...sessionMap.value, [last.taskId]: msgs }
+    activeSessionIds.value = { ...activeSessionIds.value, [last.taskId]: last.sessionId }
+    if (selectedTaskId.value !== last.taskId) {
+      selectedTaskId.value = last.taskId
+      const found = doneTasks.value.find((t) => t.id === last.taskId)
+      if (found) {
+        ensureSession(found)
+        appStore.setCurrentTaskContext({
+          taskId: found.id,
+          title: found.title,
+          fileName: found.file_name,
+        })
+      }
+      router.replace({ path: '/qa', query: { taskId: String(last.taskId) } })
+    }
+  } catch {
+    // 会话已被删除或无权限 → 清掉指针，不再反复重试
+    qaChat.clearLastSession()
+  }
+}
+
+onMounted(async () => {
   const initQueryId = route.query.taskId ? Number(route.query.taskId) : null
-  fetchDoneTasks(initQueryId)
+  await fetchDoneTasks(initQueryId)
   refreshSessions()
   void refreshUserModelCapability()
   window.addEventListener('user-model-config-updated', onUserModelConfigUpdated)
+  // T66：合同列表就绪后再恢复会话，避免与 fetchDoneTasks 的默认选中逻辑互相覆盖
+  await restoreLastSession(initQueryId)
+})
+
+// T66：KeepAlive 缓存下切回不重新挂载 —— 静默刷新列表，对话内容保持原样
+let qaActivatedOnce = false
+onActivated(() => {
+  if (!qaActivatedOnce) {
+    qaActivatedOnce = true
+    return
+  }
+  fetchDoneTasks(null)
+  void refreshSessions()
 })
 
 // T44：切换任务或历史范围时刷新历史会话列表
@@ -605,7 +673,8 @@ watch(selectedTaskId, async (tid) => {
 })
 
 onUnmounted(() => {
-  abortActiveStream()
+  // T66：不再在此中断流式生成 —— 切走时让当前这轮答完并落库，
+  // 回来（或从历史列表点开）即可看到完整答案；中断只发生在切合同/新对话等主动操作。
   window.removeEventListener('user-model-config-updated', onUserModelConfigUpdated)
 })
 </script>

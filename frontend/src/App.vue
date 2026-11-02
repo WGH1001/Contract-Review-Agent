@@ -498,7 +498,13 @@ onMounted(() => {
           </template>
         </el-alert>
 
-        <router-view />
+        <!-- T66：问答页（QaChatView）走 KeepAlive 缓存 —— 切到别的页面再回来，
+             组件不销毁，多轮对话、滚动位置与进行中的流式回答都原样保留 -->
+        <router-view v-slot="{ Component }">
+          <keep-alive :include="['QaChatView']">
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
       </main>
     </div>
 
