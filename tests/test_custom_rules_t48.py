@@ -4,7 +4,7 @@
 覆盖 HANDOVER_V2.md T48 验收线与架构侧 5 条评审硬约束：
     1. 模式 A（确定性关键词/必备项）：contains_any 敏感词大小写无关归一化命中 + missing_all 全文缺失关键词触发；
     2. 模式 B（AI 自然语言语义红线）：定界符沙盒包裹 + 提示注入防护声明 + quote_verifier 90% 原文逐字溯源校验（编造 quote 直接拦截）；
-    3. 数量上限强校验：每租户 custom_rules > 20 条或 NL 规则 > 10 条均返回 HTTP 422；
+    3. 全模不限条数验收：取消自定义红线 20/10 条数量上限后，15 条 NL 语义规则与 25 条关键词规则均正常保存并全量生效；
     4. 多租户隔离与审计留痕：租户 A 与租户 B 自定义规则互不串扰，PUT 写入 action='update_custom_rules' 审计日志；
     5. 旧前端向后兼容：PUT /api/rules 不传 custom_rules 字段时保留已存的自定义规则不丢失；
     6. 数据库轻量迁移幂等性：_run_lightweight_migrations 重复执行不报错且 custom_rules 列可正常读写。
@@ -195,7 +195,7 @@ def test_02_mode_b_nl_rule_prompt_injection_guard_and_quote_verifier():
 
 
 def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
-    """③ 数量校验：超过 10 条 NL 语义规则返回 HTTP 422 保护 Prompt；关键词/数值确定性规则取消 20 条上限，支持 25+ 条保存并生效。"""
+    """③ 取消自定义红线数量限制：15 条 NL 语义规则（>10）与 25 条关键词规则（>20）均正常保存并全量注入/执行。"""
     client = t48_env["client"]
     tid = t48_env["proc_id"]
 
@@ -210,8 +210,8 @@ def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
         "disabled_rule_ids": [],
     }
 
-    # 1. 提交 11 条 NL 规则（NL > 10）-> 仍须 422 保护大模型 Prompt 窗口
-    eleven_nl = [
+    # 1. 提交 15 条 NL 语义规则（> 10 条）-> 正常保存返回 200，且提示词沙盒全量注入不截断
+    fifteen_nl = [
         {
             "id": f"nl_{i}",
             "name": f"语义规则{i}",
@@ -220,13 +220,17 @@ def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
             "instruction": f"检查第 {i} 项特殊业务风险",
             "enabled": True,
         }
-        for i in range(11)
+        for i in range(15)
     ]
-    r_nl_over = client.put("/api/rules", json={**base_payload, "custom_rules": eleven_nl})
-    assert r_nl_over.status_code == 422
-    assert "10" in r_nl_over.json()["detail"]
+    r_nl_ok = client.put("/api/rules", json={**base_payload, "custom_rules": fifteen_nl})
+    assert r_nl_ok.status_code == 200
+    assert len(r_nl_ok.json()["config"]["custom_rules"]) == 15
 
-    # 2. 提交 25 条关键词规则（> 20 条）-> 允许保存且规则引擎全量执行不截断
+    sandbox_block, meta_map = _build_custom_nl_prompt_block(fifteen_nl)
+    assert len(meta_map) == 15
+    assert 'id="nl_14"' in sandbox_block
+
+    # 2. 提交 25 条关键词规则（> 20 条）-> 正常保存且规则引擎全量执行不截断
     twenty_five_kw = [
         {
             "id": f"kw_{i}",

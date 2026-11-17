@@ -447,7 +447,7 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
 5. **体验与配置联动收口**：
    - `docker-compose.yml` 补全 `- SEED_DEMO_DATA=${SEED_DEMO_DATA:-}`，彻底阻止重建容器后演示合同 #1 复活；
    - `App.vue` + `ReviewDetailView.vue` + `TasksView.vue`：左侧「审查详情与批注」改为默认跳转 `/tasks/latest` 自动打开最近一条真实任务（删除当前任务时同步清理上下文），消除删完任务 #1 后详情页空白 404 痛点；
-   - 自定义红线规则引擎放开确定性模式 A/C（关键词/数值阈值）20 条上限限制（同步更新 `rules.py`/`rule_engine.py`/`RuleConfigView.vue`/`test_custom_rules_t48.py`），仅保留 NL 语义红线 <= 10 条保护；
+   - 自定义红线规则引擎彻底取消条数限制：关键词（模式 A）、数值阈值（模式 C）与 AI 自然语言语义红线（模式 B）全部放开上限、全量保存并全量执行/注入（同步更新 `rules.py`/`rule_engine.py`/`llm_review.py`/`RuleConfigView.vue`/`test_custom_rules_t48.py`）；
    - `stance_resolver.py` + `orchestrator.py` + `llm_review.py` + `TasksView.vue`：解耦「合同称谓（甲方/乙方/居间）」与「业务身份（服务/采购/出租/承租/发包/承包等）」，扩充长封面首尾抽样至 8000 字并在 `POST /api/tasks/resolve-stance` 接入个人模型配置 `resolve_user_llm_client`（`backend/utils/user_llm.py`）。
 
 ## 9. 质量与性能基线
@@ -518,7 +518,7 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
 | v2.0.32 | 2026-11-17 | 规则库 v1.1 五条新红线：SLA/赔偿上限/AI模型核对/发票结算/数据合规（T67，15→20 条） |
 | v2.0.33 | 2026-11-17 | 模板批量上传/免删重传/自定义改名（T68，+1 测试） |
 | v2.0.34 | 2026-11-17 | 任务删除清理 qa_sessions 外键 + SEED_DEMO_DATA=0 种子开关（T69，375 项测试） |
-| v2.0.35 | 2026-11-17 | 四维业务筛选（合规/财务账/技术条款/销售+客户反馈）+ 立场/场景注入（含双通道口语识别回显确认、租户公司名 0-Token 匹配、居间方与多角色解耦、个人 Key 透传）+ 敏感模型/付款方向/价格算术/软硬件错配升级与误报闭环 + 自定义规则 A/C 取消上限 + compose 种子开关透传与详情最新任务自动跳转（T70 / T70-A，23 条规则，385 项测试） |
+| v2.0.35 | 2026-11-17 | 四维业务筛选（合规/财务账/技术条款/销售+客户反馈）+ 立场/场景注入（含双通道口语识别回显确认、租户公司名 0-Token 匹配、居间方与多角色解耦、个人 Key 透传）+ 敏感模型/付款方向/价格算术/软硬件错配升级与误报闭环 + 自定义规则全模取消条数上限 + compose 种子开关透传与详情最新任务自动跳转（T70 / T70-A，23 条规则，385 项测试） |
 
 > **T62 部署层增强补记（2026-10-30 上午）**：Nginx 入口层落地——四容器编排
 > （nginx:alpine 对外 80 反代 app:8000，app 移除宿主机 8000 映射实现隔离）；

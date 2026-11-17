@@ -266,7 +266,7 @@ export interface RuleConfigOut {
   our_company?: string | null
   our_city?: string | null
   disabled_rule_ids: string[]
-  /** T48 / T61 部门自定义红线规则列表（上限 20 条，其中 NL <= 10 条） */
+  /** T48 / T61 部门自定义红线规则列表（关键词 / 数值 / AI 语义均不限条数） */
   custom_rules?: CustomRuleItem[]
   updated_at?: string | null
 }

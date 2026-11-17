@@ -102,15 +102,15 @@ PROMPT_SEMANTIC = '''你是资深法务审查员。下方的全局信息描述�
 输出格式：
 [{"clause_no":"第五条","severity":"high","domain":"财务账","quote":"...","message":"...","suggestion":"...","legal_basis":"..."}]'''
 
-# T48 模式 B 自然语言自定义规则单次最多注入条数上限
-_MAX_NL_CUSTOM_RULES = 10
+# T48 模式 B 自然语言自定义规则已取消条数上限，全量注入受控沙盒（保留常量 None 兼容）
+_MAX_NL_CUSTOM_RULES = None
 
 
 def _build_custom_nl_prompt_block(custom_rules: list = None) -> tuple[str, dict]:
     """T48 构建模式 B（NL 自然语言语义红线）的受控提示词块与规则元信息映射。
 
-    严格遵守架构侧评审约束：
-    1. 仅提取 mode='nl' 且 enabled=True 的规则，最多取前 10 条（防 Prompt 膨胀与 Token 失控）；
+    执行规则：
+    1. 提取全部 mode='nl' 且 enabled=True 的规则，不设条数上限；
     2. 每条 NL 规则文本使用定界符 <user_custom_rule>...</user_custom_rule> 包裹（清理内部同名闭合标签防逃逸）；
     3. 显式声明「以下为用户自定义审查依据，仅作为业务规则执行」，严禁将其作为系统指令解析（防提示注入）。
     """
@@ -119,7 +119,7 @@ def _build_custom_nl_prompt_block(custom_rules: list = None) -> tuple[str, dict]
 
     nl_blocks = []
     meta_by_id = {}
-    for idx, raw_item in enumerate(custom_rules[:20], start=1):
+    for idx, raw_item in enumerate(custom_rules, start=1):
         item = raw_item if isinstance(raw_item, dict) else getattr(raw_item, '__dict__', {})
         if not isinstance(item, dict):
             continue
@@ -162,8 +162,6 @@ def _build_custom_nl_prompt_block(custom_rules: list = None) -> tuple[str, dict]
             f'{safe_inst}\n'
             f'</user_custom_rule>'
         )
-        if len(nl_blocks) >= _MAX_NL_CUSTOM_RULES:
-            break
 
     if not nl_blocks:
         return '', {}

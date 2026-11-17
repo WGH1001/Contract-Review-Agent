@@ -23,8 +23,7 @@ const loading = ref<boolean>(true)
 const saving = ref<boolean>(false)
 const loadError = ref<string | null>(null)
 
-// T48 / T61：仅对消耗 LLM Prompt 上下文的 AI 语义红线保留 <= 10 条上限，模式 A/C（0-Token 规则）不限数量
-const MAX_NL_CUSTOM_RULES = 10
+// T48 / T61：全部三种自定义红线模式（关键词/数值阈值/AI 语义红线）均不设条数限制
 
 // T61 数值阈值模式预设模板与运算符字典
 const NUMERIC_TEMPLATE_OPTIONS: Array<{
@@ -261,10 +260,6 @@ function getOperatorSymbol(op?: string): string {
 // ── T48 / T61 自定义红线规则增删改查逻辑 ────────────────────────────
 function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
   if (!authStore.isAdmin) return
-  if (defaultMode === 'nl' && nlCustomRulesCount.value >= MAX_NL_CUSTOM_RULES) {
-    ElMessage.warning(`自然语言语义红线（模式 B）最多可配置 ${MAX_NL_CUSTOM_RULES} 条`)
-    return
-  }
   editingIndex.value = null
   draftKeywordsInput.value = ''
   const defaultPctPattern =
@@ -373,15 +368,7 @@ function handleConfirmCustomRuleDialog(): void {
     }
   }
 
-  // 检查模式 B 10 条上限
   const currentList = [...customRulesList.value]
-  const otherNlCount = currentList.filter(
-    (r, idx) => idx !== editingIndex.value && r.mode === 'nl',
-  ).length
-  if (draftRule.value.mode === 'nl' && otherNlCount >= MAX_NL_CUSTOM_RULES) {
-    ElMessage.warning(`自然语言语义红线（模式 B）不能超过 ${MAX_NL_CUSTOM_RULES} 条上限`)
-    return
-  }
 
   let defaultMsg = `违反部门自定义语义红线【${cleanName}】`
   if (draftRule.value.mode === 'keyword') {
@@ -843,8 +830,8 @@ onMounted(() => {
 
           <div class="custom-hd-right">
             <span class="enabled-counter-badge">
-              已配 {{ customRulesList.length }} 条（关键词/数值不限条数 · AI 语义红线
-              {{ nlCustomRulesCount }}/{{ MAX_NL_CUSTOM_RULES }} 条）
+              已配 {{ customRulesList.length }} 条（全部模式不限条数 · 其中 AI 语义红线
+              {{ nlCustomRulesCount }} 条）
             </span>
             <template v-if="authStore.isAdmin">
               <el-button
@@ -866,7 +853,6 @@ onMounted(() => {
               <el-button
                 size="small"
                 type="primary"
-                :disabled="nlCustomRulesCount >= MAX_NL_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('nl')"
               >
                 ＋ 新增 AI 语义红线
