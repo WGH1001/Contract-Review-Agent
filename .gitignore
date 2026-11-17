@@ -24,3 +24,6 @@ frontend/dist/
 
 # 知识库写操作运行时备份（T49 起自动生成，不入库）
 data/knowledge/backup/
+
+# 离线部署包安装脚本（部署包成员，参考副本不入库，T72）
+/install.sh
