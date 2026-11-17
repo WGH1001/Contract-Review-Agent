@@ -27,8 +27,9 @@ from core.rule_engine import NUMERIC_DEFAULT_UNITS, NUMERIC_EXTRACT_PRESETS
 
 _RULES_YAML_PATH = Path(__file__).resolve().parent.parent.parent / 'config' / 'rules.yaml'
 
-# T48 / T61 架构侧评审约束 1：每租户自定义规则总数 <= 20 条，其中 NL 语义规则 <= 10 条
-MAX_CUSTOM_RULES = 20
+# T48 / T61：仅对消耗 LLM Prompt 上下文的 NL 语义规则保留单部门 <= 10 条保护；
+# 确定性模式 A（关键词）与模式 C（数值阈值）0 Token 执行，取消数量上限（保留常量供兼容）
+MAX_CUSTOM_RULES = None
 MAX_NL_CUSTOM_RULES = 10
 
 
@@ -52,18 +53,12 @@ def _validate_and_normalize_custom_rules(
     builtin_ids: set[str],
     rejected_details: list[str] | None = None,
 ) -> list[dict]:
-    """校验并规范化 T48 / T61 自定义规则列表（上限检查 + 模式必填项检查 + ID 去重）。
+    """校验并规范化 T48 / T61 自定义规则列表（NL 上限检查 + 模式必填项检查 + ID 去重；关键词与数值规则不限条数）。
 
     支持 keyword / nl / numeric 三种模式：
     - 若传入的是未经 Pydantic 预校验的原始 dict 或对象且 numeric 参数非法，
       将在剔除时记录原因至 rejected_details（若通过 HTTP 路由请求且违反必填约束，则抛 422）。
     """
-    if len(items) > MAX_CUSTOM_RULES:
-        raise HTTPException(
-            status_code=422,
-            detail=f"自定义红线规则总数不能超过 {MAX_CUSTOM_RULES} 条（当前提交 {len(items)} 条）",
-        )
-
     nl_count = sum(
         1 for item in items
         if (item.get('mode') if isinstance(item, dict) else getattr(item, 'mode', None)) == 'nl'

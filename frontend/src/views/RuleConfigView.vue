@@ -23,8 +23,7 @@ const loading = ref<boolean>(true)
 const saving = ref<boolean>(false)
 const loadError = ref<string | null>(null)
 
-// T48 / T61 架构侧硬约束上限常量
-const MAX_CUSTOM_RULES = 20
+// T48 / T61：仅对消耗 LLM Prompt 上下文的 AI 语义红线保留 <= 10 条上限，模式 A/C（0-Token 规则）不限数量
 const MAX_NL_CUSTOM_RULES = 10
 
 // T61 数值阈值模式预设模板与运算符字典
@@ -262,10 +261,6 @@ function getOperatorSymbol(op?: string): string {
 // ── T48 / T61 自定义红线规则增删改查逻辑 ────────────────────────────
 function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
   if (!authStore.isAdmin) return
-  if (customRulesList.value.length >= MAX_CUSTOM_RULES) {
-    ElMessage.warning(`每个部门最多可配置 ${MAX_CUSTOM_RULES} 条自定义红线规则`)
-    return
-  }
   if (defaultMode === 'nl' && nlCustomRulesCount.value >= MAX_NL_CUSTOM_RULES) {
     ElMessage.warning(`自然语言语义红线（模式 B）最多可配置 ${MAX_NL_CUSTOM_RULES} 条`)
     return
@@ -848,7 +843,7 @@ onMounted(() => {
 
           <div class="custom-hd-right">
             <span class="enabled-counter-badge">
-              已配 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条（语义红线
+              已配 {{ customRulesList.length }} 条（关键词/数值不限条数 · AI 语义红线
               {{ nlCustomRulesCount }}/{{ MAX_NL_CUSTOM_RULES }} 条）
             </span>
             <template v-if="authStore.isAdmin">
@@ -856,7 +851,6 @@ onMounted(() => {
                 size="small"
                 type="primary"
                 plain
-                :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('keyword')"
               >
                 ＋ 新增关键词规则
@@ -865,7 +859,6 @@ onMounted(() => {
                 size="small"
                 type="primary"
                 plain
-                :disabled="customRulesList.length >= MAX_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('numeric')"
               >
                 ＋ 新增数值阈值规则
@@ -873,10 +866,7 @@ onMounted(() => {
               <el-button
                 size="small"
                 type="primary"
-                :disabled="
-                  customRulesList.length >= MAX_CUSTOM_RULES ||
-                  nlCustomRulesCount >= MAX_NL_CUSTOM_RULES
-                "
+                :disabled="nlCustomRulesCount >= MAX_NL_CUSTOM_RULES"
                 @click="openAddCustomRuleModal('nl')"
               >
                 ＋ 新增 AI 语义红线
@@ -975,10 +965,10 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 下半区：15 条确定性红线规则按 category 分组独立开关 -->
+      <!-- 下半区：内置确定性红线规则按 category 分组独立开关 -->
       <div class="cra-card">
         <div class="sec-hd">
-          <h2>15 条确定性红线规则独立启停开关（按业务类别分组）</h2>
+          <h2>{{ totalRulesCount }} 条确定性红线规则独立启停开关（按业务类别分组）</h2>
           <span class="enabled-counter-badge">
             当前启用 {{ enabledRulesCount }} / {{ totalRulesCount }} 条
           </span>
@@ -1027,7 +1017,7 @@ onMounted(() => {
         <div class="rules-footer-bar">
           <span>
             底部汇总：<b>当前启用 {{ enabledRulesCount }}/{{ totalRulesCount }} 条内置规则</b>
-            · <b>自定义规则 {{ customRulesList.length }}/{{ MAX_CUSTOM_RULES }} 条</b>
+            · <b>自定义规则 {{ customRulesList.length }} 条</b>
             <template v-if="form.disabled_rule_ids.length > 0">
               （已停用规则 ID：<code>{{ form.disabled_rule_ids.join(', ') }}</code>）
             </template>

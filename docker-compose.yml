@@ -27,9 +27,11 @@ services:
       - DEBUG=${DEBUG:-}
       - FRAME_ANCESTORS=${FRAME_ANCESTORS:-}
       # T54：演示/生产 UI 双模开关（缺省开启；生产设 0 关闭演示卡片与能力路线图）
+      # T59/T69：生产零演示台账开关（0 不补种预设演示任务，删除后不再复活）
       # 切换命令：docker compose up -d --force-recreate app（严禁只跑 restart）
       - SHOW_DEMO_LOGIN=${SHOW_DEMO_LOGIN:-}
       - SHOW_ROADMAP=${SHOW_ROADMAP:-}
+      - SEED_DEMO_DATA=${SEED_DEMO_DATA:-}
       - TZ=Asia/Shanghai
     volumes:
       # 持久化数据库台账（enterprise.db）、上传合同原件（uploads/）与 OCR 识别缓存（*.ocr.txt）

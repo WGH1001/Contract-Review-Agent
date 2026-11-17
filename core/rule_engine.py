@@ -346,8 +346,8 @@ def _apply_custom_rules(
     norm_text_lower = ''.join(norm_chars)
 
     out: list[Finding] = []
-    # 遵循每租户自定义规则 <= 20 条上限
-    for idx, raw_item in enumerate(custom_rules[:20], start=1):
+    # 模式 A/C 均为 0-Token 本地确定性匹配，全量执行不截断条数
+    for idx, raw_item in enumerate(custom_rules, start=1):
         try:
             item = raw_item if isinstance(raw_item, dict) else getattr(raw_item, '__dict__', {})
             if not isinstance(item, dict):

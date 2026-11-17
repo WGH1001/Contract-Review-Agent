@@ -183,8 +183,8 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         'hardware_purchase': '硬件采购 / 设备集成（含发货验收与硬件交付核查）',
     }
     role_summary_map = {
-        '乙方': '服务/产品提供方、收款方',
-        '甲方': '采购方/客户、付款方',
+        '乙方': '未额外指定业务角色，结合合同条款判定乙方实际权利义务',
+        '甲方': '未额外指定业务角色，结合合同条款判定甲方实际权利义务',
         '居间': '居间/撮合服务方（重点关注居间报酬触发条件与防跳单边界）',
     }
     stance_extra_parts = []
@@ -203,8 +203,13 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
             ctx = llm_review.extract_global_context(review_text, client)
             if not isinstance(ctx, dict):
                 ctx = {}
-            # T70 / T70-A：将我方立场、识别公司/角色及业务场景显式注入全局上下文供语义审查站边
-            role_hint = role_summary_map.get(effective_our_side, '服务/产品提供方、收款方')
+            # T70 / T70-A：将我方立场、识别公司/实际业务身份及业务场景显式注入全局上下文（不硬绑定甲方=采购、乙方=服务）
+            if effective_our_side == '居间':
+                role_hint = role_summary_map['居间']
+            elif stance_role_desc:
+                role_hint = f'我方实际业务身份为：{stance_role_desc}'
+            else:
+                role_hint = role_summary_map.get(effective_our_side, '结合合同正文权责判定我方核心权益')
             ctx['我方立场'] = f"我方为本合同【{effective_our_side}】{stance_extra_str}（{role_hint}）"
             ctx['业务场景'] = scene_label_map.get(effective_scene, '通用自动识别')
             # T48：部门自定义 NL 规则注入（模式 B 在 llm_review 内拼 Prompt）

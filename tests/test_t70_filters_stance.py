@@ -661,3 +661,141 @@ def test_09_api_resolve_stance_persist_company_auto_match_and_reports(tmp_path, 
     finally:
         worker.shutdown(wait=True)
         engine.dispose()
+
+
+def test_10_reversed_parties_lease_epc_user_model_key_and_business_role(tmp_path, monkeypatch):
+    """⑩ 甲乙角色解耦、租赁/总包称谓识别、长封面抽样与个人模型 Key 透传。"""
+    from backend.auth import create_token
+    from backend.models import User, UserModelConfig
+    from backend.utils.crypto import encrypt_api_key
+
+    # 1. 甲方=服务方、乙方=采购方（反常规排版），严禁被词典强行反转
+    reversed_txt = (
+        '服务方（甲方）：并行科技（广州）有限公司\n'
+        '采购方（乙方）：华南智算采购中心\n'
+    )
+    p_rev = extract_contract_parties(reversed_txt)
+    assert p_rev['甲方'] == '并行科技（广州）有限公司'
+    assert p_rev['乙方'] == '华南智算采购中心'
+
+    # 2. 租赁与总包专业称谓兜底
+    p_lease = extract_contract_parties('出租人：贤丰资产控股有限公司\n承租人：南方算力中心有限公司\n')
+    assert p_lease['甲方'] == '贤丰资产控股有限公司'
+    assert p_lease['乙方'] == '南方算力中心有限公司'
+
+    p_epc = extract_contract_parties('发包人：中汽工业集团有限公司\n承包人：中机建设工程有限公司\n')
+    assert p_epc['甲方'] == '中汽工业集团有限公司'
+    assert p_epc['乙方'] == '中机建设工程有限公司'
+
+    # 3. 业务身份与合同称谓解耦：甲方 + 业务身份='服务/供货/平台方' 时，Prompt 不得再强说甲方是采购方
+    sample_rev = tmp_path / '甲方卖服务协议.txt'
+    sample_rev.write_text(
+        reversed_txt
+        + '第一条 服务内容\n甲方向乙方提供算力集群运维与Token调用服务，乙方按月核对账单并按期支付服务费，各方需履行保密义务与数据安全管理责任。\n'
+        + '第二条 违约责任与争议解决\n双方应严格依约履行各自义务，因本协议引起的争议友好协商解决。\n',
+        encoding='utf-8',
+        newline='\n',
+    )
+    fake_llm = _FakeStanceClient([])
+    monkeypatch.setattr(llm_gateway_mod, 'get_llm_client', lambda env=None: fake_llm)
+    res_rev = orch_mod.run_review(
+        str(sample_rev),
+        use_llm=True,
+        our_side='甲方',
+        stance_context={'our_party_role': '甲方', 'role_desc': '服务/供货/平台方'},
+    )
+    sys_prompt = fake_llm.calls[1]['messages'][0]['content']
+    assert '我方实际业务身份为：服务/供货/平台方' in sys_prompt
+    assert '采购方/客户、付款方' not in sys_prompt
+    assert res_rev is not None
+
+    # 4. 超长封面（>3000 字）+ 个人模型配置（UserModelConfig）在 /api/tasks/resolve-stance 生效
+    long_cover = ('项目招标采购文件封面及目录占位说明。\n' * 180)
+    long_contract = tmp_path / '长封面政采合同.txt'
+    long_contract.write_text(
+        long_cover
+        + '\n甲方：北京市海淀政务采购中心\n乙方：中科智算科技有限公司\n'
+        + '第一条 采购标的\n乙方承担本项目平台建设与算力托管，甲方按验收节点支付价款。\n'
+        + ('附则与签章页占位说明。\n' * 50),
+        encoding='utf-8',
+        newline='\n',
+    )
+
+    db_file = tmp_path / 't70_user_key.db'
+    engine = get_engine(f"sqlite:///{db_file.as_posix()}")
+    init_db(f"sqlite:///{db_file.as_posix()}", seed=False)
+    SessionLocal = get_session_factory(engine)
+    with SessionLocal() as s:
+        tenant = Tenant(code='dept_op', name='运维部')
+        s.add(tenant)
+        s.flush()
+        u = User(username='alice', display_name='Alice', role='specialist', tenant_id=tenant.id)
+        s.add(u)
+        s.flush()
+        s.add(UserModelConfig(
+            user_id=u.id,
+            provider_name='DeepSeek',
+            base_url='https://api.deepseek.com',
+            api_key_cipher=encrypt_api_key('sk-user-test-key-123456'),
+            model_flash='deepseek-flash',
+            model_flagship='deepseek-v4-pro',
+            supports_reasoning_effort=False,
+            enabled=True,
+        ))
+        s.commit()
+        tid_tenant = tenant.id
+
+    tok = create_token('alice', 'specialist', tid_tenant)
+    user_client_calls: list[dict] = []
+
+    def _fake_user_builder(base_url, api_key, model_flash, model_flagship=None, supports_reasoning_effort=False):
+        user_client_calls.append({'api_key': api_key, 'model_flash': model_flash})
+        return _StanceFlashClient(
+            '{"our_party_role":"乙方","company_name":"中科智算科技有限公司","role_desc":"项目承建及服务方"}'
+        )
+
+    monkeypatch.setattr(llm_gateway_mod, 'build_client_from_user_config', _fake_user_builder)
+    monkeypatch.setattr(
+        llm_gateway_mod,
+        'get_llm_client',
+        lambda env=None: (_ for _ in ()).throw(AssertionError('已配置个人模型 Key 时不应再走默认网关！')),
+    )
+
+    worker = TaskWorker(session_factory=SessionLocal, max_workers=1)
+    app = create_app(session_factory=SessionLocal, worker=worker, auto_init_db=False)
+    client = TestClient(app)
+    try:
+        r_res = client.post(
+            '/api/tasks/resolve-stance',
+            headers={'Authorization': f'Bearer {tok}'},
+            data={'stance_input': '我们是负责承建和提供算力服务的那一方', 'tenant_id': str(tid_tenant)},
+            files={'file': ('长封面政采合同.txt', long_contract.read_bytes(), 'text/plain')},
+        )
+        assert r_res.status_code == 200
+        rj = r_res.json()
+        assert rj['resolved'] is True
+        assert rj['our_party_role'] == '乙方'
+        assert rj['role_desc'] == '项目承建及服务方'
+        assert len(user_client_calls) == 1
+        assert user_client_calls[0]['api_key'] == 'sk-user-test-key-123456'
+
+        # 5. 提交任务携带 business_role 参数持久化落库
+        r_create = client.post(
+            '/api/tasks',
+            headers={'Authorization': f'Bearer {tok}'},
+            data={
+                'mode': 'rules',
+                'tenant_id': str(tid_tenant),
+                'our_side': '甲方',
+                'business_scene': 'software_service',
+                'business_role': '出租方',
+            },
+            files=[('files', ('lease_rev.txt', long_contract.read_bytes(), 'text/plain'))],
+        )
+        assert r_create.status_code == 200
+        t_out = r_create.json()[0]
+        assert t_out['our_side'] == '甲方'
+        assert t_out['stance_parsed']['role_desc'] == '出租方'
+    finally:
+        worker.shutdown(wait=True)
+        engine.dispose()

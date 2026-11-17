@@ -67,6 +67,7 @@ const displayedTasks = computed<TaskOut[]>(() => {
 const createDialogVisible = ref<boolean>(false)
 const uploadMode = ref<TaskMode>('rules')
 const uploadOurSide = ref<OurSideRole>('')
+const uploadBusinessRole = ref<string>('')
 const uploadStanceInput = ref<string>('')
 const resolvingStance = ref<boolean>(false)
 const stanceResolution = ref<ResolveStanceResponse | null>(null)
@@ -74,6 +75,17 @@ const stanceConfirmed = ref<boolean>(false)
 const uploadBusinessScene = ref<BusinessScene>('general')
 const selectedFiles = ref<UploadFile[]>([])
 const submitting = ref<boolean>(false)
+
+const BUSINESS_ROLE_OPTIONS = [
+  { value: '', label: '自动按合同条款识别（不预设甲=买/乙=卖）' },
+  { value: '服务/供货/平台方', label: '服务 / 供货 / 平台运营方' },
+  { value: '采购/买方/使用方', label: '采购 / 买方 / 委托使用方' },
+  { value: '出租方', label: '出租方' },
+  { value: '承租方', label: '承租方' },
+  { value: '发包人', label: '发包人（工程/发包方）' },
+  { value: '承包人', label: '承包人（施工/承建方）' },
+  { value: '居间撮合方', label: '居间 / 经纪撮合方' },
+]
 
 // 3s 队列状态轮询定时器
 let pollTimer: number | null = null
@@ -253,6 +265,9 @@ async function handleDeleteTask(row: TaskOut): Promise<void> {
   }
   try {
     const res = await tasksApi.remove(row.id)
+    if (appStore.currentTaskContext?.taskId === row.id) {
+      appStore.setCurrentTaskContext(null)
+    }
     ElMessage.success(
       res.removed_files.length > 0
         ? `记录已删除，已清理文件：${res.removed_files.join('、')}`
@@ -337,6 +352,9 @@ function confirmStanceResolution(): void {
   if (res.our_party_role === '甲方' || res.our_party_role === '乙方' || res.our_party_role === '居间') {
     uploadOurSide.value = res.our_party_role
   }
+  if (res.role_desc) {
+    uploadBusinessRole.value = res.role_desc
+  }
   stanceConfirmed.value = true
 }
 
@@ -349,6 +367,7 @@ function openCreateDialog(): void {
   selectedFiles.value = []
   uploadMode.value = 'rules'
   uploadOurSide.value = ''
+  uploadBusinessRole.value = ''
   uploadStanceInput.value = ''
   stanceResolution.value = null
   stanceConfirmed.value = false
@@ -372,6 +391,9 @@ async function submitNewTasks(): Promise<void> {
   formData.append('tenant_id', String(authStore.tenantId))
   formData.append('our_side', uploadOurSide.value)
   formData.append('business_scene', uploadBusinessScene.value)
+  if (uploadBusinessRole.value.trim()) {
+    formData.append('business_role', uploadBusinessRole.value.trim())
+  }
   if (uploadStanceInput.value.trim()) {
     formData.append('stance_input', uploadStanceInput.value.trim())
   }
@@ -382,7 +404,7 @@ async function submitNewTasks(): Promise<void> {
         resolved: true,
         our_party_role: uploadOurSide.value || stanceResolution.value.our_party_role,
         company_name: stanceResolution.value.company_name,
-        role_desc: stanceResolution.value.role_desc,
+        role_desc: uploadBusinessRole.value.trim() || stanceResolution.value.role_desc,
         stance_source: stanceResolution.value.stance_source,
         basis_note: stanceResolution.value.basis_note,
         confirmed: true,
@@ -709,13 +731,33 @@ onUnmounted(() => {
           <div class="field-label">3. 选择我方审查立场与业务场景（用于精准判别风险方向与防错配）</div>
           <div class="stance-scene-box">
             <div class="ss-row">
-              <span class="ss-lbl">快捷立场：</span>
+              <span class="ss-lbl">合同称谓：</span>
               <el-radio-group v-model="uploadOurSide" size="small">
                 <el-radio-button value="">沿用部门/自动匹配</el-radio-button>
-                <el-radio-button value="乙方">我是乙方（服务/供货方）</el-radio-button>
-                <el-radio-button value="甲方">我是甲方（采购/使用方）</el-radio-button>
+                <el-radio-button value="甲方">我是甲方</el-radio-button>
+                <el-radio-button value="乙方">我是乙方</el-radio-button>
                 <el-radio-button value="居间">我是居间方</el-radio-button>
               </el-radio-group>
+            </div>
+            <div class="ss-row">
+              <span class="ss-lbl">业务身份：</span>
+              <el-select
+                v-model="uploadBusinessRole"
+                size="small"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                placeholder="可选：如服务方/采购方/出租方/承包人"
+                style="flex: 1; max-width: 340px"
+              >
+                <el-option
+                  v-for="opt in BUSINESS_ROLE_OPTIONS"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </el-select>
             </div>
             <div class="ss-row ss-desc-row">
               <span class="ss-lbl">口语描述：</span>
@@ -723,7 +765,7 @@ onUnmounted(() => {
                 v-model="uploadStanceInput"
                 size="small"
                 clearable
-                placeholder="可选：如「我是MaaS平台方，卖算力和Token的」或「我司是北京并行科技」"
+                placeholder="可选：如「我是MaaS平台方，卖算力的」或「我是出租方/中汽股份」"
                 style="flex: 1"
                 @input="resetStanceResolution"
               />
@@ -736,6 +778,9 @@ onUnmounted(() => {
               >
                 识别并回显
               </el-button>
+            </div>
+            <div v-if="selectedFiles.length > 1" class="ss-hint">
+              批量提示：当前共选 {{ selectedFiles.length }} 份合同，口语识别将基于首份文件「{{ selectedFiles[0]?.name }}」研判；若多份合同甲乙方角色相反，请选「沿用部门/自动匹配」（按公司名逐份识别）或分批上传。
             </div>
             <div
               v-if="stanceResolution"

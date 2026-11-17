@@ -57,8 +57,8 @@ const currentDetailMenuPath = computed(() => {
   if (route.path.startsWith('/tasks/')) {
     return route.path
   }
-  const fallbackId = appStore.currentTaskContext?.taskId || 1
-  return `/tasks/${fallbackId}`
+  const fallbackId = appStore.currentTaskContext?.taskId
+  return fallbackId ? `/tasks/${fallbackId}` : '/tasks/latest'
 })
 
 // T47：检测当前登录账号是否需要首次设置密码（兼容读取 store.mustChangePassword 与 user.must_change_password）

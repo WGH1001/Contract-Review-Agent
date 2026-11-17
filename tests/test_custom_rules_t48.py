@@ -19,7 +19,8 @@ from backend.models import AuditLog, Tenant
 from backend.worker import TaskWorker, reset_worker
 from core.interfaces import Clause, LLMResponse
 from core.llm_review import _build_custom_nl_prompt_block, review_clauses
-from core.rule_engine import run_rules
+from core.rule_engine import load_rules, run_rules
+from core.splitter import split_clauses
 
 
 class _FakeSemanticClient:
@@ -194,7 +195,7 @@ def test_02_mode_b_nl_rule_prompt_injection_guard_and_quote_verifier():
 
 
 def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
-    """③ 上限强校验：超过 20 条总规则或超过 10 条 NL 语义规则均返回 HTTP 422。"""
+    """③ 数量校验：超过 10 条 NL 语义规则返回 HTTP 422 保护 Prompt；关键词/数值确定性规则取消 20 条上限，支持 25+ 条保存并生效。"""
     client = t48_env["client"]
     tid = t48_env["proc_id"]
 
@@ -209,7 +210,7 @@ def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
         "disabled_rule_ids": [],
     }
 
-    # 1. 提交 11 条 NL 规则（总条数 11 <= 20，但 NL > 10）-> 422
+    # 1. 提交 11 条 NL 规则（NL > 10）-> 仍须 422 保护大模型 Prompt 窗口
     eleven_nl = [
         {
             "id": f"nl_{i}",
@@ -225,8 +226,8 @@ def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
     assert r_nl_over.status_code == 422
     assert "10" in r_nl_over.json()["detail"]
 
-    # 2. 提交 21 条关键词规则（总条数 > 20）-> 422
-    twenty_one_kw = [
+    # 2. 提交 25 条关键词规则（> 20 条）-> 允许保存且规则引擎全量执行不截断
+    twenty_five_kw = [
         {
             "id": f"kw_{i}",
             "name": f"关键词规则{i}",
@@ -236,11 +237,16 @@ def test_03_custom_rules_limits_20_total_and_10_nl_enforced(t48_env):
             "keywords": [f"敏感词{i}"],
             "enabled": True,
         }
-        for i in range(21)
+        for i in range(25)
     ]
-    r_total_over = client.put("/api/rules", json={**base_payload, "custom_rules": twenty_one_kw})
-    assert r_total_over.status_code == 422
-    assert "20" in r_total_over.json()["detail"]
+    r_total_ok = client.put("/api/rules", json={**base_payload, "custom_rules": twenty_five_kw})
+    assert r_total_ok.status_code == 200
+    assert len(r_total_ok.json()["config"]["custom_rules"]) == 25
+
+    cfg = load_rules()
+    sample = "第一条 声明\n本条包含敏感词24以验证第25条自定义关键词规则可被完整执行。\n"
+    kw_hits = run_rules(sample, split_clauses(sample), cfg, custom_rules=twenty_five_kw)
+    assert any(f.rule_id == "kw_24" for f in kw_hits)
 
 
 def test_04_tenant_isolation_and_audit_log_update_custom_rules(t48_env):

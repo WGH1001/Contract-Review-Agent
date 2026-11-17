@@ -8,7 +8,7 @@
     4. numeric 与 keyword 规则共存执行：同次 run_rules 同时检出两类自定义规则；
     5. 非法 numeric（threshold=0 或 custom 模板空正则）被 schemas.CustomRuleItem 与 PUT /api/rules 422 拒绝；
     6. 三租户精简验证：init_db / seed_demo_data 仅创建 1 个租户（dept_legal）與 2 个用户；
-    7. 20 条上限对 numeric 同样生效：引擎层截断前 20 条，路由层超 20 条返 422。
+    7. 自定义模式 C 取消 20 条上限：25 条 numeric 规则在引擎层全量执行、路由层正常持久化保存。
 """
 from pathlib import Path
 
@@ -292,7 +292,7 @@ def test_06_seed_tenants_restored_three_departments(tmp_path):
 
 
 def test_07_max_20_custom_rules_limit_applies_to_numeric(tmp_path):
-    """⑦ 20 条上限对 numeric 同样生效：引擎层最多执行前 20 条，路由层提交 21 条返 422。"""
+    """⑦ 取消确定性自定义规则 20 条上限：25 条 numeric 规则引擎全量执行，路由层 21+ 条正常保存返回 200。"""
     text = "第五条 违约责任：违约金比例为合同总额的50%。"
     clauses = _prepare_clauses(text)
 
@@ -318,10 +318,10 @@ def test_07_max_20_custom_rules_limit_applies_to_numeric(tmp_path):
         config={"meta": {}, "rules": []},
         custom_rules=twenty_five_numeric_rules,
     )
-    assert len(findings) == 20
-    assert "num_rule_21" not in {f.rule_id for f in findings}
+    assert len(findings) == 25
+    assert "num_rule_25" in {f.rule_id for f in findings}
 
-    # 路由层提交 21 条 numeric 规则 -> 422
+    # 路由层提交 21 条 numeric 规则 -> 正常保存 200
     db_file = tmp_path / "t61_limit.db"
     engine = init_db(f"sqlite:///{db_file.as_posix()}", seed=True)
     SessionLocal = get_session_factory(engine)
@@ -343,7 +343,8 @@ def test_07_max_20_custom_rules_limit_applies_to_numeric(tmp_path):
                 "custom_rules": twenty_five_numeric_rules[:21],
             },
         )
-        assert resp.status_code == 422
+        assert resp.status_code == 200
+        assert len(resp.json()["config"]["custom_rules"]) == 21
     finally:
         worker.shutdown(wait=True)
         reset_worker()

@@ -19,12 +19,14 @@ from typing import Any
 
 VALID_ROLES = ('甲方', '乙方', '居间')
 
-PROMPT_RESOLVE_STANCE = '''你是合同签约立场解析助手。请结合【合同首部信息】与【用户口语化描述】，判断用户属于该合同的哪一方。
+PROMPT_RESOLVE_STANCE = '''你是合同签约立场解析助手。请结合【合同文本节选】与【用户口语化描述】，判断用户属于该合同的哪一方。
 规则：
 1. our_party_role 只能从 "甲方"、"乙方"、"居间" 或空字符串 "" 中选择；
-2. 只有在合同首部条款角色/义务/称谓与用户描述存在明确对应关系时，才填写 our_party_role、company_name（合同中该方的公司名称，没有则填空串）与 role_desc（简短角色定位如"平台运营方""采购方""代理商"）；
-3. 若信息不足以确定是哪一方（例如只说“我是卖服务的”但合同看不出哪方提供服务，或两侧均可能），严禁猜测，必须输出 "our_party_role": ""；
-4. 只输出一个 JSON 对象，不要 markdown 围栏以外的任何解释文本。
+2. 严禁预设“甲方=采购方、乙方=服务方”的固定假设！现实合同中完全可能出现甲方为服务方/卖方/出租方/发包方、乙方为买方/采购方/承租方/承包方的情况，必须严格依据【合同文本节选】中的称谓与权责归属判断；
+3. 若合同通篇使用「出租人/承租人」「发包人/承包人」「采购人/供应商」等专业称谓而未标注甲乙方，可根据正文"以下简称甲方/乙方"或首部双方顺序（通常发起方/出租人/发包人/采购人对应 "甲方"，承接方/承租人/承包人/供应商对应 "乙方"）给出映射，并在 role_desc 中明确写清合同真实称谓（如"出租人""承包人""采购人"）；
+4. 只有在合同条款角色/义务/名称与用户描述存在明确对应关系时，才填写 our_party_role、company_name（该方公司/机构名称，没有则填空串）与 role_desc（简短实际业务定位，如"MaaS平台运营方""采购方""出租方""承包人"）；
+5. 若信息严重不足（节选里看不出双方谁提供/谁接收或两侧均可能），严禁猜测，必须输出 "our_party_role": ""；
+6. 只输出一个 JSON 对象，不要 markdown 围栏以外的任何解释文本。
 示例：{"our_party_role":"乙方","company_name":"并行科技（广州）有限公司","role_desc":"MaaS平台运营方"}'''
 
 _CORP_SUFFIX_RE = re.compile(
@@ -57,15 +59,32 @@ def _strip_corp_core(raw: str) -> str:
 
 
 def extract_contract_parties(contract_text: str) -> dict[str, str]:
-    """从合同前 3000 字确定性提取甲方 / 乙方 / 居间方名称映射。"""
-    header = (contract_text or '')[:3000]
+    """从合同首部（及传入节选，前 8000 字）确定性提取甲方 / 乙方 / 居间方名称映射。
+
+    两轮策略：
+    1. 第一轮优先识别显式「甲方 / 乙方 / 居间方（丙方）」，即使甲方为服务方或乙方为采购方也不颠倒；
+    2. 第二轮仅在未找到显式甲/乙方时，用行业称谓（采购人/供应商、出租人/承租人、发包人/承包人等）兜底。
+    """
+    header = (contract_text or '')[:8000]
     parties: dict[str, str] = {}
-    role_patterns = (
-        ('甲方', r'(?:甲\s*方|委托方|需\s*方|采购方|买\s*方)(?:[（(][^）)\n]{1,16}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
-        ('乙方', r'(?:乙\s*方|受托方|供\s*方|服务方|销售方|卖\s*方)(?:[（(][^）)\n]{1,16}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
-        ('居间', r'(?:居间方|丙\s*方(?:[（(]居间方[）)])?)(?:[（(][^）)\n]{1,16}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
+    strict_patterns = (
+        ('甲方', r'(?:甲\s*方|[^\n：:]{1,12}[（(]\s*(?:以下)?(?:简)?称?[“"\']?甲\s*方[”"\']?\s*[）)])(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
+        ('乙方', r'(?:乙\s*方|[^\n：:]{1,12}[（(]\s*(?:以下)?(?:简)?称?[“"\']?乙\s*方[”"\']?\s*[）)])(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
+        ('居间', r'(?:居间方|丙\s*方(?:[（(][^）)\n]{1,16}[）)])?)(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
     )
-    for role, pat in role_patterns:
+    fallback_patterns = (
+        ('甲方', r'(?:委托人|委托方|需\s*方|采购人|采购方|买\s*方|买受人|出租人|出租方|发包人|发包方)(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
+        ('乙方', r'(?:受托人|受托方|供\s*方|供应商|服务方|销售方|卖\s*方|出卖人|承租人|承租方|承包人|承包方)(?:[（(][^）)\n]{1,24}[）)])?\s*[：:]\s*([^\n；。]{2,80})'),
+    )
+    for role, pat in strict_patterns:
+        m = re.search(pat, header)
+        if m:
+            comp = _normalize_company_name(m.group(1))
+            if comp and not re.match(r'^[_＿\s]+$', comp):
+                parties[role] = comp
+    for role, pat in fallback_patterns:
+        if role in parties:
+            continue
         m = re.search(pat, header)
         if m:
             comp = _normalize_company_name(m.group(1))
@@ -203,16 +222,17 @@ def resolve_stance(
             'parties': parties,
         }
 
-    # Step ③ 调用现有 LLM（flash 档）结合合同首部解析；失败静默回退
+    # Step ③ 调用现有 LLM（flash 档）结合合同文本节选解析；失败静默回退并标明原因
+    llm_error = False
     try:
         eff_client = client
         if eff_client is None:
             from core import llm_gateway
             eff_client = llm_gateway.get_llm_client()
-        header_excerpt = (contract_text or '')[:2500]
+        header_excerpt = (contract_text or '')[:5500]
         messages = [
             {'role': 'system', 'content': PROMPT_RESOLVE_STANCE},
-            {'role': 'user', 'content': f'【合同首部】\n{header_excerpt}\n\n【用户描述】\n{desc}'},
+            {'role': 'user', 'content': f'【合同文本节选】\n{header_excerpt}\n\n【用户描述】\n{desc}'},
         ]
         rsp = eff_client.chat(messages, model_tier='flash')
         parsed = _parse_json_object(getattr(rsp, 'content', ''))
@@ -230,7 +250,7 @@ def resolve_stance(
                 'parties': parties,
             }
     except Exception:
-        pass
+        llm_error = True
 
     return {
         'resolved': False,
@@ -238,6 +258,10 @@ def resolve_stance(
         'company_name': '',
         'role_desc': '',
         'stance_source': 'fallback',
-        'basis_note': '未能明确识别我方立场，已回退手动选择',
+        'basis_note': (
+            '立场自动识别调用模型受阻（请检查个人模型配置或服务端 Key），已回退手动选择'
+            if llm_error
+            else '未能从合同节选与描述中唯一识别我方立场（可尝试输入合同中对应的公司名称），已回退手动选择'
+        ),
         'parties': parties,
     }

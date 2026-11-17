@@ -19,7 +19,11 @@ const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 
-const taskId = computed<number>(() => Number(route.params.id) || 1)
+const routeIdRaw = computed<string>(() => String(route.params.id || '').trim())
+const taskId = computed<number>(() => {
+  const n = Number(routeIdRaw.value)
+  return Number.isInteger(n) && n > 0 ? n : 0
+})
 
 const loading = ref<boolean>(true)
 const notFound = ref<boolean>(false)
@@ -95,6 +99,22 @@ async function loadTaskDetail(showSkeleton = true): Promise<void> {
   }
   notFound.value = false
   try {
+    if (routeIdRaw.value === 'latest' || !taskId.value) {
+      const latestRes = await tasksApi.list({
+        page: 1,
+        page_size: 1,
+        tenant_id: authStore.isAdmin ? undefined : authStore.tenantId,
+      })
+      if (latestRes.items && latestRes.items.length > 0) {
+        await router.replace(`/tasks/${latestRes.items[0].id}`)
+        return
+      }
+      task.value = null
+      findings.value = []
+      notFound.value = true
+      notFoundDetail.value = '当前暂无审查任务，请先前往审查任务中心上传合同并启动审查'
+      return
+    }
     const res = await tasksApi.detail(taskId.value)
     task.value = res.task
     appStore.setCurrentTaskContext({
@@ -114,6 +134,9 @@ async function loadTaskDetail(showSkeleton = true): Promise<void> {
       message?: string
     }
     if (axiosErr?.response?.status === 404) {
+      if (appStore.currentTaskContext?.taskId === taskId.value) {
+        appStore.setCurrentTaskContext(null)
+      }
       notFound.value = true
       notFoundDetail.value =
         axiosErr?.response?.data?.detail || `未找到 ID 为 #${taskId.value} 的审查任务`
@@ -392,8 +415,12 @@ async function handleDeleteFromDetail(): Promise<void> {
     return // 用户取消
   }
   try {
-    await tasksApi.remove(task.value.id)
-    ElMessage.success(`记录 #${task.value.id} 已删除`)
+    const deletedId = task.value.id
+    await tasksApi.remove(deletedId)
+    if (appStore.currentTaskContext?.taskId === deletedId) {
+      appStore.setCurrentTaskContext(null)
+    }
+    ElMessage.success(`记录 #${deletedId} 已删除`)
     router.push('/tasks')
   } catch (err: unknown) {
     const detail =
@@ -408,6 +435,7 @@ watch(
   () => {
     selectedClauseNo.value = null
     loadTaskDetail(true)
+    loadSwitchableTasks()
   },
 )
 
@@ -419,12 +447,21 @@ onMounted(() => {
 
 <template>
   <div class="page-container">
-    <!-- 404 任务不存在友好页面 -->
+    <!-- 404 任务不存在 / 空列表友好页面 -->
     <div v-if="notFound" class="cra-card not-found-box">
       <el-empty :description="notFoundDetail || '未找到对应的审查任务'">
-        <el-button type="primary" @click="router.push('/tasks')">
-          ← 返回审查任务中心
-        </el-button>
+        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap">
+          <el-button type="primary" @click="router.push('/tasks')">
+            ← 前往审查任务中心
+          </el-button>
+          <el-button
+            v-if="switchableTasks.length > 0"
+            plain
+            @click="router.replace(`/tasks/${switchableTasks[0].id}`)"
+          >
+            打开最近已完成合同（#{{ switchableTasks[0].id }}）
+          </el-button>
+        </div>
       </el-empty>
     </div>
 
