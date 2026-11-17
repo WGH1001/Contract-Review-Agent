@@ -57,6 +57,13 @@ _SEVERITY_ZH = {
     'low': '低',
 }
 
+# v2.0.36 批注瘦身：等级图标（Word/PDF 批注首行视觉锚点）
+_SEVERITY_ICONS = {
+    'high': '🔴',
+    'medium': '🟠',
+    'low': '🟡',
+}
+
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 _REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -66,14 +73,21 @@ _COMMENTS_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordproc
 
 
 def _format_comment_text(finding, is_global: bool = False) -> str:
-    """按写死的三段式规格格式化批注正文；全局/未命中兜底时前置 '[全篇]' 标记。"""
+    """v2.0.36 批注瘦身：图标 + 短标签 + 逐行短句三段式（读者侧阅读友好，
+    完整论证细节仍在风险明细 CSV 与审查报告中）；全局/未命中兜底时前置 '[全篇]' 标记。"""
     sev_raw = getattr(finding, 'severity', 'low') or 'low'
     sev_zh = _SEVERITY_ZH.get(sev_raw, str(sev_raw))
+    icon = _SEVERITY_ICONS.get(sev_raw, '🟡')
     rule_name = getattr(finding, 'rule_name', '') or ''
     message = getattr(finding, 'message', '') or ''
     suggestion = getattr(finding, 'suggestion', '') or ''
     legal_basis = getattr(finding, 'legal_basis', '') or ''
-    body = f"【{sev_zh}风险 · {rule_name}】{message}\n修改建议：{suggestion}\n依据：{legal_basis}"
+    body = (
+        f"{icon} {sev_zh}风险｜{rule_name}\n"
+        f"▸ 风险：{message}\n"
+        f"▸ 建议：{suggestion}\n"
+        f"▸ 依据：{legal_basis}"
+    )
     if is_global:
         return f"[全篇]{body}"
     return body

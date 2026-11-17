@@ -90,9 +90,10 @@ def test_word_single_run_comment_injection(tmp_path):
         assert comments[0].get(f"{{{_W_NS}}}author") == "测试法务员"
         full_text = "\n".join(t.text or "" for t in comments[0].findall(f".//{{{_W_NS}}}t"))
         assert full_text == (
-            "【高风险 · 违约金比例过高】违约金比例50%超过20%红线\n"
-            "修改建议：建议将违约金下调至20%以内\n"
-            "依据：《民法典》第五百八十五条"
+            "🔴 高风险｜违约金比例过高\n"
+            "▸ 风险：违约金比例50%超过20%红线\n"
+            "▸ 建议：建议将违约金下调至20%以内\n"
+            "▸ 依据：《民法典》第五百八十五条"
         )
 
 
@@ -173,7 +174,8 @@ def test_word_unmatched_and_global_missing_fallback_to_first_paragraph(tmp_path)
         assert len(comments) == 2
         for c in comments:
             text_joined = "\n".join(t.text or "" for t in c.findall(f".//{{{_W_NS}}}t"))
-            assert text_joined.startswith("[全篇]【")
+            assert text_joined.startswith("[全篇]")
+            assert "｜" in text_joined and "▸ 风险：" in text_joined
 
 
 def test_word_ooxml_four_parts_integrity(tmp_path):
@@ -290,9 +292,9 @@ def test_pdf_highlights_and_severity_colors(tmp_path):
 
     info_high = p1_annots[0].info
     assert info_high.get("title") == "AI审查员"
-    assert info_high.get("content").startswith("【高风险 · ")
-    assert "\n修改建议：" in info_high.get("content")
-    assert "\n依据：" in info_high.get("content")
+    assert info_high.get("content").startswith("🔴 高风险｜")
+    assert "\n▸ 建议：" in info_high.get("content")
+    assert "\n▸ 依据：" in info_high.get("content")
     doc.close()
 
 
@@ -319,8 +321,8 @@ def test_pdf_unmatched_and_global_fallback_text_annotation(tmp_path):
     annot = annots[0]
     assert annot.type[1] == "Text"
     content = annot.info.get("content", "")
-    assert content.startswith("[全篇]【高风险 · ")
-    assert "修改建议：补充不可抗力条款" in content
+    assert content.startswith("[全篇]🔴 高风险｜")
+    assert "▸ 建议：补充不可抗力条款" in content
     doc.close()
 
 
@@ -471,8 +473,8 @@ def test_t46_pdf_scanned_redline_highlight_injection(tmp_path):
     assert len(highlight_annots) >= 1, "扫描件必须命中并生成 Highlight 类型批注"
 
     info = highlight_annots[0].info
-    assert "【高风险 · 违约金比例过高】" in info.get("content", "")
-    assert "修改建议：调减至20%以内" in info.get("content", "")
+    assert "🔴 高风险｜违约金比例过高" in info.get("content", "")
+    assert "▸ 建议：调减至20%以内" in info.get("content", "")
     doc_out.close()
 
 

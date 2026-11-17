@@ -23,7 +23,7 @@ rules:
     context: '违约|赔偿'
     threshold: penalty_max_pct
     message: '约定违约金为合同金额的{val}%，超过公司红线{threshold}%'
-    suggestion: '将违约金比例下调至合同总价的20%以内，或改为"以实际损失为基准，最高不超过合同总价的20%"'
+    suggestion: '下调至合同总价20%以内，或改为"以实际损失为基准封顶20%"'
 
   - id: deposit_over_limit
     name: 定金比例过高
@@ -184,7 +184,7 @@ rules:
     legal_basis: 《民法典》第584条：损失赔偿额应当相当于违约所造成的损失
     patterns: ['赔偿.{0,12}不超过', '赔偿总额.{0,8}为限', '以.{0,10}合同总价.{0,8}为限', '责任上限', '间接损失.{0,12}不(承担|负责|赔偿)', '(不承担|不包括).{0,6}间接损失']
     message: '存在赔偿上限/损失范围限制条款，需人工确认对我方是否可接受'
-    suggestion: '若我方为收款方，争取提高赔偿上限或剔除"不含间接损失"表述，使赔偿范围与我方实际损失口径对齐'
+    suggestion: '收款方应争取提高赔偿上限或剔除"不含间接损失"表述'
 
   - id: ai_model_check
     name: AI 模型名称与敏感模型核对
@@ -194,8 +194,8 @@ rules:
     legal_basis: 《生成式人工智能服务管理暂行办法》及公司敏感模型合规红线
     sensitive_patterns: ['GPT', 'ChatGPT', 'OpenAI', 'Claude', 'Gemini', 'Llama', 'Mistral', 'Grok']
     patterns: ['GPT', 'ChatGPT', 'OpenAI', 'Claude', 'Gemini', 'Llama', 'DeepSeek', '文心一言', '通义千问', '讯飞星火', '智谱', 'GLM(?:-[0-9]+|\s+Coding|\s+系列)', 'Qwen']
-    message: '合同中出现 AI 模型名称"{val}"，需核对该模型与我方实际交付/采购范围一致'
-    suggestion: '核对企业模型清单并统一名称；若出现 GPT/OpenAI/Claude/Gemini 等境外敏感模型须评估数据跨境合规风险，必要时替换为获批国产模型'
+    message: '合同中出现 AI 模型"{val}"，需核对与实际交付/采购范围一致'
+    suggestion: '核对企业模型清单统一名称；境外敏感模型须评估数据跨境风险，必要时替换为获批国产模型'
 
   - id: missing_invoice
     name: 缺少发票与结算条款
@@ -225,8 +225,8 @@ rules:
     category: 内容规范
     legal_basis: 软件/MaaS 交付特性与模板混用防范规范
     patterns: ['开箱验收', '共同开箱', '开箱签收', '货物抵达', '运输工具', '装箱单', '到货验收', '货到验收', '现场安装调试', '安装调试终检', '硬件设备交付', '整机交付']
-    message: '当前为软件/SaaS/MaaS 服务场景，但正文中检出硬件物流或实体交付验收表述（"{val}"），疑似误套硬件合同模板'
-    suggestion: '删除实体货物运输、开箱签收及现场安装调试等硬件验收条款，替换为 API/SaaS/Token 账号开通及系统记录对账约定'
+    message: '软件/SaaS 服务场景检出硬件交付验收表述（"{val}"），疑似误套硬件模板'
+    suggestion: '删除硬件验收条款，替换为 API/Token 账号开通与系统对账约定'
 
   - id: payment_direction_risk
     name: 付款前后方向与前置触发条件异常
@@ -234,8 +234,8 @@ rules:
     severity: medium
     category: 付款条件
     legal_basis: 公司现金流与结算风控红线（区分「验收/开票后X日后付」与「签约/服务前预付」）
-    message: '检出{dir_label}约定（{detail}），请结合我方（{our_side}）结算立场核查付款触发顺序与逾期视同条件'
-    suggestion: '若我方为收款方（乙方），避免多重验收/终检/收票串联后延付款并增加"逾期未异议视为验收通过"；若我方为付款方（甲方），避免签约前大额预付且无履约保障'
+    message: '检出{dir_label}约定（{detail}），请按我方（{our_side}）立场核查付款触发条件'
+    suggestion: '收款方：避免多重验收串联延付，增加"逾期未异议视为验收通过"；付款方：避免大额预付无履约保障'
 
   - id: price_arithmetic_mismatch
     name: 价格明细与总价算术不一致
@@ -244,4 +244,4 @@ rules:
     category: 财务结算
     legal_basis: 合同报价表与财务结算一致性核查规范
     message: '检出价格算术/分期比例异常：{detail}'
-    suggestion: '逐行重新核算报价单的单价×数量、行项合计、税价总计及各期付款比例之和（应为100%），消除账面计算差错'
+    suggestion: '逐行核算单价×数量、行项合计、税价总计及各期比例之和（应为100%）'
