@@ -66,7 +66,7 @@ def test_phase_b_render_and_filter():
     at.run()
     assert not at.exception
     captions = '\n'.join(c.value or '' for c in at.caption)
-    assert '显示' in captions and '/ 13 条' in captions
+    assert '显示' in captions and '/ 16 条' in captions
     labels = [e.label for e in at.expander]
     assert any('违约金比例过高' in x for x in labels)
     assert not any('存在未填写空白处' in x for x in labels)
@@ -91,7 +91,7 @@ def test_execute_review_end_to_end(tmp_path, monkeypatch):
     result = at.session_state.get('review_result')
     assert result is not None
     assert at.session_state.get('review_mode') == 'rules'
-    assert len(result.findings) == 13  # 主验收样本 13 处埋点全召回
+    assert len(result.findings) == 16  # 主验收样本 13 处埋点 + 3 项全文级缺失（SLA/发票/数据合规）全召回
     assert at.session_state.get('report_docx')  # Word 报告字节流已缓存
 
     # 换一份 → 清空会话回到首页
@@ -127,13 +127,13 @@ def test_feedback_flow_end_to_end(tmp_path, monkeypatch):
     assert not at.exception
 
     result = at.session_state.get('review_result')
-    assert result is not None and len(result.findings) == 12
+    assert result is not None and len(result.findings) == 15
     sup = at.session_state.get('suppressed_findings') or []
     assert len(sup) == 1
     assert getattr(sup[0], 'suppressed', False) is True
     assert getattr(sup[0], 'feedback_id', None) is not None  # 审查侧修复项：恢复按钮依赖它
     stats = result.stats
-    assert stats['high'] + stats['medium'] + stats['low'] == 12  # 统计与明细一致（Word 同源）
+    assert stats['high'] + stats['medium'] + stats['low'] == 15  # 统计与明细一致（Word 同源）
 
     labels = [e.label for e in at.expander]
     assert any('已忽略' in x for x in labels)
@@ -143,7 +143,7 @@ def test_feedback_flow_end_to_end(tmp_path, monkeypatch):
     _widget(at.button, 'fb_restore_0').click()
     at.run()
     assert not at.exception
-    assert len(at.session_state['review_result'].findings) == 13
+    assert len(at.session_state['review_result'].findings) == 16
     assert not (at.session_state.get('suppressed_findings') or [])
     assert fb.load_feedback() == []
     assert any('违约金比例过高' in e.label for e in at.expander)  # 主列表恢复显示
@@ -160,7 +160,7 @@ def test_build_config_dir_patches_meta():
             cfg = yaml.safe_load(f)
         assert cfg['meta']['penalty_max_pct'] == 33
         assert cfg['meta']['our_city'] == '上海市'
-        assert len(cfg['rules']) == 15  # 规则条目不受影响
+        assert len(cfg['rules']) == 23  # 规则条目不受影响
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -179,7 +179,7 @@ def test_persist_meta_keeps_comments(tmp_path):
     data = yaml.safe_load(txt)
     assert data['meta']['penalty_max_pct'] == 30
     assert data['meta']['our_city'] == '上海市'
-    assert len(data['rules']) == 15
+    assert len(data['rules']) == 23
 
 
 def test_observer_restores_modules():

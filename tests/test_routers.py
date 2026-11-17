@@ -756,3 +756,29 @@ def test_delete_running_pending_422_and_reference_file_kept(api_env):
     assert resp.status_code == 200
     assert resp.json()["removed_files"] == []
     assert outside.exists()
+
+
+def test_delete_task_cleans_qa_sessions_fk(api_env):
+    """⑯b T69：任务关联问答历史（qa_sessions 外键）时删除不再 500——
+    delete_task 先清 qa_sessions 再删任务行；删除后问答历史一并消失。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    SessionLocal = api_env["SessionLocal"]
+    files = [("files", ("含问答历史合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    tid = resp.json()[0]["id"]
+    worker.wait_all(timeout=60)
+    # 造一条挂在该任务下的问答历史（模拟 T44 会话持久化）
+    from backend.models import QaSession
+    with SessionLocal() as session:
+        session.add(QaSession(task_id=tid, tenant_id=api_env["t1_id"], username="tester",
+                              title="测试会话", messages=[{"role": "user", "text": "这条合同有哪些风险？"}]))
+        session.commit()
+        assert session.query(QaSession).filter_by(task_id=tid).count() == 1
+    # 未修复前此处 ForeignKeyViolation 500；修复后 200
+    resp = client.delete(f"/api/tasks/{tid}")
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    with SessionLocal() as session:
+        assert session.query(QaSession).filter_by(task_id=tid).count() == 0

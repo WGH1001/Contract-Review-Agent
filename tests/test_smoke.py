@@ -27,12 +27,13 @@ def test_dataclasses():
 def test_rules_yaml():
     import yaml
     cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / 'config' / 'rules.yaml').read_text(encoding='utf-8'))
-    assert len(cfg['rules']) == 15, f'规则数应为15，实际{len(cfg["rules"])}'
+    assert len(cfg['rules']) == 23, f'规则数应为23，实际{len(cfg["rules"])}'
     ids = [r['id'] for r in cfg['rules']]
     assert len(ids) == len(set(ids)), '规则 id 重复'
     for r in cfg['rules']:
         assert r['type'] in {'numeric_ratio', 'numeric_days', 'rate_wanfen', 'keyword',
-                             'jurisdiction', 'ip_check', 'blank', 'amount_mismatch', 'missing'}, r['id']
+                             'jurisdiction', 'ip_check', 'blank', 'amount_mismatch', 'missing',
+                             'hardware_mismatch', 'payment_direction', 'price_arithmetic'}, r['id']
         assert r['severity'] in {'high', 'medium', 'low'}, r['id']
         assert 'message' in r and 'suggestion' in r, r['id']
 
@@ -61,7 +62,7 @@ def test_scanned_pdf_guard(tmp_path):
 if __name__ == '__main__':
     test_imports(); print('imports OK')
     test_dataclasses(); print('dataclasses OK')
-    test_rules_yaml(); print('rules.yaml OK (15条)')
+    test_rules_yaml(); print('rules.yaml OK (23条)')
     test_models_yaml(); print('models.yaml OK')
     test_scanned_pdf_guard(); print('scanned guard OK')
     print('SMOKE PASS')

@@ -418,6 +418,13 @@ def _run_lightweight_migrations(engine) -> None:
         "ALTER TABLE users ADD COLUMN password_hash VARCHAR(128)",
         # T48：rule_configs 表部门自定义双模红线规则列表（JSON 数组）
         "ALTER TABLE rule_configs ADD COLUMN custom_rules JSON",
+        # T70：review_tasks 表我方立场与业务场景列
+        "ALTER TABLE review_tasks ADD COLUMN our_side VARCHAR(16)",
+        "ALTER TABLE review_tasks ADD COLUMN business_scene VARCHAR(32) DEFAULT 'general'",
+        # T70-A：租户级我方公司名称 + 任务原始立场描述及结构化解析结果
+        "ALTER TABLE rule_configs ADD COLUMN our_company VARCHAR(128)",
+        "ALTER TABLE review_tasks ADD COLUMN stance_input TEXT",
+        "ALTER TABLE review_tasks ADD COLUMN stance_parsed JSON",
     ]
     for stmt in statements:
         try:

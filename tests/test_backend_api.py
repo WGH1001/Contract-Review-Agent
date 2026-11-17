@@ -359,7 +359,7 @@ def test_11_dashboard_stats_with_seeded_data(e2e_env):
 
 
 def test_12_rules_get_and_put_with_specialist_token(e2e_env):
-    """⑪ 规则路由：携带 specialist token 获取 15 条 available_rules 并更新部门阈值。"""
+    """⑪ 规则路由：携带 specialist token 获取 23 条 available_rules 并更新部门阈值。"""
     client = e2e_env["client"]
     spec_token = _login_and_get_token(client, "specialist")
     tenant_id = e2e_env["legal_tenant_id"]
@@ -367,7 +367,7 @@ def test_12_rules_get_and_put_with_specialist_token(e2e_env):
 
     r_get = client.get("/api/rules", params={"tenant_id": tenant_id}, headers=headers)
     assert r_get.status_code == 200
-    assert len(r_get.json()["available_rules"]) == 15
+    assert len(r_get.json()["available_rules"]) == 23
 
     r_put = client.put(
         "/api/rules",

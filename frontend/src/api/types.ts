@@ -17,7 +17,30 @@ export type StepStatus = 'waiting' | 'running' | 'done' | 'skipped' | 'failed'
 export type FindingStatus = 'active' | 'suppressed' | 'confirmed'
 export type SeverityLevel = 'high' | 'medium' | 'low'
 export type TaskMode = 'rules' | 'llm'
+export type BusinessScene = 'general' | 'software_service' | 'hardware_purchase'
+export type OurSideRole = '' | '甲方' | '乙方' | '居间'
+export type ReviewDomain = '合规' | '财务账' | '技术条款' | '销售+客户反馈'
 export type FeedbackAction = 'false_positive' | 'confirmed' | 'reset'
+
+export interface StanceParsedInfo {
+  resolved?: boolean
+  our_party_role?: string
+  company_name?: string
+  role_desc?: string
+  stance_source?: string
+  basis_note?: string
+  confirmed?: boolean
+}
+
+export interface ResolveStanceResponse {
+  resolved: boolean
+  our_party_role: string
+  company_name: string
+  role_desc: string
+  stance_source: string
+  basis_note: string
+  parties: Record<string, string>
+}
 
 export interface UserInfo {
   username: string
@@ -72,6 +95,7 @@ export interface FindingOut {
   rule_name: string
   severity: SeverityLevel
   category?: string | null
+  domain?: ReviewDomain | string | null
   legal_basis?: string | null
   clause_no?: string | null
   quote?: string | null
@@ -87,6 +111,10 @@ export interface TaskOut {
   file_name: string
   file_path: string
   contract_type?: string | null
+  our_side?: string | null
+  business_scene?: BusinessScene | string | null
+  stance_input?: string | null
+  stance_parsed?: StanceParsedInfo | null
   mode: TaskMode
   status: TaskStatus
   current_step?: string | null
@@ -235,6 +263,7 @@ export interface RuleConfigOut {
   payment_max_days: number
   overdue_max_wanfen: number
   our_side?: string | null
+  our_company?: string | null
   our_city?: string | null
   disabled_rule_ids: string[]
   /** T48 / T61 部门自定义红线规则列表（上限 20 条，其中 NL <= 10 条） */

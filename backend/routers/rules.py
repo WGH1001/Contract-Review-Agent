@@ -256,6 +256,7 @@ def create_rules_router(session_factory) -> APIRouter:
             payment_max_days=int(cfg.payment_max_days),
             overdue_max_wanfen=float(cfg.overdue_max_wanfen),
             our_side=cfg.our_side,
+            our_company=getattr(cfg, 'our_company', None),
             our_city=cfg.our_city,
             disabled_rule_ids=disabled_copy,
             custom_rules=custom_copy,
@@ -288,6 +289,7 @@ def create_rules_router(session_factory) -> APIRouter:
                     payment_max_days=default_meta['payment_max_days'],
                     overdue_max_wanfen=default_meta['overdue_max_wanfen'],
                     our_side=default_meta['our_side'],
+                    our_company='',
                     our_city=default_meta['our_city'],
                     disabled_rule_ids=[],
                     custom_rules=[],
@@ -357,6 +359,7 @@ def create_rules_router(session_factory) -> APIRouter:
                     payment_max_days=int(req.payment_max_days),
                     overdue_max_wanfen=float(req.overdue_max_wanfen),
                     our_side=req.our_side,
+                    our_company=(req.our_company or '').strip() or None,
                     our_city=req.our_city,
                     disabled_rule_ids=dedup_disabled,
                     custom_rules=validated_custom if validated_custom is not None else [],
@@ -368,6 +371,8 @@ def create_rules_router(session_factory) -> APIRouter:
                 cfg.payment_max_days = int(req.payment_max_days)
                 cfg.overdue_max_wanfen = float(req.overdue_max_wanfen)
                 cfg.our_side = req.our_side
+                if req.our_company is not None:
+                    cfg.our_company = req.our_company.strip() or None
                 cfg.our_city = req.our_city
                 cfg.disabled_rule_ids = list(dedup_disabled)
                 if validated_custom is not None:
@@ -381,6 +386,7 @@ def create_rules_router(session_factory) -> APIRouter:
                     'payment_max_days': int(req.payment_max_days),
                     'overdue_max_wanfen': float(req.overdue_max_wanfen),
                     'our_side': req.our_side,
+                    'our_company': getattr(cfg, 'our_company', None),
                     'our_city': req.our_city,
                     'disabled_rule_ids': dedup_disabled,
                 },

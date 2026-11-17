@@ -1,10 +1,11 @@
-# 合同红线规则库 v1 —— 15 条
+# 合同红线规则库 v2 —— 23 条（T70 升级：敏感 AI 模型分层、软硬件内容不符、付款前后方向、价格算术核对）
 # type 枚举: numeric_ratio | numeric_days | rate_wanfen | keyword | jurisdiction
 #           | ip_check | blank | amount_mismatch | missing
+#           | hardware_mismatch | payment_direction | price_arithmetic
 # 所有 message 支持 {val} {threshold} {loc} 占位符；threshold 引用 meta 中的键。
 
 meta:
-  version: v1.0
+  version: v1.2
   our_city: 北京市          # 我方所在城市（管辖权规则用）
   our_side: 乙方            # 我方合同主体（知识产权规则用）
   penalty_max_pct: 20       # 违约金上限（%）
@@ -163,3 +164,84 @@ rules:
     keywords: ['保密', '商业秘密', '机密']
     message: '全文未检索到保密义务约定，商业信息泄露时难以主张权利'
     suggestion: '增加保密条款：保密范围、期限（建议存续期及终止后N年）、违约责任'
+
+  - id: missing_sla
+    name: 缺少服务水平（SLA）条款
+    type: missing
+    severity: medium
+    category: 服务水平
+    applies_to: [服务合同, 销售合同]
+    legal_basis: 商务风险提示：SLA 是服务类合同履约考核与计费的依据
+    keywords: ['SLA', '服务水平', '响应时间', '可用性', '故障恢复']
+    message: '全文未检索到 SLA/服务水平约定，服务质量与故障响应将无考核依据'
+    suggestion: '增加服务级别条款：响应时间、故障恢复时限、可用性指标及未达标补偿方式'
+
+  - id: liability_cap_limitation
+    name: 赔偿上限与损失范围限制
+    type: keyword
+    severity: medium
+    category: 违约责任
+    legal_basis: 《民法典》第584条：损失赔偿额应当相当于违约所造成的损失
+    patterns: ['赔偿.{0,12}不超过', '赔偿总额.{0,8}为限', '以.{0,10}合同总价.{0,8}为限', '责任上限', '间接损失.{0,12}不(承担|负责|赔偿)', '(不承担|不包括).{0,6}间接损失']
+    message: '存在赔偿上限/损失范围限制条款，需人工确认对我方是否可接受'
+    suggestion: '若我方为收款方，争取提高赔偿上限或剔除"不含间接损失"表述，使赔偿范围与我方实际损失口径对齐'
+
+  - id: ai_model_check
+    name: AI 模型名称与敏感模型核对
+    type: keyword
+    severity: medium
+    category: 技术条款
+    legal_basis: 《生成式人工智能服务管理暂行办法》及公司敏感模型合规红线
+    sensitive_patterns: ['GPT', 'ChatGPT', 'OpenAI', 'Claude', 'Gemini', 'Llama', 'Mistral', 'Grok']
+    patterns: ['GPT', 'ChatGPT', 'OpenAI', 'Claude', 'Gemini', 'Llama', 'DeepSeek', '文心一言', '通义千问', '讯飞星火', '智谱', 'GLM(?:-[0-9]+|\s+Coding|\s+系列)', 'Qwen']
+    message: '合同中出现 AI 模型名称"{val}"，需核对该模型与我方实际交付/采购范围一致'
+    suggestion: '核对企业模型清单并统一名称；若出现 GPT/OpenAI/Claude/Gemini 等境外敏感模型须评估数据跨境合规风险，必要时替换为获批国产模型'
+
+  - id: missing_invoice
+    name: 缺少发票与结算条款
+    type: missing
+    severity: medium
+    category: 财务结算
+    legal_basis: 《发票管理办法》及企业财务合规要求
+    keywords: ['发票', '税率', '增值税', '结算', '对账']
+    message: '全文未检索到发票开具与结算安排，回款与财务入账将缺乏依据'
+    suggestion: '增加发票与结算条款：发票类型（专票/普票）、税率、开票时间、对账周期与结算方式'
+
+  - id: missing_data_compliance
+    name: 缺少数据安全与个人信息保护条款
+    type: missing
+    severity: medium
+    category: 数据合规
+    applies_to: [服务合同, 采购合同, 销售合同]
+    legal_basis: 《数据安全法》第32条、《个人信息保护法》第17条
+    keywords: ['数据安全', '个人信息保护', '数据出境', '数据合规', '数据处理']
+    message: '全文未检索到数据安全/个人信息保护约定，涉及数据处理时责任边界不清'
+    suggestion: '增加数据处理条款：数据权属、处理范围与目的、安全措施、泄露通知义务及违约责任'
+
+  - id: hardware_clause_in_software
+    name: 软件服务混入硬件交付验收条款（内容不符）
+    type: hardware_mismatch
+    severity: high
+    category: 内容规范
+    legal_basis: 软件/MaaS 交付特性与模板混用防范规范
+    patterns: ['开箱验收', '共同开箱', '开箱签收', '货物抵达', '运输工具', '装箱单', '到货验收', '货到验收', '现场安装调试', '安装调试终检', '硬件设备交付', '整机交付']
+    message: '当前为软件/SaaS/MaaS 服务场景，但正文中检出硬件物流或实体交付验收表述（"{val}"），疑似误套硬件合同模板'
+    suggestion: '删除实体货物运输、开箱签收及现场安装调试等硬件验收条款，替换为 API/SaaS/Token 账号开通及系统记录对账约定'
+
+  - id: payment_direction_risk
+    name: 付款前后方向与前置触发条件异常
+    type: payment_direction
+    severity: medium
+    category: 付款条件
+    legal_basis: 公司现金流与结算风控红线（区分「验收/开票后X日后付」与「签约/服务前预付」）
+    message: '检出{dir_label}约定（{detail}），请结合我方（{our_side}）结算立场核查付款触发顺序与逾期视同条件'
+    suggestion: '若我方为收款方（乙方），避免多重验收/终检/收票串联后延付款并增加"逾期未异议视为验收通过"；若我方为付款方（甲方），避免签约前大额预付且无履约保障'
+
+  - id: price_arithmetic_mismatch
+    name: 价格明细与总价算术不一致
+    type: price_arithmetic
+    severity: high
+    category: 财务结算
+    legal_basis: 合同报价表与财务结算一致性核查规范
+    message: '检出价格算术/分期比例异常：{detail}'
+    suggestion: '逐行重新核算报价单的单价×数量、行项合计、税价总计及各期付款比例之和（应为100%），消除账面计算差错'

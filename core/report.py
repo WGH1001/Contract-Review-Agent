@@ -142,6 +142,11 @@ def build_report(result):
         row.cells[0].width = Cm(4)
         row.cells[1].width = Cm(10)
 
+    stance_note = str(stats.get('stance_note') or '').strip()
+    if stance_note:
+        p_stance = doc.add_paragraph()
+        _set_font(p_stance.add_run(f"本次审查立场：{stance_note}"), 9.5, DARK, bold=True)
+
     doc.add_paragraph()
 
     # 4. 风险统计段

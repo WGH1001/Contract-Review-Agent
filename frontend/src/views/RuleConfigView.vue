@@ -94,6 +94,7 @@ const BENCHMARK_DEFAULTS = {
   payment_max_days: 60,
   overdue_max_wanfen: 5,
   our_side: '乙方',
+  our_company: '',
   our_city: '北京市',
 }
 
@@ -104,6 +105,7 @@ const form = ref<RuleConfigOut>({
   payment_max_days: 60,
   overdue_max_wanfen: 5,
   our_side: '乙方',
+  our_company: '',
   our_city: '北京市',
   disabled_rule_ids: [],
   custom_rules: [],
@@ -155,6 +157,7 @@ function buildSnapshot(cfg: RuleConfigOut): string {
     payment_max_days: Number(cfg.payment_max_days),
     overdue_max_wanfen: Number(cfg.overdue_max_wanfen),
     our_side: (cfg.our_side || '').trim(),
+    our_company: (cfg.our_company || '').trim(),
     our_city: (cfg.our_city || '').trim(),
     disabled_rule_ids: [...(cfg.disabled_rule_ids || [])].sort(),
     custom_rules: (cfg.custom_rules || []).map((r) => ({
@@ -442,6 +445,7 @@ async function fetchRulesConfig(tid: number): Promise<void> {
       payment_max_days: Number(res.config.payment_max_days),
       overdue_max_wanfen: Number(res.config.overdue_max_wanfen),
       our_side: res.config.our_side || '乙方',
+      our_company: res.config.our_company || '',
       our_city: res.config.our_city || '北京市',
       disabled_rule_ids: [...(res.config.disabled_rule_ids || [])],
       custom_rules: (res.config.custom_rules || []).map((r) => ({ ...r })),
@@ -491,6 +495,7 @@ function handleRestoreDefaults(): void {
   form.value.payment_max_days = BENCHMARK_DEFAULTS.payment_max_days
   form.value.overdue_max_wanfen = BENCHMARK_DEFAULTS.overdue_max_wanfen
   form.value.our_side = BENCHMARK_DEFAULTS.our_side
+  form.value.our_company = BENCHMARK_DEFAULTS.our_company
   form.value.our_city = BENCHMARK_DEFAULTS.our_city
   form.value.disabled_rule_ids = []
   ElMessage.info('已恢复为行业参考基准默认值，请点击「保存红线配置」持久化生效')
@@ -507,6 +512,7 @@ async function handleSaveConfig(): Promise<void> {
       payment_max_days: Number(form.value.payment_max_days),
       overdue_max_wanfen: Number(form.value.overdue_max_wanfen),
       our_side: (form.value.our_side || '乙方').trim(),
+      our_company: (form.value.our_company || '').trim(),
       our_city: (form.value.our_city || '北京市').trim(),
       disabled_rule_ids: [...(form.value.disabled_rule_ids || [])],
       custom_rules: (form.value.custom_rules || []).map((r) => ({ ...r })),
@@ -514,6 +520,7 @@ async function handleSaveConfig(): Promise<void> {
     const res = await rulesApi.updateRules(payload)
     form.value = {
       ...res.config,
+      our_company: res.config.our_company || '',
       disabled_rule_ids: [...(res.config.disabled_rule_ids || [])],
       custom_rules: (res.config.custom_rules || []).map((r) => ({ ...r })),
     }
@@ -772,6 +779,7 @@ onMounted(() => {
                 <span>快捷填入：</span>
                 <span class="preset-chip" @click="form.our_side = '乙方'">乙方</span>
                 <span class="preset-chip" @click="form.our_side = '甲方'">甲方</span>
+                <span class="preset-chip" @click="form.our_side = '居间'">居间</span>
                 <span class="preset-chip" @click="form.our_side = '我方为采购方（甲方）'">
                   我方为采购方（甲方）
                 </span>
@@ -779,6 +787,19 @@ onMounted(() => {
                   我方为服务提供方（乙方）
                 </span>
               </div>
+            </div>
+
+            <div class="field-item">
+              <label class="field-label">我方公司名称（T70-A 自动识别立场）</label>
+              <div class="field-desc">
+                可选配置本公司完整名称或核心字号（如：北京并行科技股份有限公司）。发起审查时将与合同首部甲乙双方确定性比对（0 Token），自动定准我方立场。
+              </div>
+              <el-input
+                v-model="form.our_company"
+                placeholder="例如：北京并行科技股份有限公司（留空则按单次立场或部门默认）"
+                :disabled="!authStore.isAdmin"
+                clearable
+              />
             </div>
 
             <div class="field-item">

@@ -486,7 +486,8 @@ def render_phase_b(use_llm: bool):
 def render_phase_a(use_llm: bool):
     """首页：上传 + 开始审查。"""
     st.markdown('### ⚖ 合同风险审查 Agent')
-    st.caption('双引擎：15 条红线规则（确定性 · 零 token · 可复现）+ 大模型语义审查'
+    _n_rules = len(load_rules().get('rules', []))
+    st.caption(f'双引擎：{_n_rules} 条红线规则（确定性 · 零 token · 可复现）+ 大模型语义审查'
                '（GLM · quote 逐字溯源防幻觉）· 内部试用')
 
     up = st.file_uploader('上传合同文件（Word / PDF / TXT）', type=UPLOAD_TYPES, key='uploader')
@@ -549,7 +550,8 @@ def render_sidebar() -> bool:
         st.divider()
         n_rules = len(load_rules().get('rules', []))
         key_ok = '✓' if os.environ.get('ZHIPU_API_KEY') else '✗ 未配置'
-        st.caption(f"规则库 v1.0 · {n_rules} 条红线")
+        _meta_ver = load_rules().get('meta', {}).get('version', '')
+        st.caption(f"规则库 {_meta_ver} · {n_rules} 条红线")
         st.caption(f"模型环境：demo=智谱开放平台（Key {key_ok}）")
         st.caption('商用形态：私有化 GLM——改 config/models.yaml 即切换，合同数据不出内网。')
     return mode == MODE_LLM

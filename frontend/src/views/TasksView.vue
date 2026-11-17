@@ -5,9 +5,17 @@ import { UploadFilled } from '@element-plus/icons-vue'
 import type { UploadFile, UploadFiles } from 'element-plus'
 
 import { tasksApi } from '@/api'
-import type { TaskMode, TaskOut, TaskStatus } from '@/api/types'
+import type {
+  BusinessScene,
+  OurSideRole,
+  ResolveStanceResponse,
+  TaskMode,
+  TaskOut,
+  TaskStatus,
+} from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { BUSINESS_SCENE_OPTIONS, formatBusinessSceneLabel } from '@/utils/domainClassifier'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -58,6 +66,12 @@ const displayedTasks = computed<TaskOut[]>(() => {
 // 新建审查弹窗状态
 const createDialogVisible = ref<boolean>(false)
 const uploadMode = ref<TaskMode>('rules')
+const uploadOurSide = ref<OurSideRole>('')
+const uploadStanceInput = ref<string>('')
+const resolvingStance = ref<boolean>(false)
+const stanceResolution = ref<ResolveStanceResponse | null>(null)
+const stanceConfirmed = ref<boolean>(false)
+const uploadBusinessScene = ref<BusinessScene>('general')
 const selectedFiles = ref<UploadFile[]>([])
 const submitting = ref<boolean>(false)
 
@@ -266,15 +280,79 @@ function handleFileChange(uploadFile: UploadFile, uploadFiles: UploadFiles): voi
     }
   }
   selectedFiles.value = [...uploadFiles]
+  stanceResolution.value = null
+  stanceConfirmed.value = false
 }
 
 function handleFileRemove(_uploadFile: UploadFile, uploadFiles: UploadFiles): void {
   selectedFiles.value = [...uploadFiles]
+  stanceResolution.value = null
+  stanceConfirmed.value = false
+}
+
+function resetStanceResolution(): void {
+  stanceResolution.value = null
+  stanceConfirmed.value = false
+}
+
+async function handleResolveStance(): Promise<void> {
+  const desc = uploadStanceInput.value.trim()
+  if (!desc && selectedFiles.value.length === 0) {
+    ElMessage.warning('请先上传合同文件或输入我方立场描述')
+    return
+  }
+  resolvingStance.value = true
+  stanceConfirmed.value = false
+  try {
+    const fd = new FormData()
+    const firstRaw = selectedFiles.value[0]?.raw
+    if (firstRaw) {
+      fd.append('file', firstRaw, selectedFiles.value[0].name)
+    }
+    fd.append('stance_input', desc)
+    fd.append('tenant_id', String(authStore.tenantId))
+    const res = await tasksApi.resolveStance(fd)
+    stanceResolution.value = res
+    if (!res.resolved) {
+      ElMessage.info(res.basis_note || '未能从合同首部与描述中唯一识别立场，请直接在上方手选')
+    }
+  } catch {
+    stanceResolution.value = {
+      resolved: false,
+      our_party_role: '',
+      company_name: '',
+      role_desc: '',
+      stance_source: 'fallback',
+      basis_note: '立场识别暂不可用，请直接手动选择我方立场',
+      parties: {},
+    }
+  } finally {
+    resolvingStance.value = false
+  }
+}
+
+function confirmStanceResolution(): void {
+  const res = stanceResolution.value
+  if (!res || !res.resolved || !res.our_party_role) return
+  if (res.our_party_role === '甲方' || res.our_party_role === '乙方' || res.our_party_role === '居间') {
+    uploadOurSide.value = res.our_party_role
+  }
+  stanceConfirmed.value = true
+}
+
+function dismissStanceResolution(): void {
+  stanceConfirmed.value = false
+  stanceResolution.value = null
 }
 
 function openCreateDialog(): void {
   selectedFiles.value = []
   uploadMode.value = 'rules'
+  uploadOurSide.value = ''
+  uploadStanceInput.value = ''
+  stanceResolution.value = null
+  stanceConfirmed.value = false
+  uploadBusinessScene.value = 'general'
   createDialogVisible.value = true
 }
 
@@ -292,6 +370,25 @@ async function submitNewTasks(): Promise<void> {
   }
   formData.append('mode', uploadMode.value)
   formData.append('tenant_id', String(authStore.tenantId))
+  formData.append('our_side', uploadOurSide.value)
+  formData.append('business_scene', uploadBusinessScene.value)
+  if (uploadStanceInput.value.trim()) {
+    formData.append('stance_input', uploadStanceInput.value.trim())
+  }
+  if (stanceConfirmed.value && stanceResolution.value?.resolved) {
+    formData.append(
+      'stance_parsed',
+      JSON.stringify({
+        resolved: true,
+        our_party_role: uploadOurSide.value || stanceResolution.value.our_party_role,
+        company_name: stanceResolution.value.company_name,
+        role_desc: stanceResolution.value.role_desc,
+        stance_source: stanceResolution.value.stance_source,
+        basis_note: stanceResolution.value.basis_note,
+        confirmed: true,
+      }),
+    )
+  }
 
   submitting.value = true
   try {
@@ -448,11 +545,19 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="模式" width="120">
+        <el-table-column label="模式 / 立场" min-width="145">
           <template #default="{ row }">
-            <span class="mode-tag" :class="row.mode">
-              {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则' }}
-            </span>
+            <div class="mode-stance-cell">
+              <span class="mode-tag" :class="row.mode">
+                {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则' }}
+              </span>
+              <span v-if="row.our_side || (row.business_scene && row.business_scene !== 'general')" class="stance-sub-tag">
+                {{ row.our_side ? `我方${row.our_side}` : '默认立场' }}
+                <template v-if="row.business_scene && row.business_scene !== 'general'">
+                  · {{ formatBusinessSceneLabel(row.business_scene) }}
+                </template>
+              </span>
+            </div>
           </template>
         </el-table-column>
 
@@ -598,6 +703,99 @@ onUnmounted(() => {
               <b>规则 + AI 深度语义审查</b> — 含跨条款关联推理与原文逐字溯源（约数十秒）
             </el-radio>
           </el-radio-group>
+        </div>
+
+        <div class="field-block">
+          <div class="field-label">3. 选择我方审查立场与业务场景（用于精准判别风险方向与防错配）</div>
+          <div class="stance-scene-box">
+            <div class="ss-row">
+              <span class="ss-lbl">快捷立场：</span>
+              <el-radio-group v-model="uploadOurSide" size="small">
+                <el-radio-button value="">沿用部门/自动匹配</el-radio-button>
+                <el-radio-button value="乙方">我是乙方（服务/供货方）</el-radio-button>
+                <el-radio-button value="甲方">我是甲方（采购/使用方）</el-radio-button>
+                <el-radio-button value="居间">我是居间方</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div class="ss-row ss-desc-row">
+              <span class="ss-lbl">口语描述：</span>
+              <el-input
+                v-model="uploadStanceInput"
+                size="small"
+                clearable
+                placeholder="可选：如「我是MaaS平台方，卖算力和Token的」或「我司是北京并行科技」"
+                style="flex: 1"
+                @input="resetStanceResolution"
+              />
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :loading="resolvingStance"
+                @click="handleResolveStance"
+              >
+                识别并回显
+              </el-button>
+            </div>
+            <div
+              v-if="stanceResolution"
+              class="stance-echo-banner"
+              :class="{
+                confirmed: stanceConfirmed,
+                unresolved: !stanceResolution.resolved,
+              }"
+            >
+              <template v-if="stanceResolution.resolved">
+                <div class="echo-main">
+                  <span v-if="stanceConfirmed" class="echo-badge ok">已确认</span>
+                  <span v-else class="echo-badge pending">待确认</span>
+                  <span class="echo-text">
+                    已识别：我方={{ stanceResolution.our_party_role }}
+                    <template v-if="stanceResolution.company_name">
+                      · {{ stanceResolution.company_name }}
+                    </template>
+                    <template v-if="stanceResolution.role_desc">
+                      （{{ stanceResolution.role_desc }}）
+                    </template>
+                  </span>
+                  <span class="echo-basis">依据：{{ stanceResolution.basis_note }}</span>
+                </div>
+                <div class="echo-actions">
+                  <el-button
+                    v-if="!stanceConfirmed"
+                    size="small"
+                    type="success"
+                    @click="confirmStanceResolution"
+                  >
+                    确认采用
+                  </el-button>
+                  <el-button size="small" @click="dismissStanceResolution">
+                    {{ stanceConfirmed ? '修改 / 重选' : '回退手选' }}
+                  </el-button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="echo-main">
+                  <span class="echo-badge warn">未唯一识别</span>
+                  <span class="echo-text">{{ stanceResolution.basis_note }}</span>
+                </div>
+              </template>
+            </div>
+            <div class="ss-row">
+              <span class="ss-lbl">合同场景：</span>
+              <el-select v-model="uploadBusinessScene" size="small" style="flex: 1; max-width: 340px">
+                <el-option
+                  v-for="opt in BUSINESS_SCENE_OPTIONS"
+                  :key="opt.value"
+                  :value="opt.value"
+                  :label="opt.label"
+                />
+              </el-select>
+            </div>
+            <div class="ss-hint">
+              {{ BUSINESS_SCENE_OPTIONS.find((o) => o.value === uploadBusinessScene)?.hint }}
+            </div>
+          </div>
         </div>
 
         <div class="tenant-notice">
@@ -900,5 +1098,122 @@ onUnmounted(() => {
   padding: 9px 12px;
   border-radius: 8px;
   font-size: 12px;
+}
+
+.mode-stance-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+}
+
+.stance-sub-tag {
+  font-size: 11px;
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+.stance-scene-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.ss-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ss-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  white-space: nowrap;
+}
+
+.ss-hint {
+  font-size: 11.5px;
+  color: var(--mut);
+  line-height: 1.4;
+}
+
+.ss-desc-row {
+  align-items: center;
+}
+
+.stance-echo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  font-size: 12px;
+}
+
+.stance-echo-banner.confirmed {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.stance-echo-banner.unresolved {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.echo-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.echo-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.echo-badge.pending {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.echo-badge.ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.echo-badge.warn {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.echo-text {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.echo-basis {
+  color: var(--mut);
+  font-size: 11px;
+}
+
+.echo-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 </style>

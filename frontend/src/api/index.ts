@@ -13,6 +13,7 @@ import type {
   MeResponse,
   QARequest,
   QAResponseOut,
+  ResolveStanceResponse,
   RuleConfigOut,
   RulesResponse,
   StatuteBatchImportRequest,
@@ -93,6 +94,11 @@ export const tasksApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
+  resolveStance(formData: FormData): Promise<ResolveStanceResponse> {
+    return post<ResolveStanceResponse>('/tasks/resolve-stance', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
   feedback(taskId: number, findingId: number, action: FeedbackAction): Promise<FindingOut> {
     return findingsApi.feedback(taskId, findingId, action)
   },
@@ -127,9 +133,14 @@ export const reportsApi = {
       throw new Error(detail)
     }
   },
-  async downloadDocx(taskId: number, fallbackFileName = '合同.docx'): Promise<string> {
+  async downloadDocx(
+    taskId: number,
+    fallbackFileName = '合同.docx',
+    filters?: { domain?: string },
+  ): Promise<string> {
     try {
       const response = await http.get<Blob>(`/reports/${taskId}/docx`, {
+        params: filters?.domain ? { domain: filters.domain } : undefined,
         responseType: 'blob',
       })
       const cd = response.headers['content-disposition'] as string | undefined
@@ -141,9 +152,19 @@ export const reportsApi = {
       throw new Error(detail)
     }
   },
-  async downloadCsv(taskId: number, fallbackFileName = '合同.csv'): Promise<string> {
+  async downloadCsv(
+    taskId: number,
+    fallbackFileName = '合同.csv',
+    filters?: { domain?: string; severity?: string; status?: string; include_stance?: boolean },
+  ): Promise<string> {
     try {
+      const params: Record<string, string | boolean> = {}
+      if (filters?.domain) params.domain = filters.domain
+      if (filters?.severity) params.severity = filters.severity
+      if (filters?.status) params.status = filters.status
+      if (filters?.include_stance) params.include_stance = true
       const response = await http.get<Blob>(`/reports/${taskId}/csv`, {
+        params: Object.keys(params).length ? params : undefined,
         responseType: 'blob',
       })
       const cd = response.headers['content-disposition'] as string | undefined
@@ -315,6 +336,16 @@ export const knowledgeApi = {
   ): Promise<{ status: string; message: string; deleted_type?: string }> {
     return del<{ status: string; message: string; deleted_type?: string }>(
       `/knowledge/templates/${encodeURIComponent(templateKey)}`,
+    )
+  },
+  /** T68 自定义标准模板改名（内置模板受保护，同名冲突 409） */
+  renameTemplate(
+    templateKey: string,
+    newType: string,
+  ): Promise<{ status: string; message: string; old_type: string; new_type: string; filename: string }> {
+    return put<{ status: string; message: string; old_type: string; new_type: string; filename: string }>(
+      `/knowledge/templates/${encodeURIComponent(templateKey)}/rename`,
+      { new_type: newType },
     )
   },
 }

@@ -21,7 +21,7 @@ SAMPLE_GT = ROOT / 'data' / 'ground_truth' / '测试服务合同-标注.json'
 def test_run_review_v1_default_args_backward_compatible():
     """① run_review 纯规则模式不传任何新参数：行为与 V1.0 完全一致，13 处埋点全命中。"""
     result = run_review(str(SAMPLE_DOCX))
-    assert len(result.findings) == 13
+    assert len(result.findings) == 16
     assert result.stats['tenant_id'] == 'default'
     assert 'stripped_head_chars' not in result.stats
     assert 'stripped_tail_chars' not in result.stats
@@ -41,7 +41,7 @@ def test_on_step_callback_event_sequence_rules_mode():
         events.append((step_name, status, detail, elapsed))
 
     res = run_review(str(SAMPLE_DOCX), on_step=recorder)
-    assert len(res.findings) == 13
+    assert len(res.findings) == 16
 
     step_status_pairs = [(e[0], e[1]) for e in events]
     expected_pairs = [
@@ -63,7 +63,7 @@ def test_on_step_callback_exception_never_breaks_review():
         raise RuntimeError(f"故意在回调 {step_name}/{status} 中抛出的异常")
 
     res = run_review(str(SAMPLE_DOCX), on_step=crashing_callback)
-    assert len(res.findings) == 13
+    assert len(res.findings) == 16
     assert res.stats['high'] > 0
 
 
@@ -250,4 +250,4 @@ def test_run_review_does_not_call_apply_feedback_internally(tmp_path, monkeypatc
     monkeypatch.setattr(fb_mod, "DB_PATH", temp_db)
 
     res = run_review(str(SAMPLE_DOCX))
-    assert len(res.findings) == 13
+    assert len(res.findings) == 16

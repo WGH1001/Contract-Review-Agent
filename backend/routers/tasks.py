@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import tempfile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -25,13 +26,16 @@ from sqlalchemy import or_
 from backend import worker as worker_mod
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
-from backend.models import ReviewFinding, ReviewTask, RuleConfig, Tenant, User
+from backend.models import QaSession, ReviewFinding, ReviewTask, RuleConfig, Tenant, User
 from backend.pathing import resolve_task_file_path
 from backend.schemas import (
+    BUSINESS_SCENES,
     FINDING_STATUSES,
+    STANCE_CHOICES,
     TASK_MODES,
     TASK_STATUSES,
     FindingOut,
+    ResolveStanceResponse,
     TaskDetailResponse,
     TaskListResponse,
     TaskOut,
@@ -39,7 +43,10 @@ from backend.schemas import (
 )
 from backend import cache as cache_mod
 from backend.worker import TaskWorker
+from core.domain_classifier import classify_finding_domain
 from core.feedback import add_feedback as fb_add_feedback
+from core.parser import parse_document
+from core.stance_resolver import VALID_ROLES, resolve_stance
 
 # 上传文件保存目录（项目根推导，禁 cwd；.gitignore 已忽略）
 _UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / 'data' / 'uploads'
@@ -66,6 +73,42 @@ def _save_upload_file(upload: UploadFile, upload_dir: Path) -> tuple[str, Path]:
     return raw_name, candidate
 
 
+def _normalize_role_token(raw: Optional[str]) -> str:
+    """将立场描述或租户配置（如'我方为采购方（甲方）'）归一化为标准角色词（甲方/乙方/居间）。"""
+    s = (raw or '').strip()
+    if not s:
+        return ''
+    if s in VALID_ROLES:
+        return s
+    if '居间' in s:
+        return '居间'
+    if '甲方' in s or '采购方' in s or '买方' in s or '委托方' in s or '需方' in s:
+        return '甲方'
+    if '乙方' in s or '服务方' in s or '卖方' in s or '平台方' in s or '供方' in s or '受托方' in s:
+        return '乙方'
+    return ''
+
+
+def _build_meta_overrides(rule_cfg: Optional[RuleConfig]) -> Optional[dict]:
+    """从部门级 RuleConfig 提取注入审查内核的阈值、城市与立场覆盖字典。"""
+    if rule_cfg is None:
+        return None
+    overrides: dict = {
+        'penalty_max_pct': float(rule_cfg.penalty_max_pct),
+        'deposit_max_pct': float(rule_cfg.deposit_max_pct),
+        'payment_max_days': int(rule_cfg.payment_max_days),
+        'overdue_max_wanfen': float(rule_cfg.overdue_max_wanfen),
+    }
+    if rule_cfg.our_side and str(rule_cfg.our_side).strip():
+        raw_side = str(rule_cfg.our_side).strip()
+        overrides['our_side'] = _normalize_role_token(raw_side) or raw_side
+    if getattr(rule_cfg, 'our_company', None) and str(rule_cfg.our_company).strip():
+        overrides['our_company'] = str(rule_cfg.our_company).strip()
+    if rule_cfg.our_city and str(rule_cfg.our_city).strip():
+        overrides['our_city'] = str(rule_cfg.our_city).strip()
+    return overrides
+
+
 def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
     """构建任务路由（依赖注入版）。session_factory 为 T19 SessionLocal 工厂，
     worker 为 TaskWorker 实例（单例或测试独立实例）。"""
@@ -84,6 +127,10 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             file_name=task.file_name,
             file_path=task.file_path,
             contract_type=task.contract_type,
+            our_side=getattr(task, 'our_side', None),
+            business_scene=getattr(task, 'business_scene', None) or 'general',
+            stance_input=getattr(task, 'stance_input', None),
+            stance_parsed=getattr(task, 'stance_parsed', None),
             mode=task.mode or 'rules',
             status=task.status or 'pending',
             current_step=task.current_step,
@@ -109,6 +156,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             rule_name=f.rule_name,
             severity=f.severity,
             category=f.category,
+            domain=classify_finding_domain(f.rule_id, f.category, f.rule_name, f.message),
             legal_basis=f.legal_basis,
             clause_no=f.clause_no,
             quote=f.quote,
@@ -118,10 +166,79 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             status=f.status or 'active',
         )
 
+    @router.post('/resolve-stance', response_model=ResolveStanceResponse)
+    def resolve_task_stance(
+        file: Optional[UploadFile] = File(None),
+        header_text: str = Form(''),
+        stance_input: str = Form(''),
+        tenant_id: Optional[int] = Form(None),
+    ):
+        """T70-A 两段式我方立场解析：0-Token 公司名/明确角色匹配优先，未命中调 Flash LLM，失败静默兜底绝不阻塞发起。"""
+        contract_text = (header_text or '').strip()
+        tmp_path: Optional[Path] = None
+        if not contract_text and file is not None:
+            try:
+                suffix = Path(file.filename or 'contract.docx').suffix or '.docx'
+                raw_bytes = file.file.read()
+                if raw_bytes:
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
+                        tf.write(raw_bytes)
+                        tmp_path = Path(tf.name)
+                    doc = parse_document(str(tmp_path))
+                    contract_text = (getattr(doc, 'text', '') or '')[:3000]
+            except Exception:
+                contract_text = ''
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+
+        tenant_our_company = ''
+        tenant_our_side = ''
+        if tenant_id is not None:
+            session = session_factory()
+            try:
+                cfg = session.query(RuleConfig).filter_by(tenant_id=int(tenant_id)).first()
+                if cfg is not None:
+                    tenant_our_company = (getattr(cfg, 'our_company', None) or '').strip()
+                    tenant_our_side = _normalize_role_token(cfg.our_side)
+            except Exception:
+                pass
+            finally:
+                session.close()
+
+        try:
+            res = resolve_stance(
+                contract_text=contract_text,
+                stance_input=stance_input,
+                tenant_our_company=tenant_our_company,
+                tenant_our_side=tenant_our_side,
+            )
+            return ResolveStanceResponse(**{
+                k: res.get(k) for k in ResolveStanceResponse.model_fields
+                if k in res
+            })
+        except Exception:
+            return ResolveStanceResponse(
+                resolved=False,
+                our_party_role='',
+                company_name='',
+                role_desc='',
+                stance_source='fallback',
+                basis_note='立场自动识别暂不可用，请手动选择我方立场',
+                parties={},
+            )
+
     @router.post('', response_model=list[TaskOut])
     def create_tasks(files: list[UploadFile] = File(...),
                      mode: str = Form('rules'),
                      tenant_id: int = Form(...),
+                     our_side: str = Form(''),
+                     business_scene: str = Form('general'),
+                     stance_input: str = Form(''),
+                     stance_parsed: str = Form(''),
                      current_user: Optional[dict] = Depends(get_optional_user)):
         """单份/批量上传：把每个文件保存到 data/uploads/（保留扩展名，
         重名加时间戳/序号后缀），逐个建 ReviewTask 行（status='pending'），
@@ -136,6 +253,45 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 status_code=422,
                 detail=f"非法的审查模式 mode={mode!r}，仅支持 {TASK_MODES}",
             )
+        clean_side = (our_side or '').strip()
+        if clean_side not in STANCE_CHOICES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的我方立场 our_side={our_side!r}，仅支持 {STANCE_CHOICES}",
+            )
+        clean_scene = (business_scene or 'general').strip() or 'general'
+        if clean_scene not in BUSINESS_SCENES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"非法的业务场景 business_scene={business_scene!r}，仅支持 {BUSINESS_SCENES}",
+            )
+        clean_stance_input = (stance_input or '').strip()[:500] or None
+        parsed_stance_dict: Optional[dict] = None
+        raw_sp = (stance_parsed or '').strip()
+        if raw_sp:
+            try:
+                sp_obj = json.loads(raw_sp)
+            except Exception as e:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"非法的 stance_parsed JSON 格式：{e}",
+                ) from e
+            if not isinstance(sp_obj, dict):
+                raise HTTPException(
+                    status_code=422,
+                    detail="stance_parsed 必须是 JSON 对象",
+                )
+            norm_sp_role = _normalize_role_token(sp_obj.get('our_party_role'))
+            if norm_sp_role:
+                parsed_stance_dict = {
+                    'resolved': bool(sp_obj.get('resolved', True)),
+                    'our_party_role': norm_sp_role,
+                    'company_name': str(sp_obj.get('company_name') or '').strip()[:128],
+                    'role_desc': str(sp_obj.get('role_desc') or '').strip()[:64],
+                    'stance_source': str(sp_obj.get('stance_source') or 'user_desc_llm').strip()[:64],
+                    'basis_note': str(sp_obj.get('basis_note') or '').strip()[:128],
+                    'confirmed': bool(sp_obj.get('confirmed', True)),
+                }
         if not files:
             raise HTTPException(status_code=422, detail="上传文件列表不能为空")
 
@@ -169,6 +325,21 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 if (rule_cfg is not None and rule_cfg.custom_rules)
                 else None
             )
+            meta_overrides = _build_meta_overrides(rule_cfg)
+            tenant_our_company = (
+                str(getattr(rule_cfg, 'our_company', '') or '').strip()
+                if rule_cfg is not None else ''
+            )
+            tenant_our_side = (
+                _normalize_role_token(getattr(rule_cfg, 'our_side', None))
+                if rule_cfg is not None else ''
+            )
+            effective_our_side = (
+                clean_side
+                or (parsed_stance_dict['our_party_role'] if parsed_stance_dict else '')
+                or tenant_our_side
+                or '乙方'
+            )
 
             created_tasks: list[ReviewTask] = []
             for up_file in files:
@@ -177,6 +348,10 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     title=orig_name,
                     file_name=orig_name,
                     file_path=saved_path.as_posix(),
+                    our_side=effective_our_side,
+                    business_scene=clean_scene,
+                    stance_input=clean_stance_input,
+                    stance_parsed=parsed_stance_dict,
                     mode=mode,
                     status='pending',
                     tenant_id=tenant.id,
@@ -185,6 +360,34 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 session.add(task_row)
                 session.flush()
                 created_tasks.append(task_row)
+
+            # T70-A：若未手选立场且未传已确认解析结果，但部门配了「我方公司名称」，自动做 0-Token 首部公司名匹配
+            if not clean_side and parsed_stance_dict is None and tenant_our_company and created_tasks:
+                try:
+                    doc = parse_document(str(created_tasks[0].file_path))
+                    auto_res = resolve_stance(
+                        contract_text=(getattr(doc, 'text', '') or '')[:3000],
+                        stance_input='',
+                        tenant_our_company=tenant_our_company,
+                        tenant_our_side=tenant_our_side,
+                    )
+                    auto_role = _normalize_role_token(auto_res.get('our_party_role'))
+                    if auto_res.get('resolved') and auto_role in VALID_ROLES:
+                        effective_our_side = auto_role
+                        parsed_stance_dict = {
+                            'resolved': True,
+                            'our_party_role': effective_our_side,
+                            'company_name': str(auto_res.get('company_name') or '')[:128],
+                            'role_desc': str(auto_res.get('role_desc') or '')[:64],
+                            'stance_source': str(auto_res.get('stance_source') or 'company_match'),
+                            'basis_note': str(auto_res.get('basis_note') or '租户我方公司名与合同首部匹配（0 Token）'),
+                            'confirmed': True,
+                        }
+                        for row in created_tasks:
+                            row.our_side = effective_our_side
+                            row.stance_parsed = parsed_stance_dict
+                except Exception:
+                    pass
 
             session.commit()
             out_list = [_task_to_out(t) for t in created_tasks]
@@ -209,6 +412,10 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 tenant_code=tenant_code,
                 disabled_rule_ids=disabled_rule_ids,
                 custom_rules=custom_rules,
+                our_side=effective_our_side,
+                business_scene=clean_scene,
+                meta_overrides=meta_overrides,
+                stance_context=parsed_stance_dict,
             )
 
         cache_mod.invalidate_dashboard()
@@ -542,6 +749,8 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             )
             # 入队参数在 session 关闭前捕获（commit 后对象属性仍可读，
             # 但显式捕获更稳，不依赖 expire_on_commit 配置）
+            raw_sp = getattr(task, 'stance_parsed', None)
+            stance_ctx = raw_sp if isinstance(raw_sp, dict) and raw_sp else None
             enqueue = {
                 'task_id': task.id,
                 'file_path': task.file_path,
@@ -550,6 +759,10 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 'tenant_code': tenant_code,
                 'disabled_rule_ids': disabled_rule_ids,
                 'custom_rules': custom_rules,
+                'our_side': getattr(task, 'our_side', None),
+                'business_scene': getattr(task, 'business_scene', None) or 'general',
+                'meta_overrides': _build_meta_overrides(rule_cfg),
+                'stance_context': stance_ctx,
             }
             out = _task_to_out(task)
             session.commit()
@@ -591,6 +804,9 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     detail=f"任务仍在 {task.status}，暂不能删除；请等待终态后再操作",
                 )
             file_path = task.file_path
+            # T69：先清理问答历史等从表引用（qa_sessions.task_id 外键指向本任务，
+            # 不清会在 PostgreSQL 下触发 ForeignKeyViolation 使删除整体失败）
+            session.query(QaSession).filter_by(task_id=task_id).delete()
             session.delete(task)
             session.commit()
         except HTTPException:

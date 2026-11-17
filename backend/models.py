@@ -59,6 +59,10 @@ class ReviewTask(Base):
     file_name = Column(String(256), nullable=False)
     file_path = Column(String(512), nullable=False)
     contract_type = Column(String(64), nullable=True)        # LLM_EXTRACT 识别结果，纯规则模式可空
+    our_side = Column(String(16), nullable=True)             # T70 我方审查立场（'甲方'|'乙方'|'居间'，空沿用部门默认）
+    business_scene = Column(String(32), nullable=True, default='general')  # T70 业务场景（'general'|'software_service'|'hardware_purchase'）
+    stance_input = Column(Text, nullable=True)               # T70-A 用户原始立场描述文本
+    stance_parsed = Column(JSON, nullable=True)              # T70-A 立场解析结构化结果（our_party_role/company_name/role_desc/stance_source/basis_note）
     mode = Column(String(8), nullable=False, default='rules')            # 'rules' | 'llm'
     status = Column(String(16), nullable=False, default='pending')       # 'pending'|'running'|'confirming'|'done'|'failed'
     current_step = Column(String(32), nullable=True)         # 'PREPROCESS'|'PARSE'|...|'REPORT'（SSE 协议 §4.6）
@@ -116,6 +120,7 @@ class RuleConfig(Base):
     payment_max_days = Column(Integer, nullable=False, default=60)       # 账期上限 天
     overdue_max_wanfen = Column(Float, nullable=False, default=5.0)      # 逾期日利率上限 万分之
     our_side = Column(String(128), nullable=True)                        # 我方主体（rules.yaml meta）
+    our_company = Column(String(128), nullable=True)                     # T70-A 租户级我方公司名称（0-Token 精确匹配首部）
     our_city = Column(String(64), nullable=True)                         # 我方城市
     disabled_rule_ids = Column(JSON, nullable=False, default=list)       # 15 条规则独立开关（禁用清单）
     # T48 零代码双模自定义红线规则列表（JSON 数组，每租户 <=20 条，其中 NL 规则 <=10 条）

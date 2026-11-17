@@ -248,3 +248,91 @@ def test_05_template_upload_and_delete_rbac_403_and_audit_log(t49_env):
             .all()
         )
         assert len(logs) >= 1
+
+def test_06_rename_custom_template_success_and_guards(t49_env):
+    """⑥ T68 模板改名：自定义模板改名成功（文件重命名+动态列表更新）；内置改名 422；改为内置类型 422；同名冲突 409；非管理员 403；不存在 404。"""
+    client = t49_env["client"]
+    spec_headers = t49_env["spec_headers"]
+    admin_headers = t49_env["admin_headers"]
+
+    md_bytes = "# 标准外包服务合同\n# 第一条 服务内容\n乙方提供数据标注外包服务。\n".encode("utf-8")
+
+    # 上传两个自定义模板
+    for t in ("劳务外包", "数据服务"):
+        r_up = client.post(
+            "/api/knowledge/templates/upload",
+            data={"type": t},
+            files=[("file", (f"{t}范本.md", md_bytes, "text/markdown"))],
+            headers=admin_headers,
+        )
+        assert r_up.status_code == 200
+
+    # 1) 内置模板改名 -> 422
+    r_builtin = client.put(
+        "/api/knowledge/templates/采购/rename", json={"new_type": "外包"}, headers=admin_headers
+    )
+    assert r_builtin.status_code == 422
+
+    # 2) 改为内置类型 -> 422
+    r_to_builtin = client.put(
+        "/api/knowledge/templates/劳务外包/rename", json={"new_type": "NDA"}, headers=admin_headers
+    )
+    assert r_to_builtin.status_code == 422
+
+    # 3) 同名冲突 -> 409
+    r_conflict = client.put(
+        "/api/knowledge/templates/劳务外包/rename", json={"new_type": "数据服务"}, headers=admin_headers
+    )
+    assert r_conflict.status_code == 409
+
+    # 4) 非管理员 -> 403
+    assert (
+        client.put(
+            "/api/knowledge/templates/劳务外包/rename", json={"new_type": "外包服务"}, headers=spec_headers
+        ).status_code
+        == 403
+    )
+
+    # 5) 不存在的模板 -> 404
+    assert (
+        client.put(
+            "/api/knowledge/templates/不存在类型/rename", json={"new_type": "外包服务"}, headers=admin_headers
+        ).status_code
+        == 404
+    )
+
+    # 6) 正常改名：劳务外包 -> 外包服务
+    r_ok = client.put(
+        "/api/knowledge/templates/劳务外包/rename", json={"new_type": "外包服务"}, headers=admin_headers
+    )
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["status"] == "ok"
+    assert body["old_type"] == "劳务外包"
+    assert body["new_type"] == "外包服务"
+    assert body["filename"] == "标准外包服务合同.md"
+
+    # 动态列表：旧类型消失、新类型出现；详情可按新类型读取
+    items = client.get("/api/knowledge/templates", headers=admin_headers).json()["items"]
+    keys = [t["type"] for t in items]
+    assert "劳务外包" not in keys
+    assert "外包服务" in keys
+    r_detail = client.get("/api/knowledge/templates/外包服务", headers=admin_headers)
+    assert r_detail.status_code == 200
+    assert "第一条" in r_detail.json()["content"]
+
+    # 7) 改名为当前同名 -> 422
+    r_same = client.put(
+        "/api/knowledge/templates/外包服务/rename", json={"new_type": "外包服务"}, headers=admin_headers
+    )
+    assert r_same.status_code == 422
+
+    # 8) 审计留痕
+    SessionLocal = t49_env["SessionLocal"]
+    with SessionLocal() as session:
+        logs = (
+            session.query(AuditLog)
+            .filter_by(action="knowledge_update", target="template:劳务外包")
+            .all()
+        )
+        assert any("rename" in (l.detail or "") for l in logs)

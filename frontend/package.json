@@ -1,6 +1,6 @@
 {
   "name": "contract-review-agent-frontend",
-  "version": "2.0.31",
+  "version": "2.0.35",
   "private": true,
   "type": "module",
   "scripts": {

@@ -140,6 +140,11 @@ class TemplateUpdateRequest(BaseModel):
     content: str = Field(min_length=1)
 
 
+class TemplateRenameRequest(BaseModel):
+    """T68 自定义模板改名请求体。"""
+    new_type: str = Field(min_length=1, max_length=32)
+
+
 def _now_timestamp() -> str:
     """统一生成法条元数据时间戳（字符串字典序可直接排序）。"""
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1662,6 +1667,65 @@ def create_knowledge_router(session_factory) -> APIRouter:
             'status': 'ok',
             'message': f'自定义模板《{fname[:-3]}》已备份并成功删除',
             'deleted_type': norm_key,
+        }
+
+    @router.put('/templates/{template_key}/rename')
+    def rename_template(
+        template_key: str,
+        req: TemplateRenameRequest,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """T68 自定义标准模板改名（管理员守卫；内置模板受保护；同名冲突 409）。"""
+        auth_mod.require_admin(user_payload)
+        _ensure_knowledge_dirs()
+        old_key, old_fname, old_path = _validate_and_resolve_template_target(template_key)
+
+        if old_key in TEMPLATE_MAPPING:
+            raise HTTPException(
+                status_code=422,
+                detail=f"系统内置标准模板（{old_key}）受保护不可改名",
+            )
+        if not old_path.is_file():
+            raise HTTPException(status_code=404, detail=f"未找到要改名的自定义模板：{old_key}")
+
+        new_key, new_fname, new_path = _validate_and_resolve_template_target(req.new_type)
+        if new_key in TEMPLATE_MAPPING:
+            raise HTTPException(
+                status_code=422,
+                detail=f"不能改名为内置模板类型（{new_key}），会与系统内置模板冲突",
+            )
+        if new_key == old_key:
+            raise HTTPException(status_code=422, detail='新类型名与当前类型相同，无需修改')
+        if new_path.exists():
+            raise HTTPException(
+                status_code=409,
+                detail=f"已存在同名模板《{new_fname.replace('.md', '')}》（类型：{new_key}），请先删除它或换一个名称",
+            )
+
+        try:
+            old_path.rename(new_path)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"模板改名失败：{e}") from e
+
+        auth_mod.record_audit(
+            session_factory,
+            user_name=user_payload.get('sub', 'admin'),
+            role=user_payload.get('role', 'admin'),
+            tenant_id=user_payload.get('tenant_id'),
+            action='knowledge_update',
+            target=f"template:{old_key}",
+            detail=json.dumps(
+                {'operation': 'rename', 'old_type': old_key, 'new_type': new_key, 'filename': new_fname},
+                ensure_ascii=False,
+            ),
+        )
+
+        return {
+            'status': 'ok',
+            'message': f'自定义模板类型已由「{old_key}」改名为「{new_key}」',
+            'old_type': old_key,
+            'new_type': new_key,
+            'filename': new_fname,
         }
 
     return router

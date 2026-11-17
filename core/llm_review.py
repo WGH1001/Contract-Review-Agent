@@ -64,6 +64,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from core.domain_classifier import classify_finding_domain
 from core.interfaces import Finding
 from core.quote_verifier import verify_quote
 
@@ -73,20 +74,32 @@ PROMPT_EXTRACT = '''你是合同信息抽取助手。阅读合同文本，输出
 [{"甲方":"...","乙方":"...","标的":"...","合同类型":"..."}]
 某个字段无法确定时填空字符串。合同类型从：服务合同/采购合同/销售合同/保密协议/租赁合同/其他 中选择。'''
 
-PROMPT_SEMANTIC = '''你是资深法务审查员。下方的全局信息描述了合同双方与标的；之后是按条款号标注的合同条款文本。
-请识别"规则库无法覆盖的语义风险"，重点：
-1. 表述变形的陷阱（如"无论何种情况均不得要求返还"、"视为甲方认可"类暗埋条款）；
-2. 权利义务明显不对等的安排；
-3. 模糊表述可能引发的争议点（标准缺失、时限不明、单方解释权）。
+PROMPT_SEMANTIC = '''你是资深法务审查员。下方的全局信息描述了合同双方、我方立场（甲方或乙方）、业务场景与标的；之后是按条款号标注的合同条款文本。
+请以【全局信息】中的「我方立场」（如未指明则默认为乙方）为核心判断立场，识别"规则库无法覆盖的实质性语义风险"，严格遵守以下四项纪律：
+1. 立场优先（禁止站错边）：
+   - 保护我方权益、赋予我方主动管理权的条款（例如我方为乙方平台方时的逾期解约救济、预付不计息、平台既有IP归属、超规格防滥用限流、合理通知期下的调价权等）不得误报为对我方不利的高危风险；若仅需销售/商务侧微调沟通，至多报 low 或不报。
+   - 若我方为乙方服务方，重点抓：我方违约赔偿责任无限放大或失衡、网络安全/黑客攻击过度免责带来的法定安全义务隐患、条款内部自相矛盾（如声明非特许经营却收加盟费）、计费/对账/产品下线替换规则模糊引发客户争议、错把硬件开箱验收条款混入软件/SaaS服务、不利于我方的后置超长付款节点；
+   - 若我方为甲方采购/使用方，重点抓：无通知期的单方调价、沉默视为同意陷阱、SLA与救济完全缺失、预付后不可退无违约兜底、赔偿不对等、核心开发成果归属对方等；
+2. 行业惯例与缓冲上下文加权（先找缓解再定性，禁止截断式放大）：
+   - 定性前必须通读同段及相邻条款：若存在“尽最大努力保障”、“至少提前30日书面通知”、“原预付有效期内仍按原价执行”、“合理对账异议期”等有效缓冲安排，应如实降级为 low 或不报，不得忽略缓冲句直接定性“实质免除核心义务”；
+   - 云服务/MaaS/SaaS 常规范式（官网公告、Token按系统记录对账但给异议期、既有平台IP归提供方）按行业合理性评估，避免无差别报警；
+3. 表述变形陷阱与标准/权责不对等（含隐性兜底、解释权失控、软硬件条款错贴）；
+4. 立场化修改建议与四维归类：
+   - suggestion 必须站在「我方立场」给出具体可执行措辞（保护我方利益或平衡合规）；
+   - 每条输出增设 "domain" 字段，必须从 "合规"、"财务账"、"技术条款"、"销售+客户反馈" 中严格四选一：
+     · 合规：数据合规/个保/保密/管辖争议/特许经营矛盾/主体资质/不可抗力；
+     · 财务账：定价/调价/预付后付账期/发票税率/违约金/对账结算/退费/计量计费；
+     · 技术条款：SLA/可用性/AI模型/API与Token计量/网络安全免责/软硬件交付错配/IP归属；
+     · 销售+客户反馈：单方解除/退订/续约/下线/品牌宣传提及/代理政策/赔偿上限/暂停冻结与客户申辩。
 
 输出要求：
-1. 只输出 JSON 数组，没有风险输出 []，不要任何解释；
+1. 只输出 JSON 数组，没有实质风险输出 []，不要任何解释；
 2. quote 字段必须是原文的【逐字连续摘录】（50 字以内），系统会做逐字校验，改写或编造的内容将被自动丢弃；
-3. 每条给出 severity（high/medium/low）、message（风险说明，一句话）、suggestion（具体修改建议）、legal_basis（法条依据，经验判断可写"经验判断"）；
+3. 每条给出 severity（high/medium/low）、domain（合规/财务账/技术条款/销售+客户反馈）、message（风险说明，一句话）、suggestion（站在我方立场的具体修改或确认建议）、legal_basis（法条依据，经验判断可写"经验判断"）；
 4. 保守输出：只报你有把握的，宁缺毋滥；每批最多 5 条。
 
 输出格式：
-[{"clause_no":"第五条","severity":"high","quote":"...","message":"...","suggestion":"...","legal_basis":"..."}]'''
+[{"clause_no":"第五条","severity":"high","domain":"财务账","quote":"...","message":"...","suggestion":"...","legal_basis":"..."}]'''
 
 # T48 模式 B 自然语言自定义规则单次最多注入条数上限
 _MAX_NL_CUSTOM_RULES = 10
@@ -333,12 +346,18 @@ def _to_finding(item: dict, text: str, nl_meta_map: dict = None):
         )
 
     rule_id = raw_type if raw_type.startswith('llm_') else 'llm_' + raw_type
+    resolved_domain = classify_finding_domain(
+        rule_id=rule_id,
+        category=str(item.get('domain') or item.get('category') or ''),
+        rule_name='AI 语义风险',
+        message=str(message or ''),
+    )
 
     return Finding(
         rule_id=rule_id,
         rule_name='AI 语义风险',
         severity=severity,
-        category='语义审查',
+        category=resolved_domain,
         legal_basis=item.get('legal_basis', ''),
         clause_no=str(item.get('clause_no', '')),
         quote=quote,

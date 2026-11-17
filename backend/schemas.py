@@ -18,6 +18,9 @@ CURRENT_STEPS = ('PREPROCESS', 'PARSE', 'SPLIT', 'LLM_EXTRACT',
 STEP_STATUSES = ('waiting', 'running', 'done', 'skipped', 'failed')
 FINDING_STATUSES = ('active', 'suppressed', 'confirmed')
 TASK_MODES = ('rules', 'llm')
+BUSINESS_SCENES = ('general', 'software_service', 'hardware_purchase')
+STANCE_CHOICES = ('', '甲方', '乙方', '居间')
+REVIEW_DOMAINS = ('合规', '财务账', '技术条款', '销售+客户反馈')
 
 
 class TaskProgressMessage(BaseModel):
@@ -51,6 +54,7 @@ class FindingOut(BaseModel):
     rule_name: str
     severity: str                           # 'high'|'medium'|'low'
     category: Optional[str] = None
+    domain: Optional[str] = None            # T70 四大业务筛选维度：'合规'|'财务账'|'技术条款'|'销售+客户反馈'
     legal_basis: Optional[str] = None
     clause_no: Optional[str] = None
     quote: Optional[str] = None
@@ -67,6 +71,10 @@ class TaskOut(BaseModel):
     file_name: str
     file_path: str
     contract_type: Optional[str] = None
+    our_side: Optional[str] = None
+    business_scene: Optional[str] = 'general'
+    stance_input: Optional[str] = None
+    stance_parsed: Optional[dict] = None
     mode: str = 'rules'
     status: str = 'pending'
     current_step: Optional[str] = None
@@ -135,6 +143,17 @@ class CustomRuleItem(BaseModel):
 
 
 # ── T22 契约模型（规则配置 / 法务问答 / 审计基础）────────────────────
+class ResolveStanceResponse(BaseModel):
+    """T70-A POST /api/tasks/resolve-stance 响应体（回显供用户确认/修改，绝不静默生效）。"""
+    resolved: bool = False
+    our_party_role: str = ''
+    company_name: str = ''
+    role_desc: str = ''
+    stance_source: str = 'fallback'
+    basis_note: str = ''
+    parties: dict = Field(default_factory=dict)
+
+
 class RuleConfigOut(BaseModel):
     """部门级红线配置（GET/PUT /api/rules 响应体核心）。"""
     tenant_id: int
@@ -143,6 +162,7 @@ class RuleConfigOut(BaseModel):
     payment_max_days: int
     overdue_max_wanfen: float
     our_side: Optional[str] = None
+    our_company: Optional[str] = None
     our_city: Optional[str] = None
     disabled_rule_ids: list[str] = []
     custom_rules: list[CustomRuleItem] = []
@@ -157,6 +177,7 @@ class RuleConfigUpdateRequest(BaseModel):
     payment_max_days: int = Field(gt=0)
     overdue_max_wanfen: float = Field(gt=0)
     our_side: Optional[str] = None
+    our_company: Optional[str] = None
     our_city: Optional[str] = None
     disabled_rule_ids: list[str] = []
     custom_rules: Optional[list[CustomRuleItem]] = None

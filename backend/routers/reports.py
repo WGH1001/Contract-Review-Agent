@@ -27,6 +27,7 @@ from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask
 from backend.pathing import resolve_task_file_path
+from core.domain_classifier import REVIEW_DOMAINS, classify_finding_domain, normalize_domain
 from core.interfaces import Finding, ReviewResult
 from core.redline import inject_pdf_highlights, inject_word_comments
 from core.report import report_bytes
@@ -65,6 +66,34 @@ def _make_content_disposition(filename: str) -> str:
 def create_reports_router(session_factory) -> APIRouter:
     """构建报告导出路由（依赖注入版）。"""
     router = APIRouter(prefix='/api/reports', tags=['reports'])
+
+    def _format_stance_note(task: ReviewTask) -> str:
+        """T70-A 格式化本次审查立场与识别依据说明，供 Word 报告与 CSV 注释输出。"""
+        side = (getattr(task, 'our_side', None) or '').strip()
+        sp = getattr(task, 'stance_parsed', None)
+        if not side and not (isinstance(sp, dict) and sp):
+            return ''
+        if isinstance(sp, dict) and sp:
+            eff_side = (sp.get('our_party_role') or side or '').strip()
+            comp = (sp.get('company_name') or '').strip()
+            rdesc = (sp.get('role_desc') or '').strip()
+            basis = (sp.get('basis_note') or '').strip()
+            if not basis:
+                src = (sp.get('stance_source') or '').strip()
+                basis_map = {
+                    'user_desc_llm': '用户描述+LLM识别',
+                    'user_desc_deterministic': '用户描述与合同首部精确匹配',
+                    'company_match': '租户我方公司名与合同首部匹配',
+                    'manual': '手动选择',
+                }
+                basis = basis_map.get(src, '用户确认')
+            head = f"我方={eff_side}" if eff_side else '未指定'
+            if comp:
+                head = f"{head} · {comp}"
+            if rdesc:
+                head = f"{head}（{rdesc}）"
+            return f"{head}（依据：{basis}）"
+        return f"我方={side}（依据：手动选择/部门默认）"
 
     def _rebuild_review_result(task: ReviewTask, finding_rows: list) -> ReviewResult:
         """从 DB 行重建 ReviewResult（报告/批注引擎的唯一入口）：
@@ -122,12 +151,63 @@ def create_reports_router(session_factory) -> APIRouter:
             'cost': float(task.cost or 0.0),
             'elapsed_sec': float(task.elapsed_sec or 0.0),
         }
+        stance_note = _format_stance_note(task)
+        if stance_note:
+            stats['stance_note'] = stance_note
         return ReviewResult(
             findings=rebuilt_findings,
             clauses=[],
             stats=stats,
             trace=[],
         )
+
+    def _filter_finding_rows(
+        finding_rows: list,
+        domain: Optional[str] = None,
+        severity: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list:
+        """T70 按四大业务维度（支持逗号多选）/严重级/状态筛选 ReviewFinding 行。"""
+        selected_domains: set[str] = set()
+        if domain is not None and domain.strip():
+            for token in domain.split(','):
+                tok = token.strip()
+                if not tok:
+                    continue
+                norm = normalize_domain(tok)
+                if not norm:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"非法的业务筛选维度 domain={tok!r}，可选值为 {REVIEW_DOMAINS}",
+                    )
+                selected_domains.add(norm)
+
+        selected_sevs: set[str] = set()
+        if severity is not None and severity.strip():
+            for token in severity.split(','):
+                tok = token.strip().lower()
+                if tok:
+                    selected_sevs.add(tok)
+
+        selected_statuses: set[str] = set()
+        if status is not None and status.strip():
+            for token in status.split(','):
+                tok = token.strip().lower()
+                if tok:
+                    selected_statuses.add(tok)
+
+        out = []
+        for r in finding_rows:
+            if selected_domains:
+                f_dom = classify_finding_domain(r.rule_id, r.category, r.rule_name, r.message)
+                if f_dom not in selected_domains:
+                    continue
+            if selected_sevs and (r.severity or '').lower() not in selected_sevs:
+                continue
+            if selected_statuses and (r.status or 'active').lower() not in selected_statuses:
+                continue
+            out.append(r)
+        return out
 
     def _load_task_or_404(session, task_id: int) -> ReviewTask:
         """加载任务行，不存在抛 404（人话 detail）。"""
@@ -140,12 +220,12 @@ def create_reports_router(session_factory) -> APIRouter:
         return task
 
     @router.get('/{task_id}/docx')
-    def export_report_docx(task_id: int):
+    def export_report_docx(task_id: int, domain: Optional[str] = None):
         """独立审查报告 Word：report_bytes(result) → StreamingResponse。"""
         session = session_factory()
         try:
             task = _load_task_or_404(session, task_id)
-            finding_rows = list(task.findings or [])
+            finding_rows = _filter_finding_rows(list(task.findings or []), domain=domain)
             result = _rebuild_review_result(task, finding_rows)
             raw_file_name = task.file_name or '合同'
         finally:
@@ -162,12 +242,12 @@ def create_reports_router(session_factory) -> APIRouter:
         )
 
     @router.get('/{task_id}/redline')
-    def export_redline(task_id: int):
+    def export_redline(task_id: int, domain: Optional[str] = None):
         """原合同批注副本（Redline）。"""
         session = session_factory()
         try:
             task = _load_task_or_404(session, task_id)
-            finding_rows = list(task.findings or [])
+            finding_rows = _filter_finding_rows(list(task.findings or []), domain=domain)
             result = _rebuild_review_result(task, finding_rows)
             raw_file_path = task.file_path or ''
             raw_file_name = task.file_name or Path(raw_file_path).name or 'contract.docx'
@@ -219,12 +299,26 @@ def create_reports_router(session_factory) -> APIRouter:
         )
 
     @router.get('/{task_id}/csv')
-    def export_findings_csv(task_id: int):
-        """风险明细 CSV（Excel 友好，utf-8-sig 带 BOM）。"""
+    def export_findings_csv(
+        task_id: int,
+        domain: Optional[str] = None,
+        severity: Optional[str] = None,
+        status: Optional[str] = None,
+        include_domain: bool = False,
+        include_stance: bool = False,
+    ):
+        """风险明细 CSV（Excel 友好，utf-8-sig 带 BOM；支持按四大业务维度筛选导出）。"""
         session = session_factory()
         try:
             task = _load_task_or_404(session, task_id)
-            finding_rows = list(task.findings or [])
+            stance_note = _format_stance_note(task)
+            has_stance_parsed = bool(isinstance(getattr(task, 'stance_parsed', None), dict) and getattr(task, 'stance_parsed', None))
+            finding_rows = _filter_finding_rows(
+                list(task.findings or []),
+                domain=domain,
+                severity=severity,
+                status=status,
+            )
             raw_file_name = task.file_name or '合同'
             sorted_rows = sorted(
                 finding_rows,
@@ -234,35 +328,64 @@ def create_reports_router(session_factory) -> APIRouter:
                     r.id or 0,
                 ),
             )
-            csv_records = [
-                (
-                    idx,
-                    r.severity or 'low',
-                    r.clause_no or '',
-                    r.rule_id or '',
-                    r.rule_name or '',
-                    r.message or '',
-                    r.suggestion or '',
-                    r.legal_basis or '',
-                    r.status or 'active',
-                )
-                for idx, r in enumerate(sorted_rows, start=1)
-            ]
+            with_domain_col = bool(include_domain or (domain and domain.strip()))
+            if with_domain_col:
+                csv_records = [
+                    (
+                        idx,
+                        r.severity or 'low',
+                        r.clause_no or '',
+                        classify_finding_domain(r.rule_id, r.category, r.rule_name, r.message),
+                        r.rule_id or '',
+                        r.rule_name or '',
+                        r.message or '',
+                        r.suggestion or '',
+                        r.legal_basis or '',
+                        r.status or 'active',
+                    )
+                    for idx, r in enumerate(sorted_rows, start=1)
+                ]
+            else:
+                csv_records = [
+                    (
+                        idx,
+                        r.severity or 'low',
+                        r.clause_no or '',
+                        r.rule_id or '',
+                        r.rule_name or '',
+                        r.message or '',
+                        r.suggestion or '',
+                        r.legal_basis or '',
+                        r.status or 'active',
+                    )
+                    for idx, r in enumerate(sorted_rows, start=1)
+                ]
         finally:
             session.close()
 
         text_buf = io.StringIO()
         writer = csv.writer(text_buf, lineterminator='\r\n')
-        writer.writerow([
-            '序号', '等级', '条款', '规则ID', '规则名称',
-            '风险点', '修改建议', '法律依据', '状态',
-        ])
+        if with_domain_col:
+            writer.writerow([
+                '序号', '等级', '条款', '业务维度', '规则ID', '规则名称',
+                '风险点', '修改建议', '法律依据', '状态',
+            ])
+        else:
+            writer.writerow([
+                '序号', '等级', '条款', '规则ID', '规则名称',
+                '风险点', '修改建议', '法律依据', '状态',
+            ])
         for row in csv_records:
             writer.writerow(row)
+        if (has_stance_parsed or include_stance) and stance_note:
+            col_count = 10 if with_domain_col else 9
+            note_row = ['审查立场', f'本次审查立场：{stance_note}'] + [''] * (col_count - 2)
+            writer.writerow(note_row)
 
         csv_bytes = text_buf.getvalue().encode('utf-8-sig')
         stem = Path(raw_file_name).stem or raw_file_name
-        download_name = f"风险明细_{stem}.csv"
+        dom_suffix = f"_{'_'.join(d.strip() for d in domain.split(',') if d.strip())}" if (domain and domain.strip()) else ''
+        download_name = f"风险明细_{stem}{dom_suffix}.csv"
 
         return StreamingResponse(
             io.BytesIO(csv_bytes),

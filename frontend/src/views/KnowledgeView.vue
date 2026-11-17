@@ -239,12 +239,12 @@ const templateUpdatedAt = ref<string | null>(null)
 const templateContent = ref<string>('')
 const templateOrigSnapshot = ref<string>('')
 
-// T52 上传新模板弹窗状态
+// T52/T68 上传新模板弹窗状态（支持多文件批量上传）
 const uploadTplDialogVisible = ref<boolean>(false)
 const uploadingTemplate = ref<boolean>(false)
 const uploadTplType = ref<string>('')
-const uploadSelectedFile = ref<File | null>(null)
-const uploadResultStats = ref<TemplateUploadResponse | null>(null)
+const uploadSelectedFiles = ref<File[]>([])
+const uploadResultList = ref<TemplateUploadResponse[]>([])
 
 const isTemplateDirty = computed<boolean>(() => {
   return templateContent.value !== templateOrigSnapshot.value
@@ -834,56 +834,102 @@ async function handleSaveTemplate(): Promise<void> {
 
 function openUploadTemplateDialog(): void {
   uploadTplType.value = ''
-  uploadSelectedFile.value = null
-  uploadResultStats.value = null
+  uploadSelectedFiles.value = []
+  uploadResultList.value = []
   uploadTplDialogVisible.value = true
 }
 
-function handleUploadFileSelect(uploadFile: { raw?: File; name?: string }): void {
-  if (uploadFile && uploadFile.raw) {
-    uploadSelectedFile.value = uploadFile.raw
-    if (!uploadTplType.value.trim() && uploadFile.name) {
-      const stem = uploadFile.name.replace(/\.[^.]+$/, '').trim()
-      const cleaned = stem
-        .replace(/^标准/, '')
-        .replace(/(?:合同|协议|范本|模板)+$/, '')
-        .trim()
-      if (cleaned && cleaned.length <= 16) {
-        uploadTplType.value = cleaned
-      }
+/** 从文件名推断模板业务类型：剥「标准」前缀与结尾的 合同/协议/范本/模板，并清洗为合法类型字符 */
+function deriveTemplateTypeFromName(name: string): string {
+  const stem = name.replace(/\.[^.]+$/, '').trim()
+  const cleaned = stem
+    .replace(/^标准/, '')
+    .replace(/(?:合同|协议|范本|模板)+$/, '')
+    .replace(/[^\u4e00-\u9fa5A-Za-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .trim()
+  if (!cleaned || /^-+$/.test(cleaned)) return ''
+  return cleaned.slice(0, 32)
+}
+
+function handleUploadFileSelect(
+  uploadFile: { raw?: File; name?: string },
+  fileList?: Array<{ raw?: File; name?: string }>,
+): void {
+  if (fileList) {
+    uploadSelectedFiles.value = fileList.map((f) => f.raw).filter((f): f is File => !!f)
+  } else if (uploadFile.raw) {
+    uploadSelectedFiles.value = [...uploadSelectedFiles.value, uploadFile.raw]
+  }
+  // 仅单文件时自动回填类型名（多文件逐份按文件名推断）
+  if (!uploadTplType.value.trim() && uploadSelectedFiles.value.length === 1 && uploadFile.name) {
+    const derived = deriveTemplateTypeFromName(uploadFile.name)
+    if (derived) {
+      uploadTplType.value = derived
     }
   }
 }
 
-function handleUploadFileRemove(): void {
-  uploadSelectedFile.value = null
+function handleUploadFileRemove(
+  _uploadFile: { raw?: File; name?: string },
+  fileList?: Array<{ raw?: File; name?: string }>,
+): void {
+  if (fileList) {
+    uploadSelectedFiles.value = fileList.map((f) => f.raw).filter((f): f is File => !!f)
+  }
 }
 
 async function handleConfirmUploadTemplate(): Promise<void> {
   if (uploadingTemplate.value) return
-  const rawType = uploadTplType.value.trim()
-  if (!rawType) {
+  const manualType = uploadTplType.value.trim()
+  if (uploadSelectedFiles.value.length === 0) {
+    ElMessage.warning('请选择要上传的合同范本文件（.docx / .pdf / .md / .txt，可按住 Ctrl 多选）')
+    return
+  }
+  if (uploadSelectedFiles.value.length === 1 && !manualType) {
     ElMessage.warning('请输入合同模板类型名称（如：租赁、技术开发、劳务外包）')
     return
   }
-  if (!uploadSelectedFile.value) {
-    ElMessage.warning('请选择要上传的合同范本文件（.docx / .pdf / .md / .txt）')
-    return
-  }
-
-  const fd = new FormData()
-  fd.append('type', rawType)
-  fd.append('file', uploadSelectedFile.value)
 
   uploadingTemplate.value = true
+  uploadResultList.value = []
+  const errors: string[] = []
+  let lastOkType = ''
   try {
-    const res = await knowledgeApi.uploadTemplate(fd)
-    uploadResultStats.value = res
-    ElMessage.success(res.message || `模板「${res.type}」上传解析成功`)
-    await fetchTemplatesListAndDetail(res.type)
-  } catch (err: unknown) {
-    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
-    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '上传并解析模板失败')
+    for (const f of uploadSelectedFiles.value) {
+      // 单文件优先用用户输入的类型；多文件逐份从文件名推断（推断失败回退用户输入）
+      const rawType =
+        uploadSelectedFiles.value.length === 1 && manualType
+          ? manualType
+          : deriveTemplateTypeFromName(f.name) || manualType
+      if (!rawType) {
+        errors.push(`${f.name}：未能从文件名推断模板类型，请单独上传并在类型框手动填写`)
+        continue
+      }
+      const fd = new FormData()
+      fd.append('type', rawType)
+      fd.append('file', f)
+      try {
+        const res = await knowledgeApi.uploadTemplate(fd)
+        uploadResultList.value.push(res)
+        lastOkType = res.type
+      } catch (err: unknown) {
+        const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+        errors.push(`${f.name}：${axiosErr?.response?.data?.detail || axiosErr?.message || '上传并解析模板失败'}`)
+      }
+    }
+    if (uploadResultList.value.length > 0) {
+      ElMessage.success(
+        `成功上传 ${uploadResultList.value.length} 份模板${errors.length ? `，另有 ${errors.length} 份失败` : ''}`,
+      )
+      await fetchTemplatesListAndDetail(lastOkType)
+    }
+    if (errors.length && uploadResultList.value.length === 0) {
+      ElMessage.error(errors[0])
+    } else if (errors.length) {
+      ElMessage.warning(errors.join('；'))
+    }
   } finally {
     uploadingTemplate.value = false
   }
@@ -914,6 +960,34 @@ async function handleDeleteCustomTemplate(tpl: TemplateMetaItem): Promise<void> 
     if (axiosErr?.response?.data?.detail || axiosErr?.message) {
       ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '删除自定义模板失败')
     }
+  }
+}
+
+async function handleRenameCustomTemplate(tpl: TemplateMetaItem): Promise<void> {
+  if (tpl.is_builtin) {
+    ElMessage.warning('系统内置标准模板受保护不可改名')
+    return
+  }
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '将修改模板的业务类型名称（审查时按该类型自动匹配标准模板），模板文件将同步重命名。',
+      `重命名模板「${tpl.name}」`,
+      {
+        confirmButtonText: '确认改名',
+        cancelButtonText: '取消',
+        inputValue: tpl.type,
+        inputPattern: /^[\u4e00-\u9fa5A-Za-z0-9-]{1,32}$/,
+        inputErrorMessage: '仅限中英文/数字/连字符，长度 1-32 字符',
+      },
+    )
+    if (!value || value.trim() === tpl.type) return
+    const res = await knowledgeApi.renameTemplate(tpl.type, value.trim())
+    ElMessage.success(res.message || '模板改名成功')
+    await fetchTemplatesListAndDetail(res.new_type)
+  } catch (err: unknown) {
+    if (err === 'cancel' || err === 'close') return
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(axiosErr?.response?.data?.detail || axiosErr?.message || '模板改名失败')
   }
 }
 
@@ -1199,6 +1273,13 @@ onMounted(() => {
               </el-button>
               <el-button
                 v-if="currentTemplateMeta && !currentTemplateMeta.is_builtin"
+                plain
+                @click="handleRenameCustomTemplate(currentTemplateMeta)"
+              >
+                重命名当前模板
+              </el-button>
+              <el-button
+                v-if="currentTemplateMeta && !currentTemplateMeta.is_builtin"
                 type="danger"
                 plain
                 @click="handleDeleteCustomTemplate(currentTemplateMeta)"
@@ -1236,6 +1317,16 @@ onMounted(() => {
               </span>
               <span class="tpl-chip-name">{{ tpl.name }}</span>
               <code class="tpl-chip-type">{{ tpl.type }}</code>
+              <el-button
+                v-if="!tpl.is_builtin"
+                size="small"
+                link
+                type="primary"
+                class="tpl-chip-del"
+                @click.stop="handleRenameCustomTemplate(tpl)"
+              >
+                改名
+              </el-button>
               <el-button
                 v-if="!tpl.is_builtin"
                 size="small"
@@ -1898,35 +1989,37 @@ onMounted(() => {
               drag
               action="#"
               :auto-upload="false"
-              :limit="1"
+              multiple
               accept=".docx,.pdf,.md,.txt"
               :on-change="handleUploadFileSelect"
               :on-remove="handleUploadFileRemove"
             >
               <div class="upload-drop-inner">
                 <div class="upload-main-txt">
-                  将合同范本拖到此处，或 <b>点击选择文件</b>
+                  将合同范本拖到此处，或 <b>点击选择文件</b>（可多选批量上传）
                 </div>
                 <div class="upload-sub-txt">
-                  支持 .docx / .pdf / .md / .txt（≤5MB · PDF/扫描件解析可能较慢）
+                  支持 .docx / .pdf / .md / .txt（≤5MB · PDF/扫描件解析可能较慢）· 多文件时按文件名自动推断类型
                 </div>
               </div>
             </el-upload>
           </div>
 
-          <!-- 上传解析成功统计反馈区 -->
-          <div v-if="uploadResultStats" class="upload-stats-box">
-            <div class="stats-hd">
-              <b>解析入库成功：</b><code>{{ uploadResultStats.filename }}</code>
-              （共切分 <b>{{ uploadResultStats.clause_count }}</b> 条款 ·
-              <b>{{ uploadResultStats.char_count }}</b> 字）
-            </div>
-            <div
-              v-for="(prev, pIdx) in uploadResultStats.preview_clauses"
-              :key="pIdx"
-              class="stats-prev-line"
-            >
-              {{ pIdx + 1 }}. {{ prev }}
+          <!-- 上传解析成功统计反馈区（批量时逐份展示） -->
+          <div v-if="uploadResultList.length" class="upload-stats-box">
+            <div v-for="(st, sIdx) in uploadResultList" :key="sIdx" class="upload-stats-item">
+              <div class="stats-hd">
+                <b>解析入库成功：</b><code>{{ st.filename }}</code>
+                （共切分 <b>{{ st.clause_count }}</b> 条款 ·
+                <b>{{ st.char_count }}</b> 字）
+              </div>
+              <div
+                v-for="(prev, pIdx) in st.preview_clauses"
+                :key="pIdx"
+                class="stats-prev-line"
+              >
+                {{ pIdx + 1 }}. {{ prev }}
+              </div>
             </div>
           </div>
         </div>

@@ -457,8 +457,8 @@ def test_qa_ask_error_matrix_404_422_400_503(t22_env, monkeypatch):
 
 
 # ---------------------------------------------------------------- 部门级红线配置路由测试
-def test_rules_get_self_healing_and_15_available_rules(t22_env):
-    """⑨ GET /api/rules：首次访问无 RuleConfig 行时自动按 rules.yaml meta 建行自愈；available_rules 恰 15 条；不存在租户 404。"""
+def test_rules_get_self_healing_and_23_available_rules(t22_env):
+    """⑨ GET /api/rules：首次访问无 RuleConfig 行时自动按 rules.yaml meta 建行自愈；available_rules 恰 23 条；不存在租户 404。"""
     client = t22_env["client"]
     t1_id = t22_env["t1_id"]
     yaml_meta = yaml.safe_load(RULES_YAML.read_text(encoding="utf-8"))["meta"]
@@ -478,7 +478,7 @@ def test_rules_get_self_healing_and_15_available_rules(t22_env):
     assert cfg["disabled_rule_ids"] == []
 
     rules_list = body["available_rules"]
-    assert len(rules_list) == 15
+    assert len(rules_list) == 23
     for item in rules_list:
         assert item["id"] and item["name"]
         assert item["severity"] in ("high", "medium", "low")

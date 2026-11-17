@@ -71,7 +71,9 @@ def _emit_step(on_step, step_name: str, status: str, detail: str, elapsed: float
 def run_review(file_path: str, config_dir=None, use_llm: bool = False,
                on_step=None, preprocess: bool = False,
                tenant_id: str = 'default', disabled_rule_ids: list[str] = None,
-               custom_rules: list[dict] = None) -> ReviewResult:
+               custom_rules: list[dict] = None, our_side: str = None,
+               business_scene: str = 'general', meta_overrides: dict = None,
+               stance_context: dict = None) -> ReviewResult:
     """执行一次完整合同审查。
 
     Args:
@@ -83,6 +85,9 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         tenant_id: 租户/部门标识（默认 'default'，写入 stats['tenant_id']）。
         disabled_rule_ids: 禁用的规则 ID 列表，透传给 rule_engine.run_rules。
         custom_rules: T48 部门自定义规则列表（可选，透传 rule_engine 模式 A 与 llm_review 模式 B；默认 None = 行为与 T48 前一致）。
+        our_side: T70 我方立场（'甲方' / '乙方'；None 时读取配置 meta.our_side，默认 '乙方'）。
+        business_scene: T70 合同业务场景（'general' | 'software_service' | 'hardware_purchase'）。
+        meta_overrides: T70 从数据库 RuleConfig 透传的阈值与城市/立场覆盖。
     """
     total_start_time = time.perf_counter()
     trace = []
@@ -152,12 +157,42 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
     trace.append({'step': SPLIT, 'detail': split_detail, 'elapsed': round(step_elapsed, 2)})
     _emit_step(on_step, SPLIT, 'done', split_detail, step_elapsed)
 
-    # 初始化 W2 变量
+    # 初始化 W2 变量与立场/场景上下文
     contract_type = None
     client = None
     prompt_tokens = 0
     completion_tokens = 0
     cost = 0.0
+    rules_path = os.path.join(config_dir, 'rules.yaml') if config_dir else None
+    preloaded_cfg = rule_engine.load_rules(rules_path)
+    yaml_meta = dict(preloaded_cfg.get('meta', {}) or {})
+    effective_our_side = str(
+        (our_side or '').strip()
+        or ((meta_overrides or {}).get('our_side') or '').strip()
+        or yaml_meta.get('our_side')
+        or '乙方'
+    ).strip()
+    effective_scene = (business_scene or 'general').strip() or 'general'
+    stance_ctx = stance_context if isinstance(stance_context, dict) else {}
+    stance_company = str(stance_ctx.get('company_name') or '').strip()
+    stance_role_desc = str(stance_ctx.get('role_desc') or '').strip()
+    stance_basis = str(stance_ctx.get('basis_note') or '').strip()
+    scene_label_map = {
+        'general': '通用自动识别',
+        'software_service': '软件 / SaaS / MaaS 服务（无物理货物开箱验收，重点防硬件条款错贴）',
+        'hardware_purchase': '硬件采购 / 设备集成（含发货验收与硬件交付核查）',
+    }
+    role_summary_map = {
+        '乙方': '服务/产品提供方、收款方',
+        '甲方': '采购方/客户、付款方',
+        '居间': '居间/撮合服务方（重点关注居间报酬触发条件与防跳单边界）',
+    }
+    stance_extra_parts = []
+    if stance_company:
+        stance_extra_parts.append(stance_company)
+    if stance_role_desc:
+        stance_extra_parts.append(stance_role_desc)
+    stance_extra_str = f"（{' / '.join(stance_extra_parts)}）" if stance_extra_parts else ''
 
     if use_llm:
         # --- LLM_EXTRACT ---
@@ -166,6 +201,12 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         try:
             client = llm_gateway.get_llm_client()
             ctx = llm_review.extract_global_context(review_text, client)
+            if not isinstance(ctx, dict):
+                ctx = {}
+            # T70 / T70-A：将我方立场、识别公司/角色及业务场景显式注入全局上下文供语义审查站边
+            role_hint = role_summary_map.get(effective_our_side, '服务/产品提供方、收款方')
+            ctx['我方立场'] = f"我方为本合同【{effective_our_side}】{stance_extra_str}（{role_hint}）"
+            ctx['业务场景'] = scene_label_map.get(effective_scene, '通用自动识别')
             # T48：部门自定义 NL 规则注入（模式 B 在 llm_review 内拼 Prompt）
             if custom_rules:
                 ctx['custom_rules'] = list(custom_rules)
@@ -175,7 +216,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
             _emit_step(on_step, LLM_EXTRACT, 'failed', str(e), step_elapsed)
             raise RuntimeError(f'审查中断于 {LLM_EXTRACT}: {e}') from e
         step_elapsed = time.perf_counter() - step_start
-        extract_detail = f'合同类型: {contract_type or "未识别"}'
+        extract_detail = f'合同类型: {contract_type or "未识别"}（立场: {effective_our_side}）'
         trace.append({'step': LLM_EXTRACT, 'detail': extract_detail, 'elapsed': round(step_elapsed, 2)})
         _emit_step(on_step, LLM_EXTRACT, 'done', extract_detail, step_elapsed)
 
@@ -183,22 +224,19 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
     step_start = time.perf_counter()
     _emit_step(on_step, RULE_CHECK, 'running', '正在执行红线规则引擎', 0.0)
     try:
-        rules_path = None
-        if config_dir:
-            rules_path = os.path.join(config_dir, 'rules.yaml')
         config = rule_engine.load_rules(rules_path)
         # T48：部门自定义规则注入（模式 A 在 rule_engine 内执行）
         if custom_rules:
             config['custom_rules'] = list(custom_rules)
-        # 支持 W2 路由与 T18 规则独立启停
+        rule_kwargs = {'contract_type': contract_type}
         if disabled_rule_ids is not None:
-            findings = rule_engine.run_rules(
-                review_text, clauses, config,
-                contract_type=contract_type,
-                disabled_rule_ids=disabled_rule_ids,
-            )
-        else:
-            findings = rule_engine.run_rules(review_text, clauses, config, contract_type=contract_type)
+            rule_kwargs['disabled_rule_ids'] = disabled_rule_ids
+        if our_side or meta_overrides or effective_scene != 'general':
+            rule_kwargs['our_side'] = effective_our_side
+            rule_kwargs['business_scene'] = effective_scene
+            if meta_overrides:
+                rule_kwargs['meta_overrides'] = meta_overrides
+        findings = rule_engine.run_rules(review_text, clauses, config, **rule_kwargs)
     except Exception as e:
         step_elapsed = time.perf_counter() - step_start
         _emit_step(on_step, RULE_CHECK, 'failed', str(e), step_elapsed)
@@ -260,6 +298,11 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         if preprocess_meta is not None:
             stats['stripped_head_chars'] = preprocess_meta['stripped_head_chars']
             stats['stripped_tail_chars'] = preprocess_meta['stripped_tail_chars']
+        if stance_ctx or our_side:
+            company_part = f" · {stance_company}" if stance_company else ''
+            role_part = f"（{stance_role_desc}）" if stance_role_desc else ''
+            basis_part = f"（依据：{stance_basis}）" if stance_basis else ''
+            stats['stance_note'] = f"我方={effective_our_side}{company_part}{role_part}{basis_part}"
 
         step_elapsed = time.perf_counter() - step_start
         trace.append({'step': REPORT, 'detail': '生成报告数据', 'elapsed': round(step_elapsed, 2)})

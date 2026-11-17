@@ -10,8 +10,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.31**
-- 后端：**373 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.35**（T67 规则库 v1.1；T68 模板批量上传与改名；T69 任务删除外键修复；T70 四维业务筛选 + 立场/业务场景注入 + 敏感模型/付款方向/价格算术/软硬件错配规则与 WorkBuddy 误报闭环 + **T70-A** 自由描述两段式立场识别/回显确认/企业名 0-Token 匹配与居间方支持）
+- 后端：**384 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 知识库：**10 部法规 1788 条**（官方底表双账：民法典全文 1260 + 三部司法解释 129 + 专项单行法 399）；flk 2026 版在线一键同步已打通并完成首轮真同步（新增 1723 / 修订 23）
 - 压测：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
@@ -67,7 +67,7 @@ SPLIT             条款切分，偏移量必须可还原原文
       ↓
 LLM_EXTRACT       flash 提取全局上下文与合同类型
       ↓
-RULE_CHECK        15 条内置红线 + 部门自定义规则
+RULE_CHECK        23 条内置红线 + 部门自定义规则
       ↓
 LLM_SEMANTIC      语义风险 + 自定义 NL 红线
       ↓
@@ -358,6 +358,93 @@ docker compose up -d --force-recreate app
 
 **验收**：vue-tsc 零错误；**373 pytest 全绿**——其中 `test_statutes_json_schema_and_count` 因昨日真同步 1788 条全量数据打穿旧断言（按精选 65 条定标的关键词≥3/正文≥15 字），已重定标至全量库真实不变量（≥1700 条、关键词≥1、正文≥8 字，防截断由官方底表比对承担，`test_rag_and_diff.py`）。用户实测三场景通过：输出中切走切回正常续流、思考中切走切回保住该轮（T66b 生效）、F5 恢复上次会话。
 
+### T67 · 规则库 v1.1 五条新红线（v2.0.32，2026-11-17 落地）
+
+**背景**：业务会议提出新审查需求（SLA、赔偿上限、AI 模型名称核对、发票/结算、数据合规），对照既有 15 条规则逐项比对后，其中 5 项可用现有规则引擎（keyword/missing 型）零代码承载，其余（付款方向语义、价格算术核对）列为后续开发项。
+
+**改动清单**：
+
+1. `config/rules.yaml`：meta version v1.0→v1.1，新增 5 条规则（15→20）——
+   `missing_sla`（缺 SLA/服务水平条款，服务/销售合同）·
+   `liability_cap_limitation`（赔偿上限与"不含间接损失"限制，keyword）·
+   `ai_model_check`（合同出现 GPT/OpenAI/Claude/Gemini/DeepSeek/文心/通义/星火/智谱/GLM-N 等模型名需核对，keyword）·
+   `missing_invoice`（缺发票与结算条款）·
+   `missing_data_compliance`（缺数据安全与个保条款，服务/采购/销售合同）；
+2. `app.py`：两处写死文案改动态（首页"双引擎：N 条红线规则"、侧栏"规则库 {meta.version} · N 条红线"），杜绝规则数/版本号硬编码漂移；
+3. 测试同步：规则数断言 15→20 共 6 处（test_smoke/test_app×2/test_backend_api/test_routers_t22×2）；样例合同新增 3 项全文级缺失触发（missing_sla/invoice/data_compliance），findings 期望 13→16、12→15 共 7 处（test_app×5/test_t18_compat×4）。
+
+**验收**：373 pytest 全绿零回归；样例合同实测新触发 3 条均为设计预期（合同确无该三条款项），liability_cap/ai_model_check 在样例上无误报。
+
+**遗留开发项（未做，按需立卡）**：① 付款方向语义识别（"验收后 X 日付款" vs "签订后 X 日内预付"，numeric_days 引擎增强）；② 价格算术核对（单价×数量=总价，报价沙盒逻辑，与标书方向 F2 同源可复用）。
+
+### T68 · 模板上传体验三连修：批量上传 / 免删重传 / 自定义改名（v2.0.33，2026-11-17 落地）
+
+**背景**：用户批量导入 MaaS 三类标准模板时实测发现三个体验缺陷：①弹窗一次只能传一份；②el-upload 限 1 个文件，再选必须先手工删掉上一次的文件记录；③上传后模板类型名不可修改（传错只能删了重传）。
+
+**改动清单**：
+
+1. `backend/routers/knowledge.py`：新增 `PUT /api/knowledge/templates/{template_key}/rename`（管理员守卫；内置模板 422 不可改；改为内置类型 422；同名校验与当前相同 422、与其他模板冲突 409；目标文件不存在 404；rename 成功写 rename 审计）；
+2. `frontend/src/views/KnowledgeView.vue`：上传弹窗 el-upload 去掉 `:limit="1"` 改 `multiple` 支持多选/拖多份；状态 uploadSelectedFile→uploadSelectedFiles 数组；确认上传改逐份循环（单文件优先用手填类型名，多文件逐份从文件名自动推断类型——剥「标准」前缀/结尾"合同/协议/范本/模板"并清洗非法字符）；统计反馈区改逐份列表展示；模板卡片与工具栏新增「改名/重命名当前模板」入口（ElMessageBox.prompt 输入新类型名，内置模板禁用）；
+3. `frontend/src/api/index.ts`：新增 `knowledgeApi.renameTemplate`；
+4. 测试：`tests/test_knowledge_t52.py` 新增 `test_06_rename_custom_template_success_and_guards`（8 项断言：内置 422/改内置 422/冲突 409/非管理员 403/不存在 404/成功改名+列表刷新/同名 422/审计留痕）。
+
+**验收**：374 pytest 全绿；vue-tsc + vite build 零错误。上传审查动作由用户自行操作（合同1/2/3 为模板、类型名用户自定）。
+
+### T69 · 任务删除外键修复 + 演示种子开关启用（v2.0.34，2026-11-17 落地）
+
+**背景**：用户反馈种子演示任务"测试服务合同-含风险样本（V1.0基准验证）"（任务 ID #1）删不掉。排查发现**双重根因**：
+① `DELETE /api/tasks/{id}` 在任务挂有问答历史（qa_sessions.task_id 外键，T44 持久化引入）时，
+PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答历史时漏改了 T30 的删除链路；
+② 任务删除成功后，每次 app 容器重启 `seed_demo_data` 按标题幂等补种，任务"复活"。
+
+**改动清单**：
+
+1. `backend/routers/tasks.py`：`delete_task` 在删任务行前先 `session.query(QaSession).filter_by(task_id=...).delete()`（同一事务）；
+2. `.env`：追加 `SEED_DEMO_DATA=0`（T59 正式开关，容器环境变量变更走 `up -d --force-recreate app`，restart 不生效）——重启不再补种演示任务，用户删除后即永久消失；
+3. 测试：`tests/test_routers.py` 新增 `test_delete_task_cleans_qa_sessions_fk`（挂问答历史的任务删除 200 且 qa_sessions 清零）。
+
+**验收**：375 pytest 全绿；容器重建后经 API 实测任务 #1 删除成功；数据库仍保留 采购-01/销售-01/NDA-01 三条种子任务（本次未删，用户可自行删除且不再复活）。
+
+### T70 · 四维业务筛选 + 立场/业务场景注入 + 会议红线与误报闭环（v2.0.35，2026-11-17 落地）
+
+**背景**：结合业务会议需求与 3 份 MaaS 合同 55 条盲测复核指出的 6 项系统缺陷（立场缺失、行业惯例基线、关键词规则无上下文、`missing_acceptance` 场景错配、缓冲句权重不足、无立场化修改建议），补齐四维筛选及立场/场景/算法闭环。
+
+**改动清单**：
+
+1. **四维业务归口与筛选过滤**：
+   - `core/domain_classifier.py` + `frontend/src/utils/domainClassifier.ts`：定义四大业务筛选维度 `合规`、`财务账`、`技术条款`、`销售+客户反馈`，覆盖全部 23 条内置规则、自定义规则及 AI 语义风险（含关键词文本兜底）；
+   - `backend/schemas.py` (`FindingOut.domain`) + `backend/routers/reports.py` (`GET /api/reports/{id}/csv` 与 `/docx`、`/redline` 可选 `?domain=...` 参数；无参数调用维持原 9 列兼容)；
+   - `frontend/src/components/RiskCard.vue` + `ReviewDetailView.vue`：增加四维多选过滤标签条、关键词搜索与每张卡片维度徽标，CSV 下载按钮联动已选维度导出。
+2. **立场（`our_side`）与业务场景（`business_scene`）全链路注入**：
+   - `backend/models.py` (`ReviewTask.our_side`/`business_scene`) + `backend/database.py` 幂等迁移动作 + `backend/routers/tasks.py`（入参白名单 422 校验，并同步透传 `RuleConfig` 四阈值/城市/立场）+ `backend/worker.py` + `core/orchestrator.py`；
+   - `core/llm_review.py` (`PROMPT_SEMANTIC`)：显式注入我方立场与业务场景，要求先检视同段缓冲让步条款、套用 MaaS/云服务行业惯例基线、按我方立场给修改建议并输出 `"domain"` 四选一字段；
+   - `frontend/src/views/TasksView.vue` + `ReviewDetailView.vue`：新建审查弹窗可选我方立场（沿用部门/乙方/甲方）与业务场景（通用/软件SaaS·MaaS/硬件采购集成），列表与详情页展示当前立场与场景徽标。
+3. **规则库 v1.2 升级（20→23 条）与误报修复**：
+   - `config/rules.yaml` + `core/rule_engine.py`：
+     - `ai_model_check` 修复 `{val}` 未格式化 Bug，区分境外敏感模型（GPT/OpenAI/Claude/Gemini 等升级 `high`）与常规国产模型（GLM/DeepSeek 等 `low` 清单核对提示）；
+     - 新增 `hardware_clause_in_software`（`software_service`/MaaS 场景下反查误混入的开箱签收/货物抵达/安装调试条款，同时忽略免责泛称；`missing_acceptance` 在软件服务/MaaS Token 场景自动跳过）；
+     - 新增 `payment_direction_risk`（独立识别「验收/开票后 X 日后付款（后X）」与「签约前/先款后货预付（前X）」并结合 `our_side` 判定；`payment_days_over` 同步标注方向标签）；
+     - 新增 `price_arithmetic_mismatch`（报价表 `单价×数量=小计`、行项累加 `合计`、正文行内算式及分期百分比之和≠100% 确定性算术核对）；
+     - 修复 `unilateral_termination`（跳过逾期/违约前置救济、代理费追回条件项及我方自享解除权）、`jurisdiction_external`（`任意一方/任一方/守约方所在地` 与 `our_side` 本方所在地不误报）、`ip_ownership`（区分平台既有 Token/商标背景 IP 与开发成果归属）。
+4. **测试与版本同步**：`tests/test_t70_filters_stance.py` 新增 6 项测试，同步规则总数断言 20→23，`backend/version.py` 与 `frontend/package.json` 升至 `2.0.35`。
+
+**验收**：`vue-tsc --noEmit && vite build` 1848 模块 9.16s 零错；全量 **381 项 pytest 全绿（0 失败 0 跳过，82.85s）**，其中 `测试服务合同-含风险样本.docx` 保持 16 条召回零回归，3 份 MaaS 实合同历史硬误报清零。
+
+### T70-A · 我方立场双通道输入（快捷单选 + 口语化描述两段式识别回显确认）与租户企业名自动匹配
+
+**改动清单**：
+
+1. `core/stance_resolver.py` + `core/orchestrator.py` + `core/rule_engine.py` + `core/report.py`：
+   - 新增两段式解析器 `extract_contract_parties` / `resolve_stance`：① 0-Token 确定性匹配（用户描述中命中合同首部公司名/明确角色词，或租户配置「我方公司名称 `our_company`」直接匹配合同首部）；② 未命中且存在自由描述时调用 Flash 档大模型输出 `{our_party_role, company_name, role_desc}`；无法判断或网关异常时绝不猜、静默回退 `resolved=False`；
+   - 支持「甲方 / 乙方 / 居间」三类立场全链路透传（居间立场跳过买/卖方专属 IP 冲突提示），并将 `stats['stance_note']` 写入 Word 审查报告首部信息表下方；
+2. `backend/models.py` / `database.py` / `schemas.py` / `worker.py` / `routers/rules.py` / `routers/tasks.py` / `routers/reports.py`：
+   - 扩展 `ReviewTask.stance_input`、`ReviewTask.stance_parsed` 与 `RuleConfig.our_company`（含幂等 `ALTER TABLE` 迁移）；
+   - 新增 `POST /api/tasks/resolve-stance`（读取合同前 3000 字 + 自由描述 + 租户企业名，永不阻塞发起）；`POST /api/tasks` 支持 `our_company` 无描述自动 0-Token 定立场并规范化历史长格式 `RuleConfig.our_side`；
+   - Word `.docx` 与 CSV 导出（含 `stance_parsed` 任务及 `?include_stance=true`；无该参数的历史任务维持原 9 列兼容）均明确标注 `"本次审查立场：...（依据：...）"`；
+3. `frontend/src/api/*` + `RuleConfigView.vue` + `TasksView.vue` + `ReviewDetailView.vue`：
+   - 发起弹窗升级为「快捷单选（含居间方）+ 口语描述输入框 + [识别并回显]」，LLM/匹配结果以独立横幅回显「已识别：我方=...（依据：...）」并由用户明确点击「确认采用」或「修改/回退手选」后方才生效；规则配置页新增「我方公司名称」配置项，详情页与 CSV 导出透传立场依据；
+4. `tests/test_t70_filters_stance.py`：新增 `test_07`~`test_09` 覆盖 0-Token 确定性匹配、Flash LLM 回显、居间方链路、企业名自动匹配与 Word/CSV 标注。
+
 ## 9. 质量与性能基线
 
 ### 9.1 V1 核心实测
@@ -368,7 +455,7 @@ docker compose up -d --force-recreate app
 
 ### 9.2 V2 当前基线
 
-- 后端 373 项 pytest；
+- 后端 384 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 容器化部署端到端约 1.5s；
@@ -423,6 +510,10 @@ docker compose up -d --force-recreate app
 | v2.0.27 | 2026-10-28 | 生产态 UI 收口与界面降噪 + SEED_DEMO_DATA 开关（T59） |
 | v2.0.28 | 2026-10-29 | 用户级模型页面配置：自定义大模型 + Key 加密落库 + 回退默认链路（T60） |
 | v2.0.29 | 2026-10-29 | 自定义红线数值阈值模式（模式 C）+ 演示部门精简（T61） |
+| v2.0.32 | 2026-11-17 | 规则库 v1.1 五条新红线：SLA/赔偿上限/AI模型核对/发票结算/数据合规（T67，15→20 条） |
+| v2.0.33 | 2026-11-17 | 模板批量上传/免删重传/自定义改名（T68，+1 测试） |
+| v2.0.34 | 2026-11-17 | 任务删除清理 qa_sessions 外键 + SEED_DEMO_DATA=0 种子开关（T69，375 项测试） |
+| v2.0.35 | 2026-11-17 | 四维业务筛选（合规/财务账/技术条款/销售+客户反馈）+ 立场/场景注入（含双通道口语识别回显确认、租户公司名 0-Token 匹配与居间方支持）+ 敏感模型/付款方向/价格算术/软硬件错配升级与误报闭环（T70 / T70-A，23 条规则，384 项测试） |
 
 > **T62 部署层增强补记（2026-10-30 上午）**：Nginx 入口层落地——四容器编排
 > （nginx:alpine 对外 80 反代 app:8000，app 移除宿主机 8000 映射实现隔离）；

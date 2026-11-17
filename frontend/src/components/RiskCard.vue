@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { findingsApi } from '@/api'
-import type { FeedbackAction, FindingOut, SeverityLevel } from '@/api/types'
+import type { FeedbackAction, FindingOut, ReviewDomain, SeverityLevel } from '@/api/types'
+import {
+  DOMAIN_BADGE_CLASS,
+  REVIEW_DOMAINS,
+  resolveFindingDomain,
+} from '@/utils/domainClassifier'
 
 const props = defineProps<{
   taskId: number
@@ -17,10 +22,42 @@ const emit = defineEmits<{
     e: 'rewrite-clause',
     payload: { clause_no: string; rule_name: string; suggestion: string; quote: string },
   ): void
+  (e: 'domain-filter-change', domainsCsv: string): void
 }>()
 
 const activeTab = ref<'all' | 'high' | 'medium' | 'low' | 'suppressed'>('all')
+const selectedDomains = ref<ReviewDomain[]>([])
+const searchKeyword = ref<string>('')
 const loadingMap = ref<Record<number, boolean>>({})
+
+watch(
+  () => props.taskId,
+  () => {
+    selectedDomains.value = []
+    searchKeyword.value = ''
+    emit('domain-filter-change', '')
+  },
+)
+
+function getFindingDomain(f: FindingOut): ReviewDomain {
+  return resolveFindingDomain(f)
+}
+
+function toggleDomainFilter(dom: ReviewDomain): void {
+  const idx = selectedDomains.value.indexOf(dom)
+  if (idx === -1) {
+    selectedDomains.value = [...selectedDomains.value, dom]
+  } else {
+    selectedDomains.value = selectedDomains.value.filter((d) => d !== dom)
+  }
+  emit('domain-filter-change', selectedDomains.value.join(','))
+}
+
+function clearDomainFilters(): void {
+  selectedDomains.value = []
+  searchKeyword.value = ''
+  emit('domain-filter-change', '')
+}
 
 const SEVERITY_LABEL: Record<SeverityLevel, string> = {
   high: '高危',
@@ -37,7 +74,7 @@ const mediumCount = computed(
 )
 const lowCount = computed(() => activeFindings.value.filter((f) => f.severity === 'low').length)
 
-const displayedFindings = computed<FindingOut[]>(() => {
+const tabScopedFindings = computed<FindingOut[]>(() => {
   return props.findings.filter((f) => {
     if (props.selectedClauseNo && (f.clause_no || '首部').trim() !== props.selectedClauseNo) {
       return false
@@ -52,6 +89,34 @@ const displayedFindings = computed<FindingOut[]>(() => {
       return true
     }
     return f.severity === activeTab.value
+  })
+})
+
+const domainCounts = computed<Record<ReviewDomain, number>>(() => {
+  const counts: Record<ReviewDomain, number> = {
+    合规: 0,
+    财务账: 0,
+    技术条款: 0,
+    '销售+客户反馈': 0,
+  }
+  for (const f of tabScopedFindings.value) {
+    counts[getFindingDomain(f)] += 1
+  }
+  return counts
+})
+
+const displayedFindings = computed<FindingOut[]>(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  const hasDomainFilter = selectedDomains.value.length > 0
+  return tabScopedFindings.value.filter((f) => {
+    if (hasDomainFilter && !selectedDomains.value.includes(getFindingDomain(f))) {
+      return false
+    }
+    if (kw) {
+      const hay = `${f.rule_name || ''} ${f.clause_no || ''} ${f.message || ''} ${f.quote || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
   })
 })
 
@@ -149,6 +214,36 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
       </el-button>
     </div>
 
+    <!-- T70 四维业务分类多选筛选条 + 快速关键词检索 -->
+    <div class="domain-filter-bar">
+      <div class="domain-pills">
+        <span class="df-lbl">业务筛选：</span>
+        <span
+          class="dtab"
+          :class="{ on: selectedDomains.length === 0 }"
+          @click="clearDomainFilters"
+        >
+          全部维度
+        </span>
+        <span
+          v-for="dom in REVIEW_DOMAINS"
+          :key="dom"
+          class="dtab"
+          :class="[{ on: selectedDomains.includes(dom) }, DOMAIN_BADGE_CLASS[dom]]"
+          @click="toggleDomainFilter(dom)"
+        >
+          {{ dom }} ({{ domainCounts[dom] }})
+        </span>
+      </div>
+      <el-input
+        v-model="searchKeyword"
+        size="small"
+        clearable
+        placeholder="搜规则/条款/关键字"
+        class="domain-search-input"
+      />
+    </div>
+
     <!-- 风险卡片滚动列表 -->
     <div class="risk-cards-scroll">
       <el-empty
@@ -173,6 +268,9 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
           </span>
           <span class="src-badge" :class="isAiFinding(f.rule_id) ? 'ai' : 'rule'">
             {{ isAiFinding(f.rule_id) ? 'AI 语义' : '确定性规则' }}
+          </span>
+          <span class="domain-badge" :class="DOMAIN_BADGE_CLASS[getFindingDomain(f)]">
+            {{ getFindingDomain(f) }}
           </span>
           <span
             class="clause-tag"
@@ -347,6 +445,93 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
 .rtab.on {
   background: var(--navy);
   color: #ffffff;
+}
+
+.domain-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.domain-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.df-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  white-space: nowrap;
+}
+
+.dtab {
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: #ffffff;
+  color: var(--txt-sec);
+  border: 1px solid var(--line);
+  transition: 0.15s;
+}
+
+.dtab:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.dtab.on {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.domain-search-input {
+  width: 175px;
+  max-width: 100%;
+}
+
+.domain-badge {
+  font-size: 10.5px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.domain-badge.dom-compliance {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.domain-badge.dom-finance {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.domain-badge.dom-tech {
+  background: #ecfeff;
+  color: #0e7490;
+  border-color: #a5f3fc;
+}
+
+.domain-badge.dom-sales {
+  background: #fdf2f8;
+  color: #be185d;
+  border-color: #fbcfe8;
 }
 
 .risk-cards-scroll {

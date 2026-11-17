@@ -154,7 +154,9 @@ class TaskWorker:
     def submit_task(self, task_id: int, file_path: str, mode: str = 'rules',
                     tenant_db_id: int = None, tenant_code: str = 'default',
                     disabled_rule_ids: list = None, custom_rules: list = None,
-                    preprocess: bool = False) -> None:
+                    preprocess: bool = False, our_side: str = None,
+                    business_scene: str = 'general', meta_overrides: dict = None,
+                    stance_context: dict = None) -> None:
         """把一个已建档（DB 行已存在，status='pending'）的任务入队执行。"""
         tid = int(task_id)
         with self._lock:
@@ -183,11 +185,16 @@ class TaskWorker:
         )
         eff_disabled = list(disabled_rule_ids) if disabled_rule_ids else None
         eff_custom = list(custom_rules) if custom_rules else None
+        eff_side = our_side.strip() if isinstance(our_side, str) and our_side.strip() else None
+        eff_scene = business_scene.strip() if isinstance(business_scene, str) and business_scene.strip() else 'general'
+        eff_meta = dict(meta_overrides) if isinstance(meta_overrides, dict) and meta_overrides else None
+        eff_stance_ctx = dict(stance_context) if isinstance(stance_context, dict) and stance_context else None
 
         # T41：Redis 模式 → 任务负载 RPUSH 进 Redis 队列，由消费者线程认领
         if self._redis is not None:
             self._redis_submit(tid, file_path, eff_mode, eff_tenant_code,
-                               eff_disabled, bool(preprocess), eff_custom)
+                               eff_disabled, bool(preprocess), eff_custom,
+                               eff_side, eff_scene, eff_meta, eff_stance_ctx)
             return
 
         try:
@@ -200,6 +207,10 @@ class TaskWorker:
                 eff_disabled,
                 bool(preprocess),
                 eff_custom,
+                eff_side,
+                eff_scene,
+                eff_meta,
+                eff_stance_ctx,
             )
         except Exception:
             with self._lock:
@@ -237,7 +248,9 @@ class TaskWorker:
 
     def _redis_submit(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
-                      preprocess: bool, custom_rules: list = None) -> None:
+                      preprocess: bool, custom_rules: list = None,
+                      our_side: str = None, business_scene: str = 'general',
+                      meta_overrides: dict = None, stance_context: dict = None) -> None:
         """T41：Redis 队列入队（幂等：queued/completed 双 SET 去重）。"""
         if self._redis.sismember(self._redis_completed, task_id):
             if not self._reused_pending_row(task_id):
@@ -253,6 +266,10 @@ class TaskWorker:
             'disabled_rule_ids': disabled_rule_ids,
             'custom_rules': custom_rules,
             'preprocess': preprocess,
+            'our_side': our_side,
+            'business_scene': business_scene,
+            'meta_overrides': meta_overrides,
+            'stance_context': stance_context,
         })
         pipe = self._redis.pipeline()
         pipe.sadd(self._redis_queued, task_id)
@@ -287,7 +304,11 @@ class TaskWorker:
                 self._execute_task, tid, payload['file_path'],
                 payload['mode'], payload['tenant_code'],
                 payload['disabled_rule_ids'], bool(payload['preprocess']),
-                payload.get('custom_rules'))
+                payload.get('custom_rules'),
+                payload.get('our_side'),
+                payload.get('business_scene') or 'general',
+                payload.get('meta_overrides'),
+                payload.get('stance_context'))
 
     def submit_batch(self, specs: list[dict]) -> list[int]:
         """批量入队（T21 批量审查用）：specs 每项为 submit_task 的关键字参数
@@ -314,7 +335,12 @@ class TaskWorker:
                 tenant_db_id=spec.get('tenant_db_id'),
                 tenant_code=spec.get('tenant_code', 'default'),
                 disabled_rule_ids=spec.get('disabled_rule_ids'),
+                custom_rules=spec.get('custom_rules'),
                 preprocess=bool(spec.get('preprocess', False)),
+                our_side=spec.get('our_side'),
+                business_scene=spec.get('business_scene', 'general'),
+                meta_overrides=spec.get('meta_overrides'),
+                stance_context=spec.get('stance_context'),
             )
             submitted_ids.append(tid)
         return submitted_ids
@@ -345,7 +371,9 @@ class TaskWorker:
 
     def _execute_task(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
-                      preprocess: bool, custom_rules: list = None) -> None:
+                      preprocess: bool, custom_rules: list = None,
+                      our_side: str = None, business_scene: str = 'general',
+                      meta_overrides: dict = None, stance_context: dict = None) -> None:
         """线程体（在 worker 线程执行，绝不向调用方抛异常）。"""
         last_step_holder = {'step': 'PARSE', 'elapsed': 0.0}
 
@@ -402,16 +430,23 @@ class TaskWorker:
             finally:
                 session.close()
 
-                # b. 调用 core.orchestrator.run_review
-            result = run_review(
-                file_path=file_path,
-                use_llm=(mode == 'llm'),
-                on_step=_on_step,
-                preprocess=preprocess,
-                tenant_id=tenant_code,
-                disabled_rule_ids=disabled_rule_ids,
-                custom_rules=custom_rules,
-            )
+            # b. 调用 core.orchestrator.run_review
+            run_kwargs = {
+                'file_path': file_path,
+                'use_llm': (mode == 'llm'),
+                'on_step': _on_step,
+                'preprocess': preprocess,
+                'tenant_id': tenant_code,
+                'disabled_rule_ids': disabled_rule_ids,
+                'custom_rules': custom_rules,
+            }
+            if our_side or (business_scene and business_scene != 'general') or meta_overrides or stance_context:
+                run_kwargs['our_side'] = our_side
+                run_kwargs['business_scene'] = business_scene
+                run_kwargs['meta_overrides'] = meta_overrides
+                if stance_context:
+                    run_kwargs['stance_context'] = stance_context
+            result = run_review(**run_kwargs)
 
             # c. 成功：按 tenant_code 调用 apply_feedback 分级后写入 ReviewFinding
             active_list, suppressed_list = apply_feedback(

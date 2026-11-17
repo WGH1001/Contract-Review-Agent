@@ -7,6 +7,7 @@ import { post } from '@/api/http'
 import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { formatBusinessSceneLabel } from '@/utils/domainClassifier'
 
 import FlowStepper from '@/components/FlowStepper.vue'
 import ClauseViewer from '@/components/ClauseViewer.vue'
@@ -27,6 +28,7 @@ const notFoundDetail = ref<string>('')
 const task = ref<TaskOut | null>(null)
 const findings = ref<FindingOut[]>([])
 const selectedClauseNo = ref<string | null>(null)
+const activeDomainFilter = ref<string>('')
 
 // T58 审查详情合同快速切换：仅展示已完成任务，复用既有详情加载 watch
 const switchableTasks = ref<TaskOut[]>([])
@@ -148,6 +150,14 @@ async function loadSwitchableTasks(): Promise<void> {
 function handleSwitchTask(newTaskId: number): void {
   if (!newTaskId || newTaskId === taskId.value) return
   router.replace(`/tasks/${newTaskId}`)
+}
+
+function formatStanceBadge(t: TaskOut): string {
+  const role = t.our_side || t.stance_parsed?.our_party_role || ''
+  if (!role) return ''
+  const comp = t.stance_parsed?.company_name ? ` · ${t.stance_parsed.company_name}` : ''
+  const rdesc = t.stance_parsed?.role_desc ? `（${t.stance_parsed.role_desc}）` : ''
+  return `我方：${role}${comp}${rdesc}`
 }
 
 function formatTaskTime(value?: string | null): string {
@@ -328,13 +338,23 @@ async function handleExportCsv(): Promise<void> {
   if (!task.value || downloadingCsv.value) return
   downloadingCsv.value = true
   try {
-    const fn = await reportsApi.downloadCsv(task.value.id, task.value.file_name)
-    ElMessage.success(`已导出 CSV 风险明细：${fn}`)
+    const dom = activeDomainFilter.value.trim()
+    const fn = await reportsApi.downloadCsv(task.value.id, task.value.file_name, {
+      ...(dom ? { domain: dom } : {}),
+      include_stance: true,
+    })
+    ElMessage.success(
+      dom ? `已按「${dom}」维度导出 CSV 明细：${fn}` : `已导出 CSV 风险明细：${fn}`,
+    )
   } catch (err: unknown) {
     ElMessage.error(err instanceof Error ? err.message : '导出 CSV 明细失败')
   } finally {
     downloadingCsv.value = false
   }
+}
+
+function handleDomainFilterChange(domainsCsv: string): void {
+  activeDomainFilter.value = domainsCsv || ''
 }
 
 // ── T30 失败任务补救：重新扫描 / 删除记录 ────────────────────────
@@ -431,6 +451,12 @@ onMounted(() => {
             <span v-if="task.contract_type" class="type-pill">
               {{ task.contract_type }}
             </span>
+            <span v-if="task.our_side || task.stance_parsed?.our_party_role" class="type-pill">
+              {{ formatStanceBadge(task) }}
+            </span>
+            <span v-if="task.business_scene && task.business_scene !== 'general'" class="type-pill">
+              场景：{{ formatBusinessSceneLabel(task.business_scene) }}
+            </span>
           </div>
 
           <h1 class="detail-title">{{ task.title || task.file_name }}</h1>
@@ -439,7 +465,9 @@ onMounted(() => {
             {{ task.pages || '-' }} 页 / {{ task.chars || '-' }} 字符 · 耗时
             {{ task.elapsed_sec != null ? `${task.elapsed_sec}s` : '-' }} · 成本 ¥{{
               Number(task.cost || 0).toFixed(4)
-            }}
+            }}<template v-if="task.stance_parsed?.basis_note">
+              · 立场依据：{{ task.stance_parsed.basis_note }}
+            </template>
           </div>
 
           <div class="switch-contract-bar">
@@ -494,7 +522,7 @@ onMounted(() => {
             :disabled="isRunningOrPending"
             @click="handleExportCsv"
           >
-            CSV 明细
+            {{ activeDomainFilter ? '导出筛选 CSV' : 'CSV 明细' }}
           </el-button>
           <el-button
             type="warning"
@@ -571,6 +599,7 @@ onMounted(() => {
             @select-clause="handleSelectClause"
             @ask-clause="handleAskClause"
             @rewrite-clause="handleRewriteClause"
+            @domain-filter-change="handleDomainFilterChange"
           />
         </div>
       </div>
