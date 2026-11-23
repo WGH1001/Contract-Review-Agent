@@ -41,6 +41,7 @@ from backend.schemas import (
     TASK_STATUSES,
     TaskProgressMessage,
 )
+from backend.utils.user_llm import resolve_user_llm_client_by_user_id
 from core.feedback import apply_feedback
 from core.orchestrator import run_review
 
@@ -408,6 +409,7 @@ class TaskWorker:
 
         try:
             # a. 标记 DB status='running'；若任务在 DB 中已是 done 则幂等跳过
+            task_creator_id: Optional[int] = None
             session = self.session_factory()
             try:
                 task_row = session.query(ReviewTask).filter_by(id=task_id).first()
@@ -418,6 +420,7 @@ class TaskWorker:
                             self._redis.sadd(self._redis_completed, task_id)
                     return
                 if task_row is not None:
+                    task_creator_id = task_row.creator_id
                     task_row.status = 'running'
                     if not task_row.tenant_id:
                         pass
@@ -440,6 +443,10 @@ class TaskWorker:
                 'disabled_rule_ids': disabled_rule_ids,
                 'custom_rules': custom_rules,
             }
+            if mode == 'llm' and task_creator_id is not None:
+                user_client = resolve_user_llm_client_by_user_id(self.session_factory, task_creator_id)
+                if user_client is not None:
+                    run_kwargs['client'] = user_client
             if our_side or (business_scene and business_scene != 'general') or meta_overrides or stance_context:
                 run_kwargs['our_side'] = our_side
                 run_kwargs['business_scene'] = business_scene

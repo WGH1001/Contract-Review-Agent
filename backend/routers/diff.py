@@ -34,6 +34,7 @@ from backend.schemas import (
     RiskDeltaItemOut,
     RiskDeltaOut,
 )
+from backend.utils.user_llm import resolve_user_llm_client
 from core import parser as doc_parser
 from core.contract_diff import compare_contracts, compute_risk_delta
 import core.llm_gateway as _llm_gateway_mod
@@ -360,7 +361,7 @@ def create_diff_router(session_factory) -> APIRouter:
         ]
 
         try:
-            llm_client = _resolve_llm_client()
+            llm_client = resolve_user_llm_client(session_factory, user) or _resolve_llm_client()
             rsp = llm_client.chat(messages, model_tier='flash')
             content = _extract_llm_content(rsp)
             if not content:

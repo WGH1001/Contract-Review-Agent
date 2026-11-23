@@ -73,7 +73,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
                tenant_id: str = 'default', disabled_rule_ids: list[str] = None,
                custom_rules: list[dict] = None, our_side: str = None,
                business_scene: str = 'general', meta_overrides: dict = None,
-               stance_context: dict = None) -> ReviewResult:
+               stance_context: dict = None, client=None) -> ReviewResult:
     """执行一次完整合同审查。
 
     Args:
@@ -88,6 +88,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         our_side: T70 我方立场（'甲方' / '乙方'；None 时读取配置 meta.our_side，默认 '乙方'）。
         business_scene: T70 合同业务场景（'general' | 'software_service' | 'hardware_purchase'）。
         meta_overrides: T70 从数据库 RuleConfig 透传的阈值与城市/立场覆盖。
+        client: T74 可选注入的 LLMClient 实例（如用户个人模型配置）；None 时回退 llm_gateway.get_llm_client()。
     """
     total_start_time = time.perf_counter()
     trace = []
@@ -159,6 +160,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
 
     # 初始化 W2 变量与立场/场景上下文
     contract_type = None
+    injected_client = client
     client = None
     prompt_tokens = 0
     completion_tokens = 0
@@ -199,7 +201,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         step_start = time.perf_counter()
         _emit_step(on_step, LLM_EXTRACT, 'running', '正在提取全局定义与合同类型', 0.0)
         try:
-            client = llm_gateway.get_llm_client()
+            client = injected_client if injected_client is not None else llm_gateway.get_llm_client()
             ctx = llm_review.extract_global_context(review_text, client)
             if not isinstance(ctx, dict):
                 ctx = {}
