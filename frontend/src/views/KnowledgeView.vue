@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { knowledgeApi } from '@/api'
@@ -27,6 +27,8 @@ const authStore = useAuthStore()
 
 // 顶部模式切换：statutes（法规条文库）| templates（我方标准合同模板）
 const activeTab = ref<'statutes' | 'templates'>('statutes')
+// 窄屏（<1360px）隐藏更新时间列，保证法条表格完整显示
+const isNarrow = ref<boolean>(typeof window !== 'undefined' && window.innerWidth < 1360)
 
 // ── 1. 法规条文库状态 ─────────────────────────────────────────────
 const loadingStatutes = ref<boolean>(false)
@@ -998,11 +1000,21 @@ function handleTabSwitch(tab: 'statutes' | 'templates'): void {
   }
 }
 
+function syncViewport(): void {
+  isNarrow.value = typeof window !== 'undefined' && window.innerWidth < 1360
+}
+
 onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
   if (authStore.isAdmin) {
     fetchStatutes()
     void fetchLastSyncRecord()
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
@@ -1167,26 +1179,26 @@ onMounted(() => {
           </div>
 
           <el-table v-loading="loadingStatutes" :data="pagedStatutes" stripe style="width: 100%">
-            <el-table-column prop="law" label="所属法律法规" width="210" show-overflow-tooltip>
+            <el-table-column prop="law" label="所属法律法规" width="160" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="law-title">{{ row.law }}</span>
               </template>
             </el-table-column>
 
             <!-- T60 小修 1：条文号列 white-space: nowrap 防止“第五百六十六条”折行；168px 预留 9 字条文号避免假省略号 -->
-            <el-table-column prop="article" label="条文号" width="168">
+            <el-table-column prop="article" label="条文号" width="125">
               <template #default="{ row }">
                 <code class="article-code statute-article-no">{{ row.article }}</code>
               </template>
             </el-table-column>
 
-            <el-table-column prop="title" label="条文主旨" width="165" show-overflow-tooltip>
+            <el-table-column prop="title" label="条文主旨" width="145" show-overflow-tooltip>
               <template #default="{ row }">
                 <b>{{ row.title }}</b>
               </template>
             </el-table-column>
 
-            <el-table-column label="更新时间" width="160">
+            <el-table-column v-if="!isNarrow" label="更新时间" width="115">
               <template #default="{ row }">
                 <div class="statute-time-cell" :title="`添加：${row.created_at || '—'}\n修改：${row.updated_at || '—'}`">
                   <span>{{ row.updated_at || row.created_at || '—' }}</span>
@@ -1195,7 +1207,7 @@ onMounted(() => {
             </el-table-column>
 
             <!-- T60 小修 2：关键词 +N 徽标加 el-tooltip 悬停显示被折叠的全部关键词 -->
-            <el-table-column label="检索关键词" width="210">
+            <el-table-column label="检索关键词" width="150">
               <template #default="{ row }">
                 <div class="kw-tags-wrap">
                   <span v-for="kw in (row.keywords || []).slice(0, 3)" :key="kw" class="kw-pill">
@@ -1214,7 +1226,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column prop="content" label="法条正文原文" min-width="280">
+            <el-table-column prop="content" label="法条正文原文" min-width="240">
               <template #default="{ row }">
                 <!-- EP tooltip 替代原生 title：悬浮完整正文可滚动、可选中复制 -->
                 <el-tooltip
@@ -1230,7 +1242,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="120" fixed="right">
+            <el-table-column label="操作" width="95" fixed="right">
               <template #default="{ row }">
                 <div class="statute-op-cell">
                   <el-button size="small" link type="primary" @click="openEditStatuteDialog(row)">

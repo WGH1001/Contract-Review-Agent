@@ -224,25 +224,25 @@ onMounted(() => {
       <!-- 日志表格卡片 -->
       <div class="cra-card table-card">
         <el-table v-loading="loading" :data="logs" stripe style="width: 100%">
-          <el-table-column prop="id" label="ID" width="70">
+          <el-table-column prop="id" label="ID" width="60">
             <template #default="{ row }">
               <span class="mono-id">#{{ row.id }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作时间" width="170">
+          <el-table-column label="操作时间" width="150">
             <template #default="{ row }">
               <span class="mono-time">{{ formatIsoTime(row.created_at) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column prop="user_name" label="操作账号" width="120">
+          <el-table-column prop="user_name" label="操作账号" width="110">
             <template #default="{ row }">
               <b>{{ row.user_name }}</b>
             </template>
           </el-table-column>
 
-          <el-table-column label="角色" width="100">
+          <el-table-column label="角色" width="80">
             <template #default="{ row }">
               <el-tag :type="row.role === 'admin' ? 'info' : 'primary'" size="small" effect="light">
                 {{ row.role === 'admin' ? '管理员' : '法务专员' }}
@@ -250,25 +250,25 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="所属部门租户" width="130">
+          <el-table-column label="所属部门租户" width="110">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作类型" min-width="170">
+          <el-table-column label="操作类型" min-width="150">
             <template #default="{ row }">
               <code class="action-code">{{ row.action }}</code>
             </template>
           </el-table-column>
 
-          <el-table-column prop="target" label="目标对象" width="140">
+          <el-table-column prop="target" label="目标对象" width="100">
             <template #default="{ row }">
               <span class="target-txt">{{ row.target || '-' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="变更摘要详情" min-width="260" show-overflow-tooltip>
+          <el-table-column label="变更摘要详情" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="detail-truncated">
                 {{ row.detail || '-' }}
@@ -339,7 +339,7 @@ onMounted(() => {
 
 .detail-truncated {
   display: inline-block;
-  max-width: 320px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -55,6 +55,8 @@ const flowKey = ref<number>(0)
 const retrying = ref<boolean>(false)
 // T75 审查中主动中断
 const canceling = ref<boolean>(false)
+// T76 已完成任务重新审查（基于原文件新建任务）
+const rechecking = ref<boolean>(false)
 
 // T55 风险卡片 AI 一键重写示范条款状态
 const rewriteDialogVisible = ref<boolean>(false)
@@ -442,6 +444,34 @@ async function handleCancelFromDetail(): Promise<void> {
   }
 }
 
+/** T76：基于原文件与当前规则配置创建新任务，原审查结果保留。 */
+async function handleRecheckFromDetail(): Promise<void> {
+  if (!task.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将基于原文件「${task.value.file_name}」和当前规则配置创建一条新的审查任务，原任务 #${task.value.id} 的结果会保留。`,
+      '重新审查',
+      { confirmButtonText: '开始重新审查', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return
+  }
+  rechecking.value = true
+  try {
+    const created = await tasksApi.recheck(task.value.id)
+    notificationStore.registerTrackedTask({ taskId: created.id, title: created.title })
+    ElMessage.success(`已创建重新审查任务 #${created.id}`)
+    await router.push(`/tasks/${created.id}`)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '重新审查任务创建失败')
+    ElMessage.error(detail)
+  } finally {
+    rechecking.value = false
+  }
+}
+
 /** 删除记录：二次确认后删除并返回任务中心。 */
 async function handleDeleteFromDetail(): Promise<void> {
   if (!task.value) return
@@ -579,6 +609,14 @@ onMounted(() => {
 
         <div class="action-btn-group">
           <el-button
+            v-if="isRunningOrPending"
+            type="danger"
+            :loading="canceling"
+            @click="handleCancelFromDetail"
+          >
+            中断审查
+          </el-button>
+          <el-button
             :loading="downloadingDocx"
             :disabled="isRunningOrPending"
             @click="handleExportDocx"
@@ -608,6 +646,15 @@ onMounted(() => {
             @click="router.push({ path: '/diff', query: { base_task_id: String(task.id) } })"
           >
             比对修订稿
+          </el-button>
+          <el-button
+            v-if="task.status === 'done'"
+            type="warning"
+            plain
+            :loading="rechecking"
+            @click="handleRecheckFromDetail"
+          >
+            重新审查
           </el-button>
 
           <!-- E1 右上常驻主按钮：针对本合同追问 AI 法务 -->
@@ -650,19 +697,11 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 审查进行中引导骨架区（done 前展示；T75 支持主动中断） -->
+      <!-- 审查进行中引导骨架区（done 前展示；T75 中断入口已上移至右上操作区） -->
       <div v-if="isRunningOrPending" class="cra-card running-guide-card">
         <div class="guide-hd">
           <b>审查进行中，完成后此处将实时展示合同原文批注气泡与风险明细…</b>
-          <el-button
-            type="danger"
-            plain
-            size="small"
-            :loading="canceling"
-            @click="handleCancelFromDetail"
-          >
-            中断审查
-          </el-button>
+          <span class="guide-interrupt-hint">如需停止，可点击右上角「中断审查」</span>
         </div>
         <el-skeleton :rows="6" animated />
       </div>
@@ -880,9 +919,15 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
   font-size: 13.5px;
   color: var(--blue);
   margin-bottom: 16px;
+}
+
+.guide-interrupt-hint {
+  font-size: 12px;
+  color: var(--mut);
 }
 
 /* 主体左右分屏：左 40% / 右 60%，窄屏纵向堆叠 */

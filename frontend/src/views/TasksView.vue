@@ -35,6 +35,10 @@ const total = ref<number>(0)
 const retryLoadingId = ref<number | null>(null)
 // T75 运行中任务中断
 const cancelingId = ref<number | null>(null)
+// T76 重新审查（基于原文件新建任务，保留原结果）
+const recheckLoadingId = ref<number | null>(null)
+// 窄屏（<1360px）隐藏 ID 列，避免任务台账横向溢出
+const isNarrow = ref<boolean>(typeof window !== 'undefined' && window.innerWidth < 1360)
 const tasks = ref<TaskOut[]>([])
 const loading = ref<boolean>(false)
 
@@ -284,6 +288,32 @@ async function handleCancelTask(row: TaskOut): Promise<void> {
   }
 }
 
+async function handleRecheck(row: TaskOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `将基于原文件「${row.file_name}」和当前规则配置创建一条新的审查任务，原任务 #${row.id} 的结果会保留。`,
+      '重新审查',
+      { confirmButtonText: '开始重新审查', cancelButtonText: '取消', type: 'info' },
+    )
+  } catch {
+    return
+  }
+  recheckLoadingId.value = row.id
+  try {
+    const created = await tasksApi.recheck(row.id)
+    notificationStore.registerTrackedTask({ taskId: created.id, title: created.title })
+    ElMessage.success(`已创建重新审查任务 #${created.id}，原任务 #${row.id} 结果保留`)
+    await fetchTasks(true)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '重新审查任务创建失败')
+    ElMessage.error(detail)
+  } finally {
+    recheckLoadingId.value = null
+  }
+}
+
 async function handleDeleteTask(row: TaskOut): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -477,8 +507,14 @@ watch(
   },
 )
 
+function syncViewport(): void {
+  isNarrow.value = typeof window !== 'undefined' && window.innerWidth < 1360
+}
+
 onMounted(() => {
   fetchTasks()
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
 })
 
 onUnmounted(() => {
@@ -486,6 +522,7 @@ onUnmounted(() => {
     window.clearInterval(pollTimer)
     pollTimer = null
   }
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
@@ -568,7 +605,7 @@ onUnmounted(() => {
         @row-click="handleRowClick"
       >
         <!-- 展开行：展示失败任务的 error_msg 人话原因或文件路径详情 -->
-        <el-table-column type="expand">
+        <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div class="expand-detail-box">
               <div v-if="row.status === 'failed'" class="error-banner">
@@ -584,13 +621,13 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="id" label="ID" width="68">
+        <el-table-column v-if="!isNarrow" prop="id" label="ID" width="58">
           <template #default="{ row }">
             <span class="mono-id">#{{ row.id }}</span>
           </template>
         </el-table-column>
 
-        <el-table-column label="任务名称 / 文件名" min-width="230">
+        <el-table-column label="任务名称 / 文件名" min-width="190">
           <template #default="{ row }">
             <div class="task-title-cell">
               <span class="main-title" :title="row.title">{{ row.title }}</span>
@@ -604,7 +641,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="模式 / 立场" min-width="145">
+        <el-table-column label="模式 / 立场" min-width="110">
           <template #default="{ row }">
             <div class="mode-stance-cell">
               <span class="mode-tag" :class="row.mode">
@@ -616,17 +653,14 @@ onUnmounted(() => {
                   · {{ formatBusinessSceneLabel(row.business_scene) }}
                 </template>
               </span>
+              <span v-if="scopeMode === 'all'" class="dept-inline-tag">
+                {{ getTenantName(row.tenant_id) }}
+              </span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="所属部门" width="95">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="状态" width="95">
+        <el-table-column label="状态" width="84">
           <template #default="{ row }">
             <el-tag :type="getStatusTagType(row.status)" size="small" effect="light">
               {{ getStatusText(row.status) }}
@@ -634,7 +668,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="当前节点与进度" min-width="175">
+        <el-table-column label="节点 / 进度" min-width="120">
           <template #default="{ row }">
             <div class="step-progress-cell">
               <div class="step-text">{{ getStepDisplay(row).text }}</div>
@@ -648,7 +682,7 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="风险分布" width="160">
+        <el-table-column label="风险分布" width="120">
           <template #default="{ row }">
             <div v-if="row.status === 'done'" class="risk-pills">
               <span class="tag-pill high">{{ row.high_count }}高</span>
@@ -659,24 +693,19 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="成本 / 耗时" width="125">
+        <el-table-column label="成本 / 耗时" width="112">
           <template #default="{ row }">
             <div class="mono-meta">
               <div>¥{{ Number(row.cost || 0).toFixed(4) }}</div>
               <div class="elapsed-sub">
-                {{ row.elapsed_sec != null ? `${row.elapsed_sec}s` : '-' }}
+                {{ row.elapsed_sec != null ? `${row.elapsed_sec}s` : '-' }} ·
+                {{ formatIsoTime(row.created_at) }}
               </div>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="创建时间" width="110">
-          <template #default="{ row }">
-            <span class="time-cell">{{ formatIsoTime(row.created_at) }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="210" fixed="right">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
             <div class="op-cell">
               <el-button size="small" type="primary" link @click.stop="handleRowClick(row)">
@@ -701,6 +730,16 @@ onUnmounted(() => {
                 @click.stop="handleRetry(row)"
               >
                 重新扫描
+              </el-button>
+              <el-button
+                v-if="row.status === 'done'"
+                size="small"
+                type="warning"
+                link
+                :loading="recheckLoadingId === row.id"
+                @click.stop="handleRecheck(row)"
+              >
+                重新审查
               </el-button>
               <el-button
                 v-if="row.status === 'done' || row.status === 'failed'"
@@ -1202,6 +1241,17 @@ onUnmounted(() => {
 .stance-sub-tag {
   font-size: 11px;
   color: var(--mut);
+  white-space: nowrap;
+}
+
+.dept-inline-tag {
+  font-size: 10.5px;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: #f1f5f9;
+  color: var(--mut);
+  border: 1px solid var(--line);
   white-space: nowrap;
 }
 

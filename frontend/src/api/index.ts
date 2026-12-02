@@ -113,6 +113,10 @@ export const tasksApi = {
   cancel(taskId: number): Promise<{ ok: boolean; task_id: number; status: string; message: string }> {
     return post(`/tasks/${taskId}/cancel`)
   },
+  /** T76 基于原文件与当前规则配置创建一条新的重新审查任务（原任务结果保留）。 */
+  recheck(taskId: number): Promise<TaskOut> {
+    return post<TaskOut>(`/tasks/${taskId}/recheck`)
+  },
   /** T30 删除任务记录（仅终态可删），返回清理掉的文件名清单。 */
   remove(taskId: number): Promise<{ ok: boolean; deleted_task_id: number; removed_files: string[] }> {
     return del(`/tasks/${taskId}`)

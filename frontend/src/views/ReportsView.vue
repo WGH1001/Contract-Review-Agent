@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { reportsApi, tasksApi } from '@/api'
@@ -10,6 +10,8 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const scopeMode = ref<'current' | 'all'>('current')
+// 窄屏（<1360px）隐藏所属部门列，避免报告表格横向溢出
+const isNarrow = ref<boolean>(typeof window !== 'undefined' && window.innerWidth < 1360)
 const keyword = ref<string>('')
 const loading = ref<boolean>(true)
 const doneTasks = ref<TaskOut[]>([])
@@ -136,8 +138,18 @@ async function handleBatchDownloadZip(): Promise<void> {
   }
 }
 
+function syncViewport(): void {
+  isNarrow.value = typeof window !== 'undefined' && window.innerWidth < 1360
+}
+
 onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
   fetchDoneTasks()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
@@ -233,7 +245,7 @@ onMounted(() => {
         >
           <el-table-column type="selection" width="48" />
 
-          <el-table-column prop="id" label="ID" width="76">
+          <el-table-column prop="id" label="ID" width="60">
             <template #default="{ row }">
               <span class="mono-id">#{{ row.id }}</span>
             </template>
@@ -248,7 +260,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="所属部门" width="120">
+          <el-table-column v-if="!isNarrow" label="所属部门" width="100">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
             </template>
@@ -410,7 +422,7 @@ onMounted(() => {
   gap: 16px;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1400px) {
   .reports-grid {
     grid-template-columns: repeat(2, 1fr);
   }

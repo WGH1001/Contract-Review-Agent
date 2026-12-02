@@ -782,3 +782,47 @@ def test_delete_task_cleans_qa_sessions_fk(api_env):
     assert resp.json()["ok"] is True
     with SessionLocal() as session:
         assert session.query(QaSession).filter_by(task_id=tid).count() == 0
+
+
+def test_recheck_done_task_creates_new_copy(api_env):
+    """T76：done 任务重新审查 → 新建任务行并重新入队，原任务结果保留；
+    pending/running 任务重新审查 422。"""
+    client = api_env["client"]
+    worker = api_env["worker"]
+    SessionLocal = api_env["SessionLocal"]
+    files = [("files", ("重新审查合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
+    resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
+                       files=files)
+    old_id = resp.json()[0]["id"]
+    assert worker.wait_all(timeout=60) is True
+    old_detail = client.get(f"/api/tasks/{old_id}").json()
+    old_finding_count = len(old_detail["findings"])
+
+    recheck = client.post(f"/api/tasks/{old_id}/recheck")
+    assert recheck.status_code == 200
+    new_task = recheck.json()
+    assert new_task["id"] != old_id
+    assert new_task["status"] == "pending"
+    assert new_task["file_name"] == "重新审查合同.txt"
+    assert new_task["mode"] == "rules"
+
+    assert worker.wait_all(timeout=60) is True
+    old_after = client.get(f"/api/tasks/{old_id}").json()["task"]
+    new_after = client.get(f"/api/tasks/{new_task['id']}").json()
+    assert old_after["status"] == "done"
+    assert len(old_detail["findings"]) == old_finding_count  # 原结果保留
+    assert new_after["task"]["status"] == "done"
+    assert len(new_after["findings"]) >= 5
+
+    # 运行中任务不允许重新审查（新建任务行会与在途线程竞争）
+    with SessionLocal() as session:
+        running = ReviewTask(
+            title="运行中任务", file_name="a.txt", file_path="E:/x/a.txt",
+            mode="rules", status="running", tenant_id=api_env["t1_id"],
+        )
+        session.add(running)
+        session.commit()
+        running_id = running.id
+    rejected = client.post(f"/api/tasks/{running_id}/recheck")
+    assert rejected.status_code == 422
+    assert "仅已完成/失败任务可重新审查" in rejected.json()["detail"]

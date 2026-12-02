@@ -780,6 +780,103 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             'message': f"任务 #{task_id} 已中断",
         }
 
+    @router.post('/{task_id}/recheck', response_model=TaskOut)
+    def recheck_task(task_id: int):
+        """T76：基于原文件与当前规则配置创建一条新的审查任务（原任务结果保留）。
+
+        与 retry 的区别：
+            - retry 只针对 failed，复用原任务行并覆盖旧结果；
+            - recheck 针对 done/failed，新建任务行，原任务与历史 findings 原样保留，
+              适合“改了规则后想再跑一遍”或“留档对比两次审查结果”。
+        规格:
+            1. 仅 done/failed 可重新审查，pending/running 422；
+            2. 源文件不存在 → 422（请删除记录后重新上传）；
+            3. 新任务继承合同文件、模式、立场、业务场景与创建人；
+            4. 使用当前租户 RuleConfig（阈值/自定义规则）入队。
+        """
+        session = session_factory()
+        try:
+            original = session.query(ReviewTask).filter_by(id=task_id).first()
+            if original is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（id={task_id}）",
+                )
+            if original.status not in ('done', 'failed'):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"仅已完成/失败任务可重新审查，当前状态为 {original.status}",
+                )
+            resolved = resolve_task_file_path(original.file_path)
+            if not resolved.is_file():
+                raise HTTPException(
+                    status_code=422,
+                    detail=(f"源文件已不存在（{original.file_path}），无法重新审查；"
+                            "请删除该记录后重新上传"),
+                )
+            file_path = original.file_path
+            if not Path(file_path).is_file():
+                file_path = str(resolved)
+
+            tenant = session.query(Tenant).filter_by(id=original.tenant_id).first()
+            tenant_code = (tenant.code or 'default') if tenant else 'default'
+            rule_cfg = session.query(RuleConfig).filter_by(tenant_id=original.tenant_id).first()
+            disabled_rule_ids = (
+                list(rule_cfg.disabled_rule_ids)
+                if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
+                else None
+            )
+            custom_rules = (
+                list(rule_cfg.custom_rules)
+                if (rule_cfg is not None and rule_cfg.custom_rules)
+                else None
+            )
+            raw_sp = getattr(original, 'stance_parsed', None)
+            stance_ctx = raw_sp if isinstance(raw_sp, dict) and raw_sp else None
+            new_task = ReviewTask(
+                title=original.title,
+                file_name=original.file_name,
+                file_path=file_path,
+                contract_type=original.contract_type,
+                our_side=getattr(original, 'our_side', None),
+                business_scene=getattr(original, 'business_scene', None) or 'general',
+                stance_input=getattr(original, 'stance_input', None),
+                stance_parsed=raw_sp if isinstance(raw_sp, dict) else None,
+                mode=original.mode or 'rules',
+                status='pending',
+                tenant_id=original.tenant_id,
+                creator_id=original.creator_id,
+            )
+            session.add(new_task)
+            session.flush()
+            enqueue = {
+                'task_id': new_task.id,
+                'file_path': file_path,
+                'mode': new_task.mode,
+                'tenant_db_id': new_task.tenant_id,
+                'tenant_code': tenant_code,
+                'disabled_rule_ids': disabled_rule_ids,
+                'custom_rules': custom_rules,
+                'our_side': getattr(new_task, 'our_side', None),
+                'business_scene': getattr(new_task, 'business_scene', None) or 'general',
+                'meta_overrides': _build_meta_overrides(rule_cfg),
+                'stance_context': stance_ctx,
+            }
+            out = _task_to_out(new_task)
+            session.commit()
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"重新审查任务创建失败：{e}") from e
+        finally:
+            session.close()
+
+        worker.submit_task(**enqueue)
+        cache_mod.invalidate_dashboard()
+        return out
+
     @router.post('/{task_id}/retry', response_model=TaskOut)
     def retry_task(task_id: int,
                    mode: str = Form(None),

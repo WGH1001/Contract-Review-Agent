@@ -407,25 +407,25 @@ onUnmounted(() => {
         />
 
         <el-table v-else :data="urgentTasks" stripe style="width: 100%">
-          <el-table-column prop="id" label="ID" width="70">
+          <el-table-column prop="id" label="ID" width="60">
             <template #default="{ row }">
               <span class="mono-id">#{{ row.id }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="合同名称" min-width="220" show-overflow-tooltip>
+          <el-table-column label="合同名称" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="task-link" @click="goDetail(row)">{{ row.title || row.file_name }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="所属部门" width="110">
+          <el-table-column label="所属部门" width="90">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ getTenantNameById(row.tenant_id) }}</el-tag>
             </template>
           </el-table-column>
 
-          <el-table-column label="审查模式" width="120">
+          <el-table-column label="审查模式" width="100">
             <template #default="{ row }">
               <span class="mode-badge" :class="row.mode">
                 {{ row.mode === 'llm' ? '规则 + AI 语义' : '纯规则' }}
@@ -433,7 +433,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="风险分布" width="190">
+          <el-table-column label="风险分布" width="160">
             <template #default="{ row }">
               <div class="risk-badges">
                 <span class="tag-pill high">{{ row.high_count }} 高</span>
@@ -443,19 +443,19 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="耗时" width="90">
+          <el-table-column label="耗时" width="80">
             <template #default="{ row }">
               <span class="mono-txt">{{ row.elapsed_sec != null ? `${row.elapsed_sec}s` : '-' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="80">
             <template #default>
               <el-tag type="success" size="small">已完成</el-tag>
             </template>
           </el-table-column>
 
-          <el-table-column label="快捷操作" width="220" fixed="right">
+          <el-table-column label="快捷操作" width="190" fixed="right">
             <template #default="{ row }">
               <div class="op-row">
                 <el-button
