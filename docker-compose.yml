@@ -66,7 +66,9 @@ services:
       - ./data/pgdata:/var/lib/postgresql/data
     ports:
       # T53：仅绑定宿主机回环——外部机器不可达，保留本机 psql 运维通道
-      - "127.0.0.1:5432:5432"
+      # T75：宿主机端口变量化（默认 5432，服务器行为不变）；本地多项目并存时
+      #       .env 设 POSTGRES_PORT 避让（本项目 15431 / BidGuard 15432 / WebOperon 15433）
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cra_user} -d contract_review"]
       interval: 5s
@@ -87,7 +89,8 @@ services:
   # ----------------------------------------------------------------------------
   # T62：Nginx 入口层——对外唯一窗口（80），静态资源直发 + /api/ 反代 app:8000
   # SSE 防缓冲（proxy_buffering off）见 deploy/nginx/nginx.conf；对外端口可经 .env 的
-  # APP_PORT 改道（默认 80，本机 80 被系统占用时设 APP_PORT=8080 等）
+  # APP_PORT 改道（默认 80，服务器部署保持 80；本机多项目并存时本项目用 8079，
+  # 与 BidGuard 8000 / WebOperon 8080 错开）
   # ----------------------------------------------------------------------------
   nginx:
     image: nginx:alpine

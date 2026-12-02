@@ -707,6 +707,79 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
 
     # ── T30 失败任务重试 / 删除记录 ──────────────────────────────────
 
+    @router.post('/{task_id}/cancel')
+    def cancel_task(task_id: int,
+                    current_user: Optional[dict] = Depends(get_optional_user)):
+        """T75：协作式中断排队/运行中的审查任务（参考 BidGuard E30 实现）。
+
+        规格:
+            1. 仅 pending / running 可中断；done/failed 等终态返回 409（无需中断）；
+            2. 置 worker 中断令牌 → 审查线程在下一个节点边界停止，绝不落半程 findings；
+            3. 状态立即落 failed + error_msg='用户中断' 并广播 SSE 终态帧，
+               前端铃铛/进度条即时收到终态，无需等待线程真正退出；
+            4. 清理该任务残留 findings（重试场景），避免中断后仍展示上一轮风险；
+            5. 删除护栏：DELETE 仍只允许终态，因此“中断→删除”不会与在途线程竞争。
+        """
+        session = session_factory()
+        latest = worker.broadcaster.latest(task_id)
+        try:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"审查任务不存在（task_id={task_id}）",
+                )
+            if task.status not in ('pending', 'running'):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"任务已结束（当前状态 {task.status}），无需中断",
+                )
+
+            worker.request_cancel(task_id)
+            session.query(ReviewFinding).filter_by(task_id=task_id).delete()
+            task.status = 'failed'
+            task.error_msg = '用户中断'
+            if not task.current_step:
+                task.current_step = 'PARSE'
+            failed_step = task.current_step
+            elapsed = float(task.elapsed_sec or 0.0)
+            session.commit()
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception as e:
+            session.rollback()
+            raise HTTPException(status_code=500, detail=f"中断任务失败：{e}") from e
+        finally:
+            session.close()
+
+        progress = int(latest.progress) if latest is not None else 0
+        current_step = (
+            latest.current_step
+            if latest is not None and latest.current_step
+            else failed_step
+        )
+        worker.broadcaster.publish(
+            task_id,
+            TaskProgressMessage(
+                task_id=task_id,
+                status='failed',
+                current_step=current_step,
+                step_status='failed',
+                progress=max(0, min(100, progress)),
+                detail='审查已中断：用户中断',
+                elapsed_sec=round(float(latest.elapsed_sec) if latest is not None else elapsed, 2),
+                error='用户中断',
+            ),
+        )
+        cache_mod.invalidate_dashboard()
+        return {
+            'ok': True,
+            'task_id': task_id,
+            'status': 'failed',
+            'message': f"任务 #{task_id} 已中断",
+        }
+
     @router.post('/{task_id}/retry', response_model=TaskOut)
     def retry_task(task_id: int,
                    mode: str = Form(None),
@@ -826,8 +899,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             if task.status not in ('done', 'failed'):
                 raise HTTPException(
                     status_code=422,
-                    detail=f"任务仍在 {task.status}，暂不能删除；请等待终态后再操作",
+                    detail=f"任务仍在 {task.status}，暂不能删除；请先中断并等待终态后再操作",
                 )
+            # T75：删除前兜底置一次中断令牌——极端的“刚置 failed、线程仍在收尾”
+            # 窗口里也不会再有写库动作；数据库层短事务，不存在锁死。
+            worker.request_cancel(task_id)
             file_path = task.file_path
             # T69：先清理问答历史等从表引用（qa_sessions.task_id 外键指向本任务，
             # 不清会在 PostgreSQL 下触发 ForeignKeyViolation 使删除整体失败）

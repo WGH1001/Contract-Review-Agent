@@ -13,6 +13,7 @@ import './styles/main.css'
 // ElMessageBox）与 v-loading 指令的样式不经过模板解析器，需手动补齐：
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/notification/style/css'
 import 'element-plus/es/components/loading/style/css'
 
 const app = createApp(App)

@@ -7,6 +7,7 @@ import { post } from '@/api/http'
 import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { useTaskNotificationsStore } from '@/stores/taskNotifications'
 import { formatBusinessSceneLabel } from '@/utils/domainClassifier'
 
 import FlowStepper from '@/components/FlowStepper.vue'
@@ -18,6 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const notificationStore = useTaskNotificationsStore()
 
 const routeIdRaw = computed<string>(() => String(route.params.id || '').trim())
 const taskId = computed<number>(() => {
@@ -51,6 +53,8 @@ const clauseViewerRef = ref<InstanceType<typeof ClauseViewer> | null>(null)
 // T30 失败任务补救：FlowStepper 重挂载 key + 重试 loading
 const flowKey = ref<number>(0)
 const retrying = ref<boolean>(false)
+// T75 审查中主动中断
+const canceling = ref<boolean>(false)
 
 // T55 风险卡片 AI 一键重写示范条款状态
 const rewriteDialogVisible = ref<boolean>(false)
@@ -125,6 +129,12 @@ async function loadTaskDetail(showSkeleton = true): Promise<void> {
     // 进行中时不渲染半成品 findings，待 SSE finished 后全量展示
     if (res.task.status === 'pending' || res.task.status === 'running') {
       findings.value = []
+      // T75：直接进入详情页也纳入全局通知跟踪（离开页面后完成仍有提醒）
+      notificationStore.registerTrackedTask({
+        taskId: res.task.id,
+        title: res.task.title,
+        status: res.task.status,
+      })
     } else {
       findings.value = res.findings || []
     }
@@ -402,6 +412,36 @@ async function handleRetryFromDetail(): Promise<void> {
   }
 }
 
+/** T75：中断当前审查任务（协作式取消，半程结果不落库）。 */
+async function handleCancelFromDetail(): Promise<void> {
+  if (!task.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定中断任务 #${task.value.id}「${task.value.title}」吗？中断后半程风险不会写入报告，可在任务中心重新扫描或删除。`,
+      '中断审查任务',
+      { confirmButtonText: '确认中断', cancelButtonText: '继续审查', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  canceling.value = true
+  try {
+    await tasksApi.cancel(task.value.id)
+    notificationStore.untrackTask(task.value.id)
+    ElMessage.success('任务已中断')
+    await loadTaskDetail(false)
+    // 强制重挂载 FlowStepper，以 failed('用户中断') 终态渲染
+    flowKey.value++
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '中断任务失败')
+    ElMessage.error(detail)
+  } finally {
+    canceling.value = false
+  }
+}
+
 /** 删除记录：二次确认后删除并返回任务中心。 */
 async function handleDeleteFromDetail(): Promise<void> {
   if (!task.value) return
@@ -593,9 +633,12 @@ onMounted(() => {
         @finished="handleStreamFinished"
       />
 
-      <!-- T30 失败任务补救操作条 -->
+      <!-- T30 失败任务补救操作条（T75：区分“用户主动中断”与“执行失败”） -->
       <div v-if="task.status === 'failed'" class="cra-card failed-action-bar">
-        <span class="failed-hint">
+        <span v-if="task.error_msg === '用户中断'" class="failed-hint">
+          该任务已由用户主动中断，半程风险结果未写入报告。可重新扫描，或删除记录后重新上传。
+        </span>
+        <span v-else class="failed-hint">
           该记录审查中断。可开启 <b>OCR 重新扫描</b>（扫描件/图片型 PDF 将自动逐页识别并缓存），
           或删除记录后重新上传。
         </span>
@@ -607,10 +650,19 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 审查进行中引导骨架区（done 前展示） -->
+      <!-- 审查进行中引导骨架区（done 前展示；T75 支持主动中断） -->
       <div v-if="isRunningOrPending" class="cra-card running-guide-card">
         <div class="guide-hd">
           <b>审查进行中，完成后此处将实时展示合同原文批注气泡与风险明细…</b>
+          <el-button
+            type="danger"
+            plain
+            size="small"
+            :loading="canceling"
+            @click="handleCancelFromDetail"
+          >
+            中断审查
+          </el-button>
         </div>
         <el-skeleton :rows="6" animated />
       </div>
@@ -824,6 +876,10 @@ onMounted(() => {
 }
 
 .guide-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 13.5px;
   color: var(--blue);
   margin-bottom: 16px;

@@ -109,6 +109,10 @@ export const tasksApi = {
     if (mode) fd.append('mode', mode)
     return post<TaskOut>(`/tasks/${taskId}/retry`, fd)
   },
+  /** T75 协作式中断排队/运行中任务（终态任务返回 409）。 */
+  cancel(taskId: number): Promise<{ ok: boolean; task_id: number; status: string; message: string }> {
+    return post(`/tasks/${taskId}/cancel`)
+  },
   /** T30 删除任务记录（仅终态可删），返回清理掉的文件名清单。 */
   remove(taskId: number): Promise<{ ok: boolean; deleted_task_id: number; removed_files: string[] }> {
     return del(`/tasks/${taskId}`)

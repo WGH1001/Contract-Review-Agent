@@ -15,11 +15,13 @@ import type {
 } from '@/api/types'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useTaskNotificationsStore } from '@/stores/taskNotifications'
 import { BUSINESS_SCENE_OPTIONS, formatBusinessSceneLabel } from '@/utils/domainClassifier'
 
 const router = useRouter()
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const notificationStore = useTaskNotificationsStore()
 
 // 列表查询与分页状态
 const scopeMode = ref<'current' | 'all'>('current')
@@ -31,6 +33,8 @@ const pageSize = ref<number>(10)
 const total = ref<number>(0)
 // T30 失败任务重试 / 删除记录
 const retryLoadingId = ref<number | null>(null)
+// T75 运行中任务中断
+const cancelingId = ref<number | null>(null)
 const tasks = ref<TaskOut[]>([])
 const loading = ref<boolean>(false)
 
@@ -239,6 +243,8 @@ async function handleRetry(row: TaskOut): Promise<void> {
   retryLoadingId.value = row.id
   try {
     await tasksApi.retry(row.id)
+    // T75：重新扫描后重新纳入全局通知跟踪
+    notificationStore.registerTrackedTask({ taskId: row.id, title: row.title })
     ElMessage.success(`任务 #${row.id} 已重新入队，将自动启用 OCR 扫描件兜底`)
     await fetchTasks(true)
   } catch (err: unknown) {
@@ -248,6 +254,33 @@ async function handleRetry(row: TaskOut): Promise<void> {
     ElMessage.error(detail)
   } finally {
     retryLoadingId.value = null
+  }
+}
+
+async function handleCancelTask(row: TaskOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定中断任务 #${row.id}「${row.title}」吗？中断后任务将置为失败，可在本页重新扫描或删除。`,
+      '中断审查任务',
+      { confirmButtonText: '确认中断', cancelButtonText: '继续审查', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  cancelingId.value = row.id
+  try {
+    await tasksApi.cancel(row.id)
+    // 用户主动中断已即时给出反馈，移出通知跟踪避免重复弹错
+    notificationStore.untrackTask(row.id)
+    ElMessage.success(`任务 #${row.id} 已中断`)
+    await fetchTasks(true)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '中断任务失败')
+    ElMessage.error(detail)
+  } finally {
+    cancelingId.value = null
   }
 }
 
@@ -415,6 +448,10 @@ async function submitNewTasks(): Promise<void> {
   submitting.value = true
   try {
     const created = await tasksApi.create(formData)
+    // T75：批量创建后逐个纳入全局通知跟踪（完成/失败/中断都会在顶栏提醒）
+    for (const task of created) {
+      notificationStore.registerTrackedTask({ taskId: task.id, title: task.title })
+    }
     createDialogVisible.value = false
     selectedFiles.value = []
     ElMessage.success(
@@ -639,11 +676,21 @@ onUnmounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <div class="op-cell">
               <el-button size="small" type="primary" link @click.stop="handleRowClick(row)">
                 详情
+              </el-button>
+              <el-button
+                v-if="row.status === 'pending' || row.status === 'running'"
+                size="small"
+                type="danger"
+                link
+                :loading="cancelingId === row.id"
+                @click.stop="handleCancelTask(row)"
+              >
+                中断
               </el-button>
               <el-button
                 v-if="row.status === 'failed'"

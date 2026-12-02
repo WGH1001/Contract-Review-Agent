@@ -58,6 +58,21 @@ VERIFY = 'VERIFY'
 REPORT = 'REPORT'
 
 
+class ReviewCancelled(Exception):
+    """T75 协作式中断信号：用户在任务运行中点了「中断」。
+
+    worker 通过 should_cancel 回调在节点边界检查该状态；命中即抛出本异常，
+    由 worker 捕获后落库 failed('用户中断') 并广播 SSE 终态帧。
+    注意：它不是审查失败——不写入任何半程 findings。
+    """
+
+
+def _check_cancel(should_cancel):
+    """T75 中断检查点：should_cancel 为 None 时零行为变化（全部旧调用兼容）。"""
+    if should_cancel is not None and should_cancel():
+        raise ReviewCancelled('用户中断')
+
+
 def _emit_step(on_step, step_name: str, status: str, detail: str, elapsed: float = 0.0):
     """线程安全地触发 on_step 回调：捕获回调内部一切异常，绝不中断审查主流程。"""
     if on_step is None:
@@ -73,7 +88,8 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
                tenant_id: str = 'default', disabled_rule_ids: list[str] = None,
                custom_rules: list[dict] = None, our_side: str = None,
                business_scene: str = 'general', meta_overrides: dict = None,
-               stance_context: dict = None, client=None) -> ReviewResult:
+               stance_context: dict = None, client=None,
+               should_cancel=None) -> ReviewResult:
     """执行一次完整合同审查。
 
     Args:
@@ -89,9 +105,14 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         business_scene: T70 合同业务场景（'general' | 'software_service' | 'hardware_purchase'）。
         meta_overrides: T70 从数据库 RuleConfig 透传的阈值与城市/立场覆盖。
         client: T74 可选注入的 LLMClient 实例（如用户个人模型配置）；None 时回退 llm_gateway.get_llm_client()。
+        should_cancel: T75 可选协作式中断回调（无参返回 bool）；None 时行为与旧版完全一致。
+                       运行时在节点边界检查，命中抛 ReviewCancelled（不落任何半程结果）。
     """
     total_start_time = time.perf_counter()
     trace = []
+
+    # T75：进入审查前先响应一次中断（排队期间被取消的任务直接不启动）
+    _check_cancel(should_cancel)
 
     # --- 1. PARSE ---
     step_start = time.perf_counter()
@@ -111,6 +132,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
     parse_detail = f'{doc.pages}页, {len(doc.text)}字符'
     trace.append({'step': PARSE, 'detail': parse_detail, 'elapsed': round(step_elapsed, 2)})
     _emit_step(on_step, PARSE, 'done', parse_detail, step_elapsed)
+    _check_cancel(should_cancel)
 
     # --- 1.5 PREPROCESS（T18 可选接入，默认 preprocess=False 零变化） ---
     review_text = doc.text
@@ -145,6 +167,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
             })
 
     # --- 2. SPLIT ---
+    _check_cancel(should_cancel)
     step_start = time.perf_counter()
     _emit_step(on_step, SPLIT, 'running', '正在切分合同条款', 0.0)
     try:
@@ -157,6 +180,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
     split_detail = f'{len(clauses)}条款'
     trace.append({'step': SPLIT, 'detail': split_detail, 'elapsed': round(step_elapsed, 2)})
     _emit_step(on_step, SPLIT, 'done', split_detail, step_elapsed)
+    _check_cancel(should_cancel)
 
     # 初始化 W2 变量与立场/场景上下文
     contract_type = None
@@ -226,6 +250,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
         extract_detail = f'合同类型: {contract_type or "未识别"}（立场: {effective_our_side}）'
         trace.append({'step': LLM_EXTRACT, 'detail': extract_detail, 'elapsed': round(step_elapsed, 2)})
         _emit_step(on_step, LLM_EXTRACT, 'done', extract_detail, step_elapsed)
+        _check_cancel(should_cancel)
 
     # --- 3. RULE_CHECK ---
     step_start = time.perf_counter()
@@ -252,6 +277,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
     rule_detail = f'发现{len(findings)}处风险'
     trace.append({'step': RULE_CHECK, 'detail': rule_detail, 'elapsed': round(step_elapsed, 2)})
     _emit_step(on_step, RULE_CHECK, 'done', rule_detail, step_elapsed)
+    _check_cancel(should_cancel)
 
     if use_llm:
         # --- LLM_SEMANTIC ---
@@ -279,6 +305,7 @@ def run_review(file_path: str, config_dir=None, use_llm: bool = False,
             cost = usage.get('cost', 0.0)
 
     # --- 4. REPORT ---
+    _check_cancel(should_cancel)
     step_start = time.perf_counter()
     _emit_step(on_step, REPORT, 'running', '正在汇总生成报告数据', 0.0)
     try:

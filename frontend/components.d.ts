@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     ClauseViewer: typeof import('./src/components/ClauseViewer.vue')['default']
     ElAlert: typeof import('element-plus/es/components/alert/index')['ElAlert']
+    ElBadge: typeof import('element-plus/es/components/badge/index')['ElBadge']
     ElButton: typeof import('element-plus/es/components/button/index')['ElButton']
     ElDialog: typeof import('element-plus/es/components/dialog/index')['ElDialog']
     ElDropdown: typeof import('element-plus/es/components/dropdown/index')['ElDropdown']
@@ -27,6 +28,7 @@ declare module 'vue' {
     ElMenuItem: typeof import('element-plus/es/components/menu/index')['ElMenuItem']
     ElOption: typeof import('element-plus/es/components/select/index')['ElOption']
     ElPagination: typeof import('element-plus/es/components/pagination/index')['ElPagination']
+    ElPopover: typeof import('element-plus/es/components/popover/index')['ElPopover']
     ElProgress: typeof import('element-plus/es/components/progress/index')['ElProgress']
     ElRadio: typeof import('element-plus/es/components/radio/index')['ElRadio']
     ElRadioButton: typeof import('element-plus/es/components/radio/index')['ElRadioButton']

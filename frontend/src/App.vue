@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Bell,
   ChatDotRound,
   Collection,
   Compass,
@@ -21,13 +22,58 @@ import {
 import { modelConfigApi } from '@/api'
 import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import {
+  useTaskNotificationsStore,
+  type TaskNotificationItem,
+  type TrackedReviewTask,
+} from '@/stores/taskNotifications'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const notificationStore = useTaskNotificationsStore()
+const notifPopoverOpen = ref(false)
 
 const isLoginPage = computed(() => route.path === '/login')
+
+// T75：登录态 → 通知作用域同步（按账号/租户隔离历史；登出清空内存态）
+watch(
+  () => [authStore.isAuthenticated, authStore.user?.username, authStore.tenantId] as const,
+  ([authed, username, tid]) => {
+    if (authed && username) {
+      notificationStore.syncUserScope(username, tid)
+    } else {
+      notificationStore.stopAndReset()
+      notifPopoverOpen.value = false
+    }
+  },
+  { immediate: true },
+)
+
+function formatNotifTime(iso: string): string {
+  try {
+    const dt = new Date(iso)
+    if (Number.isNaN(dt.getTime())) return ''
+    return dt.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
+function handleClickTrackedTask(job: TrackedReviewTask): void {
+  notifPopoverOpen.value = false
+  notificationStore.navigateToTask(job.taskId)
+}
+
+function handleClickNotification(item: TaskNotificationItem): void {
+  notifPopoverOpen.value = false
+  notificationStore.openNotification(item)
+}
 
 // T50：检测 URL 带 ?embed=1 → 收起侧栏与顶栏用户菜单（纯 UI 收敛，不改任何既有路由行为）
 const embedLatched = ref<boolean>(
@@ -356,6 +402,110 @@ onMounted(() => {
       </div>
 
       <div class="header-spacer"></div>
+
+      <!-- T75：全局后台任务与完成通知中心（跨页保活，点击直达审查详情） -->
+      <el-popover
+        v-model:visible="notifPopoverOpen"
+        placement="bottom-end"
+        :width="370"
+        trigger="click"
+      >
+        <template #reference>
+          <el-badge
+            :value="notificationStore.unreadCount"
+            :hidden="notificationStore.unreadCount === 0"
+            :max="99"
+            class="task-notif-badge"
+          >
+            <button
+              type="button"
+              class="task-notif-btn"
+              :class="{ 'is-running': notificationStore.runningCount > 0 }"
+              title="查看后台审查任务进度与完成通知"
+            >
+              <span
+                v-if="notificationStore.runningCount > 0"
+                class="task-notif-pulse"
+              ></span>
+              <el-icon><Bell /></el-icon>
+              <span>
+                {{
+                  notificationStore.runningCount > 0
+                    ? `任务运行中 (${notificationStore.runningCount})`
+                    : '任务通知'
+                }}
+              </span>
+            </button>
+          </el-badge>
+        </template>
+
+        <div class="task-notif-pop">
+          <div class="task-notif-hd">
+            <span class="task-notif-title">后台任务与完成通知</span>
+            <div class="task-notif-ops">
+              <button
+                v-if="notificationStore.unreadCount > 0"
+                type="button"
+                class="task-notif-link"
+                @click="notificationStore.markAllRead()"
+              >
+                全部已读
+              </button>
+              <button
+                v-if="notificationStore.notifications.length > 0"
+                type="button"
+                class="task-notif-link muted"
+                @click="notificationStore.clearNotifications()"
+              >
+                清空
+              </button>
+            </div>
+          </div>
+
+          <div v-if="notificationStore.trackedTasks.length > 0" class="task-notif-sec">
+            <div class="task-notif-sec-label">
+              正在运行 ({{ notificationStore.trackedTasks.length }})
+            </div>
+            <div
+              v-for="job in notificationStore.trackedTasks"
+              :key="job.taskId"
+              class="task-notif-item is-active"
+              @click="handleClickTrackedTask(job)"
+            >
+              <div class="task-notif-item-top">
+                <span class="task-notif-kind">合同审查</span>
+                <span class="task-notif-time">{{ job.progress }}%</span>
+              </div>
+              <div class="task-notif-item-title">{{ job.title }}</div>
+              <div class="task-notif-item-summary">{{ job.stageDetail }}</div>
+            </div>
+          </div>
+
+          <div class="task-notif-sec">
+            <div class="task-notif-sec-label">近期完成记录</div>
+            <div
+              v-if="notificationStore.notifications.length === 0"
+              class="task-notif-empty"
+            >
+              暂无任务完成通知；上传合同发起审查后，完成或中断会自动在此提醒。
+            </div>
+            <div
+              v-for="item in notificationStore.notifications"
+              :key="item.id"
+              class="task-notif-item"
+              :class="[`tone-${item.tone}`, { 'is-unread': !item.read }]"
+              @click="handleClickNotification(item)"
+            >
+              <div class="task-notif-item-top">
+                <span class="task-notif-kind">合同审查</span>
+                <span class="task-notif-time">{{ formatNotifTime(item.createdAt) }}</span>
+              </div>
+              <div class="task-notif-item-title">{{ item.title }}</div>
+              <div class="task-notif-item-summary">{{ item.summary }}</div>
+            </div>
+          </div>
+        </div>
+      </el-popover>
 
       <!-- 多租户部门切换下拉 -->
       <el-dropdown trigger="click" @command="handleTenantCommand">
@@ -915,5 +1065,190 @@ onMounted(() => {
 .footer-right {
   display: flex;
   gap: 8px;
+}
+
+/* ── T75 顶栏任务通知中心 ─────────────────────────────────────────── */
+.task-notif-badge {
+  line-height: 1;
+}
+
+.task-notif-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--txt);
+  font-size: 12.5px;
+  cursor: pointer;
+  position: relative;
+  transition: all 0.15s;
+}
+
+.task-notif-btn:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.task-notif-btn.is-running {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.task-notif-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3b82f6;
+  animation: taskNotifPulse 1.6s infinite;
+}
+
+@keyframes taskNotifPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(59, 130, 246, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+  }
+}
+
+.task-notif-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.task-notif-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.task-notif-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.task-notif-ops {
+  display: flex;
+  gap: 10px;
+}
+
+.task-notif-link {
+  border: none;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.task-notif-link.muted {
+  color: #94a3b8;
+}
+
+.task-notif-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task-notif-sec-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  letter-spacing: 0.2px;
+}
+
+.task-notif-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.task-notif-item {
+  padding: 9px 10px;
+  border: 1px solid #eef2f7;
+  border-left: 3px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.task-notif-item:hover {
+  border-color: #dbeafe;
+  background: #f8fbff;
+}
+
+.task-notif-item.is-active {
+  border-left-color: #3b82f6;
+  background: #f8fbff;
+}
+
+.task-notif-item.is-unread {
+  background: #f8fbff;
+}
+
+.task-notif-item.tone-success {
+  border-left-color: #22c55e;
+}
+
+.task-notif-item.tone-warning {
+  border-left-color: #f59e0b;
+}
+
+.task-notif-item.tone-error {
+  border-left-color: #ef4444;
+}
+
+.task-notif-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.task-notif-kind {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.task-notif-time {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.task-notif-item-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-notif-item-summary {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
 }
 </style>

@@ -43,7 +43,7 @@ from backend.schemas import (
 )
 from backend.utils.user_llm import resolve_user_llm_client_by_user_id
 from core.feedback import apply_feedback
-from core.orchestrator import run_review
+from core.orchestrator import ReviewCancelled, run_review
 
 # progress 线性映射基准：共 len(CURRENT_STEPS) 步，REPORT done 时=100
 _PROGRESS_DENOM = len(CURRENT_STEPS)
@@ -136,6 +136,7 @@ class TaskWorker:
         )
         self._lock = threading.Condition(threading.Lock())
         self._in_flight: set[int] = set()          # 当前排队或执行中的 task_id 去重集
+        self._cancel_flags: dict[int, threading.Event] = {}  # T75：task_id → 协作式中断令牌
         self._completed_ids: set[int] = set()      # 已完成（done）的 task_id 幂等保护集
         self._max_progress: dict[int, int] = {}    # task_id -> 已发出的最大 progress（单调不回退）
         self._shutdown = False
@@ -177,6 +178,8 @@ class TaskWorker:
                 self._completed_ids.discard(tid)
             self._in_flight.add(tid)
             self._max_progress.setdefault(tid, 0)
+            # T75：每次入队生成新的中断令牌（排队/运行中均可被取消接口置位）
+            self._cancel_flags[tid] = threading.Event()
 
         eff_mode = mode if mode in ('rules', 'llm') else 'rules'
         eff_tenant_code = (
@@ -193,9 +196,14 @@ class TaskWorker:
 
         # T41：Redis 模式 → 任务负载 RPUSH 进 Redis 队列，由消费者线程认领
         if self._redis is not None:
-            self._redis_submit(tid, file_path, eff_mode, eff_tenant_code,
-                               eff_disabled, bool(preprocess), eff_custom,
-                               eff_side, eff_scene, eff_meta, eff_stance_ctx)
+            if not self._redis_submit(tid, file_path, eff_mode, eff_tenant_code,
+                                      eff_disabled, bool(preprocess), eff_custom,
+                                      eff_side, eff_scene, eff_meta, eff_stance_ctx):
+                # T75：幂等去重跳过时同步回收在途占位与中断令牌，防内存泄漏
+                with self._lock:
+                    self._in_flight.discard(tid)
+                    self._cancel_flags.pop(tid, None)
+                    self._lock.notify_all()
             return
 
         try:
@@ -245,20 +253,55 @@ class TaskWorker:
                 self._redis.srem(self._redis_queued, tid)
             self._in_flight.discard(tid)
             self._max_progress.pop(tid, None)
+            # T75：删除前后若仍有在途线程，先置中断令其即刻失效；
+            # 令牌本身由 worker 的 finally 按实例比对清理（不在此 pop，防止丢信号）。
+            ev = self._cancel_flags.get(tid)
+            if ev is not None:
+                ev.set()
             self._lock.notify_all()
+
+    # ── T75 协作式中断：排队/运行中任务可被用户取消 ──────────────────
+
+    def request_cancel(self, task_id: int) -> bool:
+        """向在途/排队任务发送协作式中断信号（幂等）。
+
+        返回 True 表示命中本进程登记的任务；False 表示该任务不在本进程队列
+        （例如服务重启后遗留的 pending 行，由取消接口直接落库 failed 即可）。
+        """
+        tid = int(task_id)
+        with self._lock:
+            ev = self._cancel_flags.get(tid)
+            if ev is None:
+                return False
+            ev.set()
+            return True
+
+    def is_cancel_requested(self, task_id: int) -> bool:
+        """查询任务是否已收到中断指令。"""
+        tid = int(task_id)
+        with self._lock:
+            ev = self._cancel_flags.get(tid)
+            return bool(ev is not None and ev.is_set())
+
+    def check_cancelled(self, task_id: int) -> None:
+        """中断检查点：命中即抛 ReviewCancelled，由调用方按取消收尾（不写半程结果）。"""
+        if self.is_cancel_requested(task_id):
+            raise ReviewCancelled('用户中断')
 
     def _redis_submit(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
                       preprocess: bool, custom_rules: list = None,
                       our_side: str = None, business_scene: str = 'general',
-                      meta_overrides: dict = None, stance_context: dict = None) -> None:
-        """T41：Redis 队列入队（幂等：queued/completed 双 SET 去重）。"""
+                      meta_overrides: dict = None, stance_context: dict = None) -> bool:
+        """T41：Redis 队列入队（幂等：queued/completed 双 SET 去重）。
+
+        返回 True=已入队；False=幂等去重跳过（T75 起供调用方回收在途占位）。"""
         if self._redis.sismember(self._redis_completed, task_id):
             if not self._reused_pending_row(task_id):
-                return
+                return False
             self._redis.srem(self._redis_completed, task_id)
         if self._redis.sismember(self._redis_queued, task_id):
-            return
+            return False
         payload = json.dumps({
             'task_id': task_id,
             'file_path': file_path,
@@ -276,6 +319,7 @@ class TaskWorker:
         pipe.sadd(self._redis_queued, task_id)
         pipe.rpush(self._redis_qkey, payload)
         pipe.execute()
+        return True
 
     def _redis_consume_loop(self) -> None:
         """T41：消费者线程——BLPOP 认领任务负载后交本实例线程池执行。
@@ -301,6 +345,8 @@ class TaskWorker:
                     break
                 self._in_flight.add(tid)
                 self._max_progress.setdefault(tid, 0)
+                # T75：保留生产者入队时创建的令牌（排队期间取消可立即置位）
+                self._cancel_flags.setdefault(tid, threading.Event())
             self._executor.submit(
                 self._execute_task, tid, payload['file_path'],
                 payload['mode'], payload['tenant_code'],
@@ -370,6 +416,61 @@ class TaskWorker:
         finally:
             session.close()
 
+    def _is_current_run(self, task_id: int, cancel_ev: Optional[threading.Event]) -> bool:
+        """T75：当前线程持有的中断令牌是否仍是该任务的最新一轮（防旧线程误伤新任务）。
+
+        SQLite rowid 删除后可复用：取消后立即删除并重新上传，新任务可能复用小
+        id 并创建新令牌；旧线程收尾时不得把新行标成 failed。
+        """
+        if cancel_ev is None:
+            return True
+        with self._lock:
+            return self._cancel_flags.get(int(task_id)) is cancel_ev
+
+    def _mark_task_failed(self, task_id: int, last_step_holder: dict, err_text: str,
+                          cancel_ev: Optional[threading.Event] = None) -> None:
+        """T75：把任务落为 failed 并广播终态帧（执行失败与用户中断共用，幂等）。
+
+        任务行已被删除时静默跳过；DB 写失败也不影响 SSE 终态广播。
+        若本轮令牌已被新一轮运行替换（id 复用），直接放弃，不写新任务。
+        """
+        if not self._is_current_run(task_id, cancel_ev):
+            return
+        failed_step = (
+            last_step_holder['step']
+            if last_step_holder.get('step') in CURRENT_STEPS
+            else 'PARSE'
+        )
+        curr_prog = self._next_monotonic_progress(
+            task_id, _step_to_progress(failed_step, 'failed')
+        )
+
+        session = self.session_factory()
+        try:
+            task_row = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task_row is not None:
+                task_row.status = 'failed'
+                task_row.current_step = failed_step
+                task_row.error_msg = err_text
+                task_row.elapsed_sec = last_step_holder.get('elapsed', 0.0)
+                session.commit()
+        except Exception:
+            session.rollback()
+        finally:
+            session.close()
+
+        failed_frame = TaskProgressMessage(
+            task_id=task_id,
+            status='failed',
+            current_step=failed_step,
+            step_status='failed',
+            progress=curr_prog,
+            detail=f'审查中断：{err_text}',
+            elapsed_sec=last_step_holder.get('elapsed', 0.0),
+            error=err_text,
+        )
+        self.broadcaster.publish(task_id, failed_frame)
+
     def _execute_task(self, task_id: int, file_path: str, mode: str,
                       tenant_code: str, disabled_rule_ids: list,
                       preprocess: bool, custom_rules: list = None,
@@ -378,7 +479,18 @@ class TaskWorker:
         """线程体（在 worker 线程执行，绝不向调用方抛异常）。"""
         last_step_holder = {'step': 'PARSE', 'elapsed': 0.0}
 
+        # T75：取本次运行的中断令牌（正常路径由 submit_task 创建；直接调用兜底新建）
+        with self._lock:
+            cancel_ev = self._cancel_flags.get(int(task_id))
+            if cancel_ev is None:
+                cancel_ev = threading.Event()
+                self._cancel_flags[int(task_id)] = cancel_ev
+
         def _on_step(step_name: str, step_status: str, detail: str, elapsed: float):
+            # T75：取消后不再写 running、不再发帧——防止把取消接口已置的
+            # failed('用户中断') 状态翻回 running
+            if cancel_ev.is_set():
+                return
             valid_step = step_name if step_name in CURRENT_STEPS else last_step_holder['step']
             valid_step_status = step_status if step_status in STEP_STATUSES else 'running'
             last_step_holder['step'] = valid_step
@@ -413,11 +525,20 @@ class TaskWorker:
             session = self.session_factory()
             try:
                 task_row = session.query(ReviewTask).filter_by(id=task_id).first()
-                if task_row is not None and task_row.status == 'done':
-                    with self._lock:
-                        self._completed_ids.add(task_id)
-                        if self._redis is not None:
-                            self._redis.sadd(self._redis_completed, task_id)
+                if task_row is None:
+                    # T75：任务行已被删除（取消后立即删除）——直接退出，不写任何结果
+                    return
+                if task_row.status in ('done', 'failed'):
+                    # T75：failed 也视为终态——排队期间被取消的任务不启动；
+                    # done 保持既有幂等保护（含 Redis 完成集补齐）
+                    if task_row.status == 'done':
+                        with self._lock:
+                            self._completed_ids.add(task_id)
+                            if self._redis is not None:
+                                self._redis.sadd(self._redis_completed, task_id)
+                    return
+                if cancel_ev.is_set():
+                    # T75：已收到中断指令——不启动（终态由取消接口落库）
                     return
                 if task_row is not None:
                     task_creator_id = task_row.creator_id
@@ -442,6 +563,8 @@ class TaskWorker:
                 'tenant_id': tenant_code,
                 'disabled_rule_ids': disabled_rule_ids,
                 'custom_rules': custom_rules,
+                # T75：节点边界检查中断；默认不传时 orchestrator 行为完全不变
+                'should_cancel': cancel_ev.is_set,
             }
             if mode == 'llm' and task_creator_id is not None:
                 user_client = resolve_user_llm_client_by_user_id(self.session_factory, task_creator_id)
@@ -454,6 +577,9 @@ class TaskWorker:
                 if stance_context:
                     run_kwargs['stance_context'] = stance_context
             result = run_review(**run_kwargs)
+
+            # T75：LLM 长调用返回后、落库前再次检查中断——绝不写入半程 findings
+            self.check_cancelled(task_id)
 
             # c. 成功：按 tenant_code 调用 apply_feedback 分级后写入 ReviewFinding
             active_list, suppressed_list = apply_feedback(
@@ -484,6 +610,13 @@ class TaskWorker:
             try:
                 task_row = session.query(ReviewTask).filter_by(id=task_id).first()
                 if task_row is not None:
+                    # T75：取消接口可能已把本任务置为 failed('用户中断')——
+                    # 此时绝不覆盖为 done / 写入半程 findings
+                    if cancel_ev.is_set() or (
+                        task_row.status == 'failed'
+                        and (task_row.error_msg or '') == '用户中断'
+                    ):
+                        raise ReviewCancelled('用户中断')
                     # 清理可能残留的旧 findings（确保幂等不翻倍）
                     session.query(ReviewFinding).filter_by(task_id=task_id).delete()
                     for f, f_status in finding_rows_data:
@@ -513,6 +646,9 @@ class TaskWorker:
                     task_row.cost = float(stats.get('cost', 0.0) or 0.0)
                     task_row.elapsed_sec = total_elapsed
                     task_row.error_msg = None
+                    # T75：提交前最后一次检查（取消请求落在写入窗口内则不落 done）
+                    if cancel_ev.is_set():
+                        raise ReviewCancelled('用户中断')
                     session.commit()
             except Exception:
                 session.rollback()
@@ -538,42 +674,22 @@ class TaskWorker:
             )
             self.broadcaster.publish(task_id, done_frame)
 
+        except ReviewCancelled:
+            # T75：用户主动中断（orchestrator 检查点或落库前守卫抛出）
+            self._mark_task_failed(task_id, last_step_holder, '用户中断', cancel_ev)
+
         except Exception as e:
-            err_text = str(e) or '审查执行过程中发生未知错误'
-            failed_step = last_step_holder['step'] if last_step_holder['step'] in CURRENT_STEPS else 'PARSE'
-            curr_prog = self._next_monotonic_progress(
-                task_id, _step_to_progress(failed_step, 'failed')
+            err_text = '用户中断' if cancel_ev.is_set() else (
+                str(e) or '审查执行过程中发生未知错误'
             )
-
-            session = self.session_factory()
-            try:
-                task_row = session.query(ReviewTask).filter_by(id=task_id).first()
-                if task_row is not None:
-                    task_row.status = 'failed'
-                    task_row.current_step = failed_step
-                    task_row.error_msg = err_text
-                    task_row.elapsed_sec = last_step_holder['elapsed']
-                    session.commit()
-            except Exception:
-                session.rollback()
-            finally:
-                session.close()
-
-            failed_frame = TaskProgressMessage(
-                task_id=task_id,
-                status='failed',
-                current_step=failed_step,
-                step_status='failed',
-                progress=curr_prog,
-                detail=f'审查中断：{err_text}',
-                elapsed_sec=last_step_holder['elapsed'],
-                error=err_text,
-            )
-            self.broadcaster.publish(task_id, failed_frame)
+            self._mark_task_failed(task_id, last_step_holder, err_text, cancel_ev)
 
         finally:
             with self._lock:
                 self._in_flight.discard(task_id)
+                # T75：按 Event 实例比对清理，防旧线程误删新一轮重跑令牌
+                if self._cancel_flags.get(int(task_id)) is cancel_ev:
+                    self._cancel_flags.pop(int(task_id), None)
                 self._lock.notify_all()
             cache_mod.invalidate_dashboard()
 
