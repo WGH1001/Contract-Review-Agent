@@ -77,6 +77,7 @@
 > `client=None`（T74 个人模型 Key 注入，None 回退全局网关）与 `should_cancel=None`
 > （T75 协作式中断回调，命中时节点边界抛 `ReviewCancelled`）；不传时行为与旧版完全一致。
 > T75 新增端点 `POST /api/tasks/{task_id}/cancel`（仅 pending/running，终态 409）。
+> T76 新增端点 `POST /api/tasks/{task_id}/recheck`（仅 done/failed，新建任务行并保留原结果）。
 | rule_engine | `run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]`（规则 id 在 disabled_rule_ids 中则跳过） | W5-T18 |
 | feedback | `add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default') -> int`；`apply_feedback(findings, db_path=None, tenant_id='default') -> tuple[list[Finding], list[Finding]]`（全模块函数均扩展 tenant_id 默认参数） | W5-T18 |
 

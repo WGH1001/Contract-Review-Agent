@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.36 · 393 项自动化测试全绿 · Docker 四容器部署（Nginx 入口 + app + PostgreSQL 16 + Redis）**
+**V2.0.37 · 394 项自动化测试全绿 · Docker 四容器部署（Nginx 入口 + app + PostgreSQL 16 + Redis）**
 
 ---
 
@@ -88,7 +88,7 @@ python -m uvicorn backend.main:app --port 8000
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 393 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 394 项测试全绿
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 
@@ -143,6 +143,7 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 - ✅ **T70 / T70-A** 四维业务筛选 + 立场/业务场景注入 + 双通道口语识别回显确认 + 居间方支持 + 误报闭环（20→23 条）— v2.0.35
 - ✅ **T71~T74** 详情页 latest 兜底 / 自定义规则全模取消条数上限 / 批注瘦身 / 语义审查与双版本比对接入个人模型 Key — v2.0.35
 - ✅ **T75** 任务协作式中断 + 顶栏任务完成通知 + 本地端口避让（8079/15431）— v2.0.36
+- ✅ **T76** 任务中心表格布局收口 + 完成态重新审查（新建任务保留原结果）+ 中断入口上移 + 全站表格溢出修复 — v2.0.37
 
 ## 🤝 协作模式
 
