@@ -73,6 +73,10 @@
 | 模块 | 扩展签名 | 阶段 |
 |---|---|---|
 | orchestrator | `run_review(file_path, config_dir=None, use_llm=False, on_step=None, preprocess=False, tenant_id='default', disabled_rule_ids=None) -> ReviewResult`；回调签名 `on_step(step_name, status, detail, elapsed)`，status 枚举 `'running'|'done'|'skipped'|'failed'` | W5-T18 |
+> **T74/T75 增量（2026-11-23 / 2026-12-02）**：`run_review` 末尾新增两个可选参数——
+> `client=None`（T74 个人模型 Key 注入，None 回退全局网关）与 `should_cancel=None`
+> （T75 协作式中断回调，命中时节点边界抛 `ReviewCancelled`）；不传时行为与旧版完全一致。
+> T75 新增端点 `POST /api/tasks/{task_id}/cancel`（仅 pending/running，终态 409）。
 | rule_engine | `run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]`（规则 id 在 disabled_rule_ids 中则跳过） | W5-T18 |
 | feedback | `add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default') -> int`；`apply_feedback(findings, db_path=None, tenant_id='default') -> tuple[list[Finding], list[Finding]]`（全模块函数均扩展 tenant_id 默认参数） | W5-T18 |
 

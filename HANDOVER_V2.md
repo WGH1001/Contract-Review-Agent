@@ -10,8 +10,8 @@
 
 ## 1. 当前基线
 
-- 版本：**v2.0.35**（T67 规则库 v1.1；T68 模板批量上传与改名；T69 任务删除外键修复；T70 四维业务筛选 + 立场/业务场景注入 + 敏感模型/付款方向/价格算术/软硬件错配规则与 WorkBuddy 误报闭环 + **T70-A** 自由描述两段式立场识别/回显确认/企业名 0-Token 匹配与居间方支持）
-- 后端：**385 项 pytest 全绿**（含 V1.0 的 88 项零回归）
+- 版本：**v2.0.36**（T67 规则库 v1.1；T68 模板批量上传与改名；T69 任务删除外键修复；T70 四维业务筛选 + 立场/业务场景注入 + 敏感模型/付款方向/价格算术/软硬件错配规则与 WorkBuddy 误报闭环 + **T70-A** 自由描述两段式立场识别/回显确认/企业名 0-Token 匹配与居间方支持；T71~T74 体验与个人 Key 收口；**T75** 任务协作式中断 + 顶栏完成通知 + 本地端口避让）
+- 后端：**393 项 pytest 全绿**（含 V1.0 的 88 项零回归）
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告
 - 知识库：**10 部法规 1788 条**（官方底表双账：民法典全文 1260 + 三部司法解释 129 + 专项单行法 399）；flk 2026 版在线一键同步已打通并完成首轮真同步（新增 1723 / 修订 23）
 - 压测：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
@@ -450,6 +450,34 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
    - 自定义红线规则引擎彻底取消条数限制：关键词（模式 A）、数值阈值（模式 C）与 AI 自然语言语义红线（模式 B）全部放开上限、全量保存并全量执行/注入（同步更新 `rules.py`/`rule_engine.py`/`llm_review.py`/`RuleConfigView.vue`/`test_custom_rules_t48.py`）；
    - `stance_resolver.py` + `orchestrator.py` + `llm_review.py` + `TasksView.vue`：解耦「合同称谓（甲方/乙方/居间）」与「业务身份（服务/采购/出租/承租/发包/承包等）」，扩充长封面首尾抽样至 8000 字并在 `POST /api/tasks/resolve-stance` 接入个人模型配置 `resolve_user_llm_client`（`backend/utils/user_llm.py`）。
 
+### T71 · 种子开关透传 + 详情页 latest 兜底 + 自定义规则 A/C 上限放开 + 立场识别与业务身份解耦
+
+**状态**：2026-11-17 已落地（ad2c1cd）。**要点**：`docker-compose.yml` 补全 `SEED_DEMO_DATA` 透传；`/tasks/latest` 无任务时回退最近一条真实任务；自定义规则模式 A（关键词）与模式 C（数值阈值）取消条数上限；`stance_resolver.py` 将合同称谓（甲方/乙方/居间）与业务身份（服务/采购/出租等）解耦。**验收**：全量 pytest 零回归 + 用户实测。
+
+### T72 · 自定义红线全模取消条数上限 + AGENTS 铁律 11/12 + 模板改名
+
+**状态**：2026-11-17 已落地（00e9714）。**要点**：NL 语义红线 10 条保护移除，关键词/数值/AI 语义三模式全量保存、注入与执行；`rules.py` / `rule_engine.py` / `llm_review.py` / `RuleConfigView.vue` 同步；AGENTS 新增铁律 11（原理+位置+领导汇报口径）与 12（禁止对自定义红线加数量上限）；模板「标准服务合同」更名「标准1合同」。**验收**：15 条 NL / 25 条关键词全量通过。
+
+### T73 · 批注瘦身与可读性收口
+
+**状态**：2026-11-17 已落地（3451f95）。**要点**：`core/redline.py` 的 `_format_comment_text` 改为图标 + 短标签 + 逐行短句三段式（🔴🟠🟡 等级 / ▸风险 / ▸建议 / ▸依据）；LLM 语义提示词增加批注字数纪律（message ≤60 字、suggestion ≤80 字单动作）；`config/rules.yaml` 六条长文案精简。**验收**：测试断言同步新格式，全量 pytest 零回归。
+
+### T74 · 语义审查与双版本比对接入个人模型 Key
+
+**状态**：2026-11-23 已落地（c5d5d73）。**要点**：`core/orchestrator.py` 的 `run_review` 新增可选注入 `client`（L76/L204，回退全局网关）；`backend/utils/user_llm.py` 新增 `resolve_user_llm_client_by_user_id`（抽 `_build` 共享逻辑）；`backend/worker.py` 会话内捕获 `creator_id`，`mode=llm` 时注入归属者客户端并静默回退；`backend/routers/diff.py` LLM 解读优先用户 Key；新增 `tests/test_t74_review_diff_user_key.py`。**验收**：全量 pytest 零回归。
+
+### T75 · 任务协作式中断 + 顶栏完成通知 + 本地端口避让（v2.0.36，2026-12-02 落地）
+
+**背景**：任务发起后无法中止；完成/失败没有全局提醒；本地三项目 Docker 端口冲突（本项目 8080 与 WebOperon 冲突）；中断后删除存在旧线程复活写入风险。
+
+**改动清单**：
+
+1. **协作式中断**：`core/orchestrator.py` 新增 `ReviewCancelled` 与 `_check_cancel`，`run_review` 末尾新增可选 `should_cancel=None`（不传时行为完全不变），在 PREPROCESS / PARSE / SPLIT / LLM_EXTRACT / RULE_CHECK / LLM_SEMANTIC / REPORT 节点边界检查；`backend/worker.py` 新增 `_cancel_flags` 令牌表与 `request_cancel / is_cancel_requested / check_cancelled`，取消后 `_on_step` 不再写 running/发帧，落库前二次校验，`_is_current_run` 防 SQLite id 复用误伤新任务；`backend/routers/tasks.py` 新增 `POST /api/tasks/{task_id}/cancel`（仅 pending/running，终态 409，清理残留 findings，广播 SSE failed 帧）；删除路由删行前兜底置取消令牌，运行中仍拒删（422）。
+2. **顶栏通知中心**：新增 `frontend/src/stores/taskNotifications.ts`（Pinia：任务跟踪 + 3 秒轮询 + ElNotification + 按账号/租户隔离 localStorage 历史 + 未读徽标）；`App.vue` 顶栏铃铛与运行中脉冲；`TasksView.vue` / `ReviewDetailView.vue` 增加「中断」入口，创建 / 重试 / 进入运行中详情时自动注册跟踪；`main.ts` 补 notification 深路径样式；`api/index.ts` 新增 `tasksApi.cancel`。
+3. **本地端口避让**：本地 `.env` 改为 `APP_PORT=8079`、`POSTGRES_PORT=15431`（本项目 8079/15431 → BidGuard 8000/15432 → WebOperon 8080/15433）；`docker-compose.yml` 的 PG 宿主机端口改为 `${POSTGRES_PORT:-5432}`（服务器默认行为不变）；`.env.example` 补避让说明。VMware NAT `8081 → VM:80` 与 VM 内 `APP_PORT` 需保持一致（VM 用 8079 时把转发目标改为 8079）。
+
+**验收**：新增 `tests/test_t75_task_cancel.py` 4 项；全量 **393 项 pytest 全绿**；`vue-tsc --noEmit && vite build` 零错误；`docker compose config` 实测端口 8079/15431。
+
 ## 9. 质量与性能基线
 
 ### 9.1 V1 核心实测
@@ -460,7 +488,7 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
 
 ### 9.2 V2 当前基线
 
-- 后端 385 项 pytest；
+- 后端 393 项 pytest；
 - V1.0 88 项零回归；
 - 15 份语料并发压测 15/15；
 - 容器化部署端到端约 1.5s；
@@ -472,7 +500,7 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
 
 ## 10. 工程红线
 
-1. 后端第一验收线：**373 项 pytest 零回归**；
+1. 后端第一验收线：**393 项 pytest 零回归**；
 2. 前端必须通过 `vue-tsc --noEmit && vite build`；
 3. 既有函数签名与数据类不得修改，契约以 `INTERFACE.md` 为准；
 4. 有外键或租户语义的字段不信任前端传参，服务端从 Bearer token 解析；
@@ -519,6 +547,7 @@ PostgreSQL 下触发 ForeignKeyViolation 使删除整体 500——T44 加问答�
 | v2.0.33 | 2026-11-17 | 模板批量上传/免删重传/自定义改名（T68，+1 测试） |
 | v2.0.34 | 2026-11-17 | 任务删除清理 qa_sessions 外键 + SEED_DEMO_DATA=0 种子开关（T69，375 项测试） |
 | v2.0.35 | 2026-11-17 | 四维业务筛选（合规/财务账/技术条款/销售+客户反馈）+ 立场/场景注入（含双通道口语识别回显确认、租户公司名 0-Token 匹配、居间方与多角色解耦、个人 Key 透传）+ 敏感模型/付款方向/价格算术/软硬件错配升级与误报闭环 + 自定义规则全模取消条数上限 + compose 种子开关透传与详情最新任务自动跳转（T70 / T70-A，23 条规则，385 项测试） |
+| v2.0.36 | 2026-12-02 | 任务协作式中断（节点边界取消、半程结果不落库、中断后删除护栏）+ 顶栏任务完成通知（跨页轮询、账号隔离历史、未读徽标）+ 本地端口避让（8079/15431，服务器默认 80/5432 不变）+ T71~T74 收口（详情 latest 兜底、自定义规则全模去上限、批注瘦身、语义审查/双版本比对个人 Key）（393 项测试） |
 
 > **T62 部署层增强补记（2026-10-30 上午）**：Nginx 入口层落地——四容器编排
 > （nginx:alpine 对外 80 反代 app:8000，app 移除宿主机 8000 映射实现隔离）；
