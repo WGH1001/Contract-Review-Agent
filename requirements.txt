@@ -1,12 +1,11 @@
 python-docx>=1.1.0
 PyMuPDF>=1.24.0
 PyYAML>=6.0
-streamlit>=1.35.0
 pandas>=2.0
 dashscope>=1.20.0
 openai>=1.40.0
 pytest>=8.0
-# -- V2.0 W6: enterprise backend deps (see HANDOVER_V2 Section 3) --
+# -- V2.0 W6: enterprise backend deps (see HANDOVER.md Section 3/5) --
 sqlalchemy>=2.0
 fastapi>=0.110.0
 uvicorn>=0.29.0

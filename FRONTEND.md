@@ -1,6 +1,6 @@
 # W7 前端工程约定（FRONTEND.md · T24~T28 五卡定桩基准）
 
-> 本文档是 V2.0 前端工程的接口约定等价物（对齐 HANDOVER_V2.md 第三节
+> 本文档是 V2.0 前端工程的接口约定等价物（对齐 HANDOVER.md 第六节
 > frontend/ 目录树与 W7 排期）。Gemini 实现 T24~T28 时，路由表/Pinia 契约/
 > API 端点表/设计 tokens 一律以本文档为准，不得漂移。
 > 视觉与交互最高对标基准：仓库根目录 `合同风险审查Agent-演示Demo-v2-旗舰版.html`

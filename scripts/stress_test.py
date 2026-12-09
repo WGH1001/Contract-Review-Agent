@@ -30,7 +30,7 @@ except ImportError:
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CORPUS_DIR = PROJECT_ROOT / 'data' / 'sample_contracts' / 'corpus'
 DEFAULT_DB_PATH = PROJECT_ROOT / 'data' / 'enterprise.db'
-REPORT_OUTPUT_PATH = PROJECT_ROOT / 'docs' / '压测验收报告-V2.0.md'
+REPORT_OUTPUT_PATH = PROJECT_ROOT / 'docs' / 'delivery' / '压测验收报告-V2.0.md'
 
 MANUAL_PAGES_PER_CONTRACT = 10
 MANUAL_MINUTES_PER_PAGE = 8
@@ -227,7 +227,7 @@ def _fetch_task_state(client: Any, base: str, headers: dict, tid: int) -> dict[s
 
 
 def run_stress_test(base_url: str = 'http://127.0.0.1:8000', timeout_sec: float = 600.0, keep: bool = False) -> dict[str, Any]:
-    """执行五步 HTTP 压测并写入 docs/压测验收报告-V2.0.md。"""
+    """执行五步 HTTP 压测并写入 docs/delivery/压测验收报告-V2.0.md。"""
     if httpx is None:
         raise RuntimeError("当前环境未安装 httpx，请执行 pip install httpx")
 

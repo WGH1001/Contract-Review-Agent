@@ -48,7 +48,7 @@
 
 # V2.0 新增与扩展接口（W5~W8 · 企业级全栈升级）
 
-> 以下签名全部取自 `HANDOVER_V2.md` 第四节，**写死不许改**；原 V1.0 签名与 `core/interfaces.py` 保持原样、严禁修改。
+> 以下签名全部取自 `docs/archive/HANDOVER_V2_ARCHIVE.md` 第四节（当前主文档见 `HANDOVER.md`），**写死不许改**；原 V1.0 签名与 `core/interfaces.py` 保持原样、严禁修改。
 > Gemini 只允许实现 `raise NotImplementedError` 的函数体，stub 的 docstring 即规格。
 > V2.0 新增依赖白名单（在 requirements.txt 之内）：fastapi, uvicorn, sqlalchemy, pydantic, python-multipart, httpx。
 
@@ -81,7 +81,7 @@
 | rule_engine | `run_rules(text, clauses, config=None, contract_type=None, disabled_rule_ids=None) -> list[Finding]`（规则 id 在 disabled_rule_ids 中则跳过） | W5-T18 |
 | feedback | `add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default') -> int`；`apply_feedback(findings, db_path=None, tenant_id='default') -> tuple[list[Finding], list[Finding]]`（全模块函数均扩展 tenant_id 默认参数） | W5-T18 |
 
-## 签名细则（引自 HANDOVER_V2.md 第四节，规格全文以该文档为准）
+## 签名细则（引自 docs/archive/HANDOVER_V2_ARCHIVE.md 第四节，规格全文以该档案及当前 HANDOVER.md 为准）
 
 ~~~python
 # ── T14 core/preprocessor.py ──────────────────────────────────────────
@@ -168,7 +168,7 @@ def tool_query_memory(rule_id: str = None, keyword: str = None,
 
 # ── T16 core/react_agent.py ───────────────────────────────────────────
 # ReActStep / QAResponse 数据类与 run_legal_qa 签名见上方"模块接口（V2.0 新增）"
-# 表；规格全文以 HANDOVER_V2.md §4.3 与 core/react_agent.py stub docstring 为准。
+# 表；规格全文以 docs/archive/HANDOVER_V2_ARCHIVE.md §4.3 与 core/react_agent.py stub docstring 为准。
 
 # ── T19 backend/models.py + backend/database.py（表结构 = §4.7 契约）──
 # models.py：6 张 ORM 表字段在 stub 中完整写死（tenants/users/review_tasks/
@@ -324,7 +324,7 @@ create_knowledge_router(session_factory) -> APIRouter
 
 # ── T18 兼容扩展（orchestrator / rule_engine / feedback）──────────────
 # 完整签名见上表；on_step 回调规格与 SSE 消息协议（4.6）、数据库 6 张表（4.7）
-# 以 HANDOVER_V2.md 第四节为准。
+# 以 docs/archive/HANDOVER_V2_ARCHIVE.md 第四节为准（最新表结构见 HANDOVER.md §5.2）。
 ~~~
 
 ## T60 · 用户级模型配置（v2.0.28 追加，既有签名零改动）

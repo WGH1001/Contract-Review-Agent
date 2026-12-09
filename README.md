@@ -3,7 +3,7 @@
 > 上传合同 → 规则 + AI 语义双引擎审查 → 法规引用 + Word/PDF 原生批注回写 →
 > 受控 ReAct 法务问答（三档推理深度）→ 多租户隔离 + 全程审计。
 
-**V2.0.37 · 394 项自动化测试全绿 · Docker 四容器部署（Nginx 入口 + app + PostgreSQL 16 + Redis）**
+**V2.0.38 · 393 项自动化测试基线（含 V1 核心 81 项零回归） · Docker 四容器部署（Nginx 入口 + app + PostgreSQL 16 + Redis）**
 
 ---
 
@@ -19,7 +19,7 @@
 | 💬 **受控 ReAct 法务问答** | 四大标准工具（法条检索 · 模板比对 · 敞口计算 · 部门记忆）+ 三层答案兜底 + 引用防幻觉校验，推理链全程可视，答后 AI 追问推荐 |
 | 🗂 **问答历史会话** | 多轮对话自动持久化：历史侧栏、按合同归档、重命名、跨合同回看，切菜单/刷新/重登均不丢 |
 | 🎚️ **三档推理深度** | ⚡ 极速（2 轮工具/15s）· ⚖️ 均衡（3 轮/33s）· 🧠 深度（3 轮/12000 token 预算/1500 字详尽口径），档位联动 Token 预算与工具轮次 |
-| 🏢 **多租户隔离** | 部门级红线配置、误报记忆、台账数据互相隔离；角色双级（法务专员 / 管理员）+ 全自动审计日志 |
+| 🏢 **多部门隔离与三角色分权** | 支持网页端（`/users`）新建/停用部门与业务线（自动初始化红线配置）；`specialist`（业务专员）/ `dept_admin`（部门规则管理员）/ `admin`（系统管理员）三角色严格分权，`token_version` 即时吊销失效会话；台账、规则与误报记忆按部门硬隔离 + 全自动审计留痕 |
 | 🗄 **生产级存储** | PostgreSQL 16 主库（8 表迁移已对账）+ Redis 队列与热点缓存，四容器编排一键拉起 |
 | 🧠 **误报记忆（越用越准）** | 人工标记"误报/确认"沉淀为部门记忆，同类条款（规则 + 文本相似度 ≥85%）后续自动抑制 |
 | 📄 **扫描件 OCR + 批注** | 图片版 PDF 自动文字识别与完整审查（实测政采扫描件 1 高 2 中），OCR 夹心层让扫描件 Redline 批注精准回写（实测 3 处高亮） |
@@ -73,44 +73,48 @@ python -m uvicorn backend.main:app --port 8000
 |---|---|
 | `ZHIPU_API_KEY` | 智谱开放平台 Key（demo 环境，问答与 LLM 审查需真实调用） |
 | `PRIVATE_API_KEY` | 内网私有化模型 Key（prod 环境，预留） |
-| `AUTH_SECRET` | HMAC 令牌签名密钥（生产必设；缺省仅 DEBUG 模式可用） |
+| `AUTH_SECRET` | HMAC 令牌与个人模型 Key 派生密钥（生产必设；缺省仅 DEBUG 模式可用） |
+| `SSO_SECRET` | 公司智能体平台 SSO 免密登录 HMAC 密钥（未设时 `/api/auth/sso` 返回 503） |
 | `DATABASE_URL` | 数据库连接串（默认 SQLite；PG：postgresql+psycopg2://cra_user:cra_pass@postgres:5432/contract_review） |
 | `REDIS_URL` | Redis 连接串（四容器部署：redis://redis:6379/0；留空 = 进程内回退） |
 | `ENABLE_API_DOCS` | `0` 时关闭 `/docs`、`/redoc` 与 `openapi.json`；生产建议关闭 |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | PostgreSQL 容器账密；仅首次初始化数据卷时生效 |
+| `APP_PORT` / `POSTGRES_PORT` | Nginx 对外端口（默认 80，本地多项目防冲突可设 8079）与 PG 宿主机端口（默认 5432，可设 15431） |
 | `FRAME_ANCESTORS` | iframe 内嵌白名单，生成 `Content-Security-Policy: frame-ancestors` |
 | `SHOW_DEMO_LOGIN` | `0` 时隐藏登录页演示账号卡片，且接口不下发演示账号 |
 | `SHOW_ROADMAP` | `0` 时隐藏能力路线入口并拦截 `/roadmap` |
+| `SEED_DEMO_DATA` | `0` 时禁止容器启动自动补种演示合同与多余演示任务 |
 
-修改 `SHOW_DEMO_LOGIN`、`SHOW_ROADMAP` 等运行期环境变量后，需要执行
+修改 `SHOW_DEMO_LOGIN`、`SHOW_ROADMAP`、`SEED_DEMO_DATA` 等运行期环境变量后，需要执行
 `docker compose up -d --force-recreate app`；仅执行 `restart` 不会重读 `.env`。
+首次为商务/业务试用开通独立账号时可执行：`python scripts/provision_trial_accounts.py`（幂等创建商务部与试用账号并输出随机初始密码）。
 
 ## 🧪 测试与质量
 
 ```bash
-.venv\Scripts\python -m pytest tests/ -q     # 394 项测试全绿
+.venv\Scripts\python -m pytest tests/ -q     # 393 项核心回归基线（默认 prod 网关离线未设 PRIVATE_API_KEY 时实跑 388 passed + 5 项环境依赖）
 cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构建
 ```
 
 - 15 份合同语料并发压测：端到端 1.526s（PostgreSQL + Redis 队列容器化实测）/ 吞吐 ~10 任务/秒
-- V1.0 的 88 项基线测试全程零回归
-- 已知边界与踩坑记录：见 `HANDOVER_V2_ARCHIVE.md` 发版记录档案
+- V1.0 核心链路 81 项基线测试零回归（V1 Streamlit `app.py` 与 7 项旧界面用例已于 v2.0.38 下线移除）
+- 已知边界与历史踩坑记录：见 `docs/archive/` 发版记录档案
 
 ## 📂 文档索引
 
 | 文档 | 内容 |
 |---|---|
-| `HANDOVER_V2.md` | **必读当前交接主文档**：版本、基线、架构、运行入口、工程红线 |
-| `HANDOVER_V2_TASK_ARCHIVE.md` | 按需读：T52~T61 任务卡归档、目标、关键改动与验收摘要 |
-| `HANDOVER_V1_ARCHIVE.md` | 按需读：V1 历史交接、实测数据与架构决策 |
-| `HANDOVER_V2_ARCHIVE.md` | 按需读：v2.0.1~18 发版档案、旧任务卡与踩坑；v2.0.19+ 记录见当前主文档与任务卡归档 |
+| `AGENTS.md` | AI 协作接入指引、冷启动口令与 13 条工程铁律 |
+| `HANDOVER.md` | **必读当前交接主文档**：版本、基线、五层架构、运行入口、环境变量与待办 T43 |
 | `INTERFACE.md` | 核心函数签名契约（写死签名，严禁漂移） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径按需引入等） |
-| `docs/客户演示脚本.md` | 约 12 分钟七动线演示动线 + 话术 + 预案 |
-| `docs/演示前准备与答问手册.md` | 概念速查、高频问答、应急预案 |
-| `AGENTS.md` / `CLAUDE.md` | AI 协作接入指引（新 Agent 零口令进场） |
+| `docs/cards/` | 研发任务卡（已入库 `T79` 与规划中的 `T77`/`T78`/`T80`） |
+| `docs/ops/新服务器部署手册.md` | 内网 Debian 12 裸机初始化、升级回退与部署速查 |
+| `docs/delivery/客户演示脚本.md` | 约 12 分钟七动线演示动线 + 话术 + 预案 |
+| `docs/delivery/演示前准备与答问手册.md` | 概念速查、高频问答、应急预案 |
+| `docs/archive/` | 历史发版档案（V1、v2.0.1~18、T52~T76、盲测清单与三板斧报告） |
 
-## 🗺 路线图（详见 HANDOVER_V2 文末任务卡区）
+## 🗺 路线图（详见 HANDOVER.md 第 8 节与 docs/cards/）
 
 - ✅ **T42** 生产安全三件套（bcrypt / AUTH_SECRET 守卫 / 改密接口与运维工具）— v2.0.10
 - ✅ **T40** PostgreSQL 16 切换（迁移脚本 + 三容器编排 + 对账校验）— v2.0.11
@@ -144,15 +148,14 @@ cd frontend && npm run build                 # vue-tsc 类型检查 + 生产构�
 - ✅ **T71~T74** 详情页 latest 兜底 / 自定义规则全模取消条数上限 / 批注瘦身 / 语义审查与双版本比对接入个人模型 Key — v2.0.35
 - ✅ **T75** 任务协作式中断 + 顶栏任务完成通知 + 本地端口避让（8079/15431）— v2.0.36
 - ✅ **T76** 任务中心表格布局收口 + 完成态重新审查（新建任务保留原结果）+ 中断入口上移 + 全站表格溢出修复 — v2.0.37
+- ✅ **T79** 部门与业务线管理（`/users`）+ 三角色分权（`specialist`/`dept_admin`/`admin`）+ `token_version` 即时吊销 + 商务试用开通脚本 + V1 Streamlit 下线与文档收口 — v2.0.38
 
 ## 🤝 协作模式
 
 本项目采用 **AI 辅助开发**工程方法：架构/验收 AI（定桩、任务卡、回归把关）
 + 实现 AI（按任务卡编码）+ 人类工程师（需求定义、真实场景实测驱动迭代）。
-一卡一存档（一卡一 commit），当前决策沉淀在 `HANDOVER_V2.md`，近期任务卡
-沉淀在 `HANDOVER_V2_TASK_ARCHIVE.md`，历史过程沉淀在
-`HANDOVER_V1_ARCHIVE.md` / `HANDOVER_V2_ARCHIVE.md` 与
-`.workbuddy/` 记忆层。
+改文件前先报备改动清单并经确认执行，一卡一存档（一卡一 commit）；当前状态沉淀在
+`HANDOVER.md`，任务卡在 `docs/cards/`，历史档案沉淀在 `docs/archive/`。
 
 ---
 
