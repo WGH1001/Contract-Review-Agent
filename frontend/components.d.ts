@@ -15,6 +15,7 @@ declare module 'vue' {
     ElAlert: typeof import('element-plus/es/components/alert/index')['ElAlert']
     ElBadge: typeof import('element-plus/es/components/badge/index')['ElBadge']
     ElButton: typeof import('element-plus/es/components/button/index')['ElButton']
+    ElCheckbox: typeof import('element-plus/es/components/checkbox/index')['ElCheckbox']
     ElDialog: typeof import('element-plus/es/components/dialog/index')['ElDialog']
     ElDropdown: typeof import('element-plus/es/components/dropdown/index')['ElDropdown']
     ElDropdownItem: typeof import('element-plus/es/components/dropdown/index')['ElDropdownItem']

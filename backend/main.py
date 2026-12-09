@@ -141,6 +141,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     # T60 挂载：用户级模型页面配置（加密落库 + 连通测试 + 回退默认）
     from backend.routers.model_config import create_model_config_router
     app.include_router(create_model_config_router(session_factory))
+    # T78 挂载：风险批注清单一键分享与免登录受控只读分享端点
+    from backend.routers.shares import create_shares_router
+    app.include_router(create_shares_router(session_factory))
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），

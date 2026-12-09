@@ -28,15 +28,16 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
-from backend.models import (AuditLog, QaSession, ReviewFinding, ReviewTask,
-                            RuleConfig, Tenant, User)
+from backend.models import (AuditLog, QaSession, ReportShare, ReviewFinding,
+                            ReviewTask, RuleConfig, Tenant, User)
 
-# 外键依赖序（Gemini 硬约束 1：7 张表，qa_sessions 先于 audit_logs）
+# 外键依赖序（Gemini 硬约束 1：按外键依赖序迁移，report_shares 紧跟 review_tasks 之后）
 TABLE_ORDER = [
     ('tenants', Tenant),
     ('users', User),
     ('rule_configs', RuleConfig),
     ('review_tasks', ReviewTask),
+    ('report_shares', ReportShare),
     ('review_findings', ReviewFinding),
     ('qa_sessions', QaSession),
     ('audit_logs', AuditLog),

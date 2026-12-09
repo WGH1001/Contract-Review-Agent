@@ -8,10 +8,10 @@
 
 ## 1. 当前基线
 
-- **版本**：**v2.0.38**（已交付 T79；**T77** Word 批注字符级底纹已完成编码与自动化验收，待 Office/WPS 实机复验后定版）
-- **后端**：**397 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 316 项，含 T77 新增 4 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
-  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `392 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
-- **前端**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**1866 模块零错误零警告**
+- **版本**：**v2.0.38**（已交付 T79 / T77；**T78** Web 风险清单一键分享与免登录受控只读分享已完成编码与自动化验收，待内网浏览器实机联调后定版）
+- **后端**：**401 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 320 项，含 T77 新增 4 项、T78 新增 4 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
+  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `396 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
+- **前端**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**1870 模块零错误零警告**
 - **知识库**：**10 部法规 1788 条**（官方底表双账：民法典全文 1260 + 三部司法解释 129 + 专项单行法 399）；flk 2026 版在线一键同步已打通并完成首轮真同步（新增 1723 / 修订 23）
 - **压测**：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
 - **运行形态**：Nginx 入口（对外 80，本机多项目并存设 `APP_PORT=8079`）+ `app` + `PostgreSQL 16` + `Redis 7`，Docker 四容器
@@ -110,7 +110,7 @@ REPORT            四维归口、排序、Word 报告、Redline 批注、落库
 | 认证与治理 | `/api/auth` | 登录、SSO 骨架、当前身份 `/me`、改密（同步换发新 `token`）、部门管理 `/tenants*`、账号管理 `/users*`（`token_version` 吊销与双护栏） |
 | 任务 | `/api/tasks` | 上传、列表、详情、立场预识别 `resolve-stance`、SSE 进度、协作式中断 `cancel`、完成态重审 `recheck`、反馈、重试、删除 |
 | 大盘 | `/api/dashboard` | 24 键统计与人机提效对比（支持跨部门汇总，非超管锁定本部门） |
-| 报告 | `/api/reports` | Word 审查报告 `.docx`、Redline 批注副本、CSV 明细（支持四维与立场导出）、批量 ZIP |
+| 报告与分享 | `/api/reports` / `/api/shares` | Word 审查报告 `.docx`、Redline 批注副本、CSV 明细（支持四维与立场导出）、批量 ZIP；T78 风险清单免登录受控只读分享短链（`/api/tasks/{id}/shares`、`/api/shares/{id}/revoke`、公开 `GET /api/shares/{token}`） |
 | 问答 | `/api/qa` | 同步与流式 ReAct 问答、三档推理深度、答后追问推荐 |
 | 会话 | `/api/qa/sessions` | 问答历史会话持久化与 CRUD |
 | 规则 | `/api/rules` | 四阈值、我方主体/企业名/城市、内置规则开关、三模自定义红线（按部门三角色分权） |
@@ -118,7 +118,7 @@ REPORT            四维归口、排序、Word 报告、Redline 批注、落库
 | 知识库 | `/api/knowledge` | 法条与模板热管理、AI 切分解析、官方底表核验、flk 在线同步、离线法条包导入导出 |
 | 模型与平台 | `/api/model-config` / `/api/audit` / `/api/config/ui` / `/api/agent/manifest` / `/api/health*` | 个人模型配置（加密落库/SSRF 校验/测试连接）、审计日志与 CSV 导出、UI 双模开关、平台名片与健康就绪探针 |
 
-### 5.2 数据库八表
+### 5.2 数据库九表
 
 1. `tenants`（含 `is_active`、`updated_at`）
 2. `users`（含 `role` 枚举 `specialist | dept_admin | admin`、`is_active`、`token_version`、`last_login_at`、`created_at`、`updated_at`）
@@ -128,6 +128,7 @@ REPORT            四维归口、排序、Word 报告、Redline 批注、落库
 6. `audit_logs`
 7. `qa_sessions`
 8. `user_model_configs`（`api_key_cipher` 加密落库）
+9. `report_shares`（T78 风险清单只读分享记录：高熵 `token`、`selected_finding_ids`、`access_code_hash`、`expires_at`、`revoked`、`view_count`）
 
 ### 5.3 知识库与数据目录
 
@@ -143,10 +144,11 @@ REPORT            四维归口、排序、Word 报告、Redline 批注、落库
 frontend/src
 ├── api          http(get/post/put/patch/del)、SSE、类型化 API 契约
 ├── stores       auth（动态 tenantsList/三角色 helper/token_version 同步）、app、qaChat、taskNotifications
-├── router       登录守卫、admin 守卫（/audit /knowledge /users）、embed / SSO 处理
-├── utils        domainClassifier 等前端辅助模块
+├── router       登录守卫、公开分享页（/share/:token）免登录放行、admin 守卫（/audit /knowledge /users）、embed / SSO 处理
+├── utils        domainClassifier、clipboard（HTTP/HTTPS 双兼容复制与话术组装）等前端辅助模块
 ├── views
 │   ├── LoginView              账号密码登录（免手选部门）与条件化演示快捷填入
+│   ├── ShareView              免登录受控只读风险分享页（/share/:token，提取码解锁/逐条复制）
 │   ├── DashboardView          工作台大盘（仅 admin 可切全企业汇总）
 │   ├── TasksView              审查任务中心（立场预识别/中断/重审/1280+ 无溢出）
 │   ├── ReviewDetailView       审查详情工作台（SSE/批注预览/四维筛选/追问抽屉）
@@ -232,7 +234,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
     3. 全链路验证 `default_env: prod`（含补齐环境变量 `PRIVATE_API_KEY`）跑通一次完整 LLM 审查与问答。
 - **📋 已立卡待实施需求（2026-12 演示会迭代，保持在 `docs/cards/`）**：
   - [T77 · Word 批注底纹高亮与修订模式兼容](docs/cards/T77-Word批注底纹高亮与修订模式兼容卡.md)（已编码并通过 397 项回归，待 Office/WPS 实机复验后定版）
-  - [T78 · Web 风险清单一键分享给销售售前](docs/cards/T78-Web风险清单一键分享给销售售前卡.md)
+  - [T78 · Web 风险清单一键分享给销售售前](docs/cards/T78-Web风险清单一键分享给销售售前卡.md)（已编码并通过 401 项回归与前端构建，待浏览器实机验收）
   - [T80 · 合同主任务多版本迭代与最终版标记](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md)
 
 ### 8.2 已落地任务卡索引（详稿均已归档，按需查阅）
@@ -257,11 +259,12 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ### 9.2 V2 当前基线（v2.0.38）
 
-- 后端 **397 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 316 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 392 passed + 5 项既有环境密钥检查）；
-- 前端 `vue-tsc --noEmit && vite build` 零错误零警告（1866 模块）；
+- 后端 **401 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 320 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 396 passed + 5 项既有环境密钥检查）；
+- 前端 `vue-tsc --noEmit && vite build` 零错误零警告（1870 模块）；
 - 15 份合成语料并发压测 15/15，容器化部署端到端 ~1.5s，吞吐 ~10 任务/秒；
 - OCR 扫描件 `真实-01` 实测 1 高 2 中，扫描件 Redline 实测 3 处高亮命中；
 - Word 批注字符级底纹（T77）：`tests/test_redline.py` 19/19 通过（高/中/低三色 `FCE4E4`/`FFF0DB`/`FFFBE0`、高危不降级、OOXML `<w:rPr>` Schema 顺序、非三色自定义底纹保留、表格单元格与首段兜底不误染，待 Word/WPS 实机复验）；
+- Web 风险清单分享（T78）：`tests/test_t78_report_shares.py` 4/4 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（全量/子集、空 `[]` 拦截、跨租户 403、`REQUIRE_AUTH=1` 公开只读放行、404/410 优先于提取码、连错 5 次 429 限流、删除任务级联清理及迁移对账全覆盖，待内网浏览器实机验收）；
 - 知识库热管理与 flk 2026 在线同步：10 部法规 1788 条 9.1 秒入库，问答实时引用；
 - 部门与账号管理（T79）：`specialist` / `dept_admin` / `admin` 权限隔离、越权 403 独立短事务审计落库、`token_version` 即时吊销及 `provision_trial_accounts.py` 幂等开通全部覆盖。
 
@@ -269,7 +272,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ## 10. 工程红线
 
-1. **后端核心回归基线**：**397 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 392 passed + 5 项既有环境密钥依赖）；
+1. **后端核心回归基线**：**401 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 396 passed + 5 项既有环境密钥依赖）；
 2. **前端构建闸门**：必须通过 `vue-tsc --noEmit && vite build`；
 3. **契约锁定**：既有函数签名与数据类不得修改，契约以 [INTERFACE.md](INTERFACE.md) 为准；
 4. **身份不信任前端**：有外键或租户/角色语义的字段不信任前端传参，服务端从 Bearer token 与数据库实时解析校验；

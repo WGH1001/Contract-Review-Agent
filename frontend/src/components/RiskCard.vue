@@ -8,6 +8,13 @@ import {
   resolveFindingDomain,
 } from '@/utils/domainClassifier'
 
+export interface RiskShareTriggerPayload {
+  filteredFindings: FindingOut[]
+  selectedFindings: FindingOut[]
+  filterDescription: string
+  isUnfilteredAll: boolean
+}
+
 const props = defineProps<{
   taskId: number
   findings: FindingOut[]
@@ -23,18 +30,23 @@ const emit = defineEmits<{
     payload: { clause_no: string; rule_name: string; suggestion: string; quote: string },
   ): void
   (e: 'domain-filter-change', domainsCsv: string): void
+  (e: 'open-share', payload: RiskShareTriggerPayload): void
 }>()
 
 const activeTab = ref<'all' | 'high' | 'medium' | 'low' | 'suppressed'>('all')
 const selectedDomains = ref<ReviewDomain[]>([])
 const searchKeyword = ref<string>('')
 const loadingMap = ref<Record<number, boolean>>({})
+const multiSelectMode = ref<boolean>(false)
+const selectedIds = ref<number[]>([])
 
 watch(
   () => props.taskId,
   () => {
     selectedDomains.value = []
     searchKeyword.value = ''
+    multiSelectMode.value = false
+    selectedIds.value = []
     emit('domain-filter-change', '')
   },
 )
@@ -67,6 +79,60 @@ const SEVERITY_LABEL: Record<SeverityLevel, string> = {
 
 const activeFindings = computed(() => props.findings.filter((f) => f.status !== 'suppressed'))
 const suppressedFindings = computed(() => props.findings.filter((f) => f.status === 'suppressed'))
+const selectedIdSet = computed(() => new Set(selectedIds.value))
+
+watch(activeFindings, (list) => {
+  const valid = new Set(list.map((f) => f.id))
+  if (selectedIds.value.some((id) => !valid.has(id))) {
+    selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
+  }
+})
+
+function toggleMultiSelect(): void {
+  multiSelectMode.value = !multiSelectMode.value
+  if (!multiSelectMode.value) {
+    selectedIds.value = []
+  }
+}
+
+function toggleSelectFinding(findingId: number, checked: boolean): void {
+  if (checked) {
+    if (!selectedIdSet.value.has(findingId)) {
+      selectedIds.value = [...selectedIds.value, findingId]
+    }
+  } else {
+    selectedIds.value = selectedIds.value.filter((id) => id !== findingId)
+  }
+}
+
+function selectAllDisplayed(): void {
+  const merged = new Set(selectedIds.value)
+  for (const f of displayedFindings.value) {
+    if (f.status !== 'suppressed') merged.add(f.id)
+  }
+  selectedIds.value = Array.from(merged)
+}
+
+function handleOpenShare(): void {
+  const parts: string[] = []
+  if (activeTab.value === 'high') parts.push('高危红线')
+  else if (activeTab.value === 'medium') parts.push('中危风险')
+  else if (activeTab.value === 'low') parts.push('低危提示')
+  if (props.selectedClauseNo) parts.push(`条款:${props.selectedClauseNo}`)
+  if (selectedDomains.value.length > 0) parts.push(`维度:${selectedDomains.value.join('+')}`)
+  if (searchKeyword.value.trim()) parts.push(`关键词:${searchKeyword.value.trim()}`)
+
+  const isUnfilteredAll = parts.length === 0
+  const filteredFindings = displayedFindings.value.filter((f) => f.status !== 'suppressed')
+  const selectedFindings = activeFindings.value.filter((f) => selectedIdSet.value.has(f.id))
+
+  emit('open-share', {
+    filteredFindings,
+    selectedFindings,
+    filterDescription: isUnfilteredAll ? '全部有效风险' : parts.join(' / '),
+    isUnfilteredAll,
+  })
+}
 
 const highCount = computed(() => activeFindings.value.filter((f) => f.severity === 'high').length)
 const mediumCount = computed(
@@ -162,11 +228,40 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
         <span class="total-count-text">（有效 {{ activeFindings.length }} 处）</span>
       </div>
 
-      <div class="summary-badges">
-        <span class="tag-pill high">{{ highCount }} 高危</span>
-        <span class="tag-pill medium">{{ mediumCount }} 中危</span>
-        <span class="tag-pill low">{{ lowCount }} 低危</span>
-        <span class="tag-pill supp-pill">{{ suppressedFindings.length }} 已抑制</span>
+      <div class="pane-hd-right">
+        <div class="summary-badges">
+          <span class="tag-pill high">{{ highCount }} 高危</span>
+          <span class="tag-pill medium">{{ mediumCount }} 中危</span>
+          <span class="tag-pill low">{{ lowCount }} 低危</span>
+          <span class="tag-pill supp-pill">{{ suppressedFindings.length }} 已抑制</span>
+        </div>
+
+        <div v-if="activeTab !== 'suppressed' && activeFindings.length > 0" class="share-toolbar">
+          <el-button
+            size="small"
+            plain
+            :type="multiSelectMode ? 'primary' : 'default'"
+            @click="toggleMultiSelect"
+          >
+            {{ multiSelectMode ? `退出多选 (${selectedIds.length})` : '多选' }}
+          </el-button>
+          <template v-if="multiSelectMode && displayedFindings.length > 0">
+            <el-button size="small" link type="primary" @click="selectAllDisplayed">
+              全选当前
+            </el-button>
+            <el-button
+              v-if="selectedIds.length > 0"
+              size="small"
+              link
+              @click="selectedIds = []"
+            >
+              清空
+            </el-button>
+          </template>
+          <el-button size="small" type="primary" @click="handleOpenShare">
+            分享给销售/售前{{ selectedIds.length > 0 ? ` (${selectedIds.length})` : '' }}
+          </el-button>
+        </div>
       </div>
     </div>
 
@@ -267,8 +362,15 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
         class="risk-card-item"
         :class="[f.severity, { 'suppressed-card': f.status === 'suppressed' }]"
       >
-        <!-- 卡片头部：等级徽标 + 来源徽标 + 条款号标签 + 规则名 + status 徽标 -->
+        <!-- 卡片头部：多选框 + 等级徽标 + 来源徽标 + 条款号标签 + 规则名 + status 徽标 -->
         <div class="rc-hd">
+          <el-checkbox
+            v-if="multiSelectMode && f.status !== 'suppressed'"
+            :model-value="selectedIdSet.has(f.id)"
+            class="rc-select-box"
+            @change="(val: unknown) => toggleSelectFinding(f.id, Boolean(val))"
+            @click.stop
+          />
           <span class="sev-badge" :class="f.severity">
             {{ SEVERITY_LABEL[f.severity] || '风险' }}
           </span>
@@ -421,6 +523,30 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.pane-hd-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.share-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.share-toolbar :deep(.el-button + .el-button) {
+  margin-left: 0 !important;
+}
+
+.rc-select-box {
+  margin-right: 2px;
+  height: auto;
 }
 
 .supp-pill {

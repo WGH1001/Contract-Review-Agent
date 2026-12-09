@@ -437,3 +437,68 @@ class AdminUserUpdateRequest(BaseModel):
 class AdminUserResetPasswordRequest(BaseModel):
     """POST /api/auth/users/{user_id}/reset-password 管理员重置密码请求体。"""
     new_password: str = Field(min_length=1, max_length=128)
+
+
+# ── T78 Web 风险清单一键分享给销售/售前契约 ─────────────────────────────
+class ShareCreateRequest(BaseModel):
+    """POST /api/tasks/{task_id}/shares 创建只读分享短链请求体。"""
+    finding_ids: Optional[list[int]] = None
+    domain_filter: Optional[str] = Field(default=None, max_length=128)
+    title: Optional[str] = Field(default=None, max_length=256)
+    expires_hours: int = Field(default=168, ge=1, le=2160)
+    access_code: Optional[str] = Field(default=None, max_length=64)
+
+
+class ShareCreateOut(BaseModel):
+    """POST /api/tasks/{task_id}/shares 创建成功响应。"""
+    id: int
+    token: str
+    share_path: str
+    expires_at: str
+    has_access_code: bool
+    finding_count: int
+    view_count: int = 0
+    created_at: str
+
+
+class ShareListItemOut(BaseModel):
+    """GET /api/tasks/{task_id}/shares 当前任务分享记录项（绝不返回提取码明文或哈希）。"""
+    id: int
+    token: str
+    share_path: str
+    title: str
+    domain_filter: Optional[str] = None
+    has_access_code: bool
+    is_expired: bool
+    finding_count: int
+    view_count: int = 0
+    expires_at: str
+    created_at: str
+
+
+class SharePublicFindingOut(BaseModel):
+    """T78 免登录公开只读视图单条风险 DTO。"""
+    id: int
+    severity: str
+    category: str = ''
+    domain: str = ''
+    status: str = 'active'
+    clause_no: str = ''
+    rule_name: str = ''
+    quote: str = ''
+    message: str = ''
+    suggestion: str = ''
+    legal_basis: str = ''
+
+
+class SharePublicDetailOut(BaseModel):
+    """GET /api/shares/{token} 免登录公开只读风险清单响应。"""
+    title: str
+    our_side: Optional[str] = None
+    created_at: str
+    expires_at: str
+    domain_filter: Optional[str] = None
+    high_count: int = 0
+    medium_count: int = 0
+    low_count: int = 0
+    findings: list[SharePublicFindingOut]

@@ -1,3 +1,4 @@
+import axios from 'axios'
 import http, { del, get, patch, post, put } from './http'
 import { downloadBlob, extractBlobErrorDetail, parseContentDisposition } from './download'
 import type {
@@ -45,6 +46,10 @@ import type {
   ContractDiffResponse,
   DiffAssessRequest,
   DiffAssessResponse,
+  ShareCreateOut,
+  ShareCreatePayload,
+  ShareListItemOut,
+  SharePublicDetailOut,
   UserModelConfigOut,
   UserModelConfigSavePayload,
   UserModelConfigTestPayload,
@@ -430,5 +435,30 @@ export const modelConfigApi = {
   /** 真实发送一次最小 chat 请求验证连通性 */
   testConnection(payload: UserModelConfigTestPayload): Promise<UserModelConfigTestResult> {
     return post<UserModelConfigTestResult>('/model-config/test', payload)
+  },
+}
+
+/** T78 风险清单免登录受控只读分享 API */
+export const sharesApi = {
+  create(taskId: number, payload: ShareCreatePayload): Promise<ShareCreateOut> {
+    return post<ShareCreateOut>(`/tasks/${taskId}/shares`, payload)
+  },
+  listByTask(taskId: number): Promise<ShareListItemOut[]> {
+    return get<ShareListItemOut[]>(`/tasks/${taskId}/shares`)
+  },
+  revoke(shareId: number): Promise<{ ok: boolean; share_id: number; revoked: boolean }> {
+    return post<{ ok: boolean; share_id: number; revoked: boolean }>(`/shares/${shareId}/revoke`)
+  },
+  /** 免登录公开读取（独立 axios 调用，不挂载认证拦截器，防止残留过期 Token 干扰） */
+  async getPublic(token: string, accessCode?: string): Promise<SharePublicDetailOut> {
+    const cleanCode = (accessCode || '').trim()
+    const res = await axios.get<SharePublicDetailOut>(
+      `/api/shares/${encodeURIComponent(token)}`,
+      {
+        timeout: 30000,
+        headers: cleanCode ? { 'X-Share-Code': cleanCode } : undefined,
+      },
+    )
+    return res.data
   },
 }

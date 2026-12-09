@@ -2,17 +2,24 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { reportsApi, tasksApi } from '@/api'
+import { reportsApi, sharesApi, tasksApi } from '@/api'
 import { post } from '@/api/http'
-import type { FindingOut, TaskOut, TaskStatus } from '@/api/types'
+import type {
+  FindingOut,
+  ShareCreateOut,
+  ShareListItemOut,
+  TaskOut,
+  TaskStatus,
+} from '@/api/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useTaskNotificationsStore } from '@/stores/taskNotifications'
+import { copyText, formatShareMessageText } from '@/utils/clipboard'
 import { formatBusinessSceneLabel } from '@/utils/domainClassifier'
 
 import FlowStepper from '@/components/FlowStepper.vue'
 import ClauseViewer from '@/components/ClauseViewer.vue'
-import RiskCard from '@/components/RiskCard.vue'
+import RiskCard, { type RiskShareTriggerPayload } from '@/components/RiskCard.vue'
 import QaDrawer from '@/components/QaDrawer.vue'
 
 const route = useRoute()
@@ -66,6 +73,172 @@ const rewriteRuleName = ref<string>('')
 const rewriteOriginalText = ref<string>('')
 const rewriteResultText = ref<string>('')
 const rewriteExplanation = ref<string>('')
+
+// T78 分享风险清单给销售/售前弹窗状态
+type ShareScopeMode = 'filtered' | 'high_medium' | 'selected'
+const shareDialogVisible = ref<boolean>(false)
+const shareScopeMode = ref<ShareScopeMode>('filtered')
+const shareTriggerData = ref<RiskShareTriggerPayload>({
+  filteredFindings: [],
+  selectedFindings: [],
+  filterDescription: '全部有效风险',
+  isUnfilteredAll: true,
+})
+const shareExpiresHours = ref<number>(168)
+const shareAccessCode = ref<string>('')
+const shareCreating = ref<boolean>(false)
+const shareCreatedResult = ref<ShareCreateOut | null>(null)
+const shareCreatedAccessCode = ref<string>('')
+const shareListLoading = ref<boolean>(false)
+const taskShares = ref<ShareListItemOut[]>([])
+const revokingShareId = ref<number | null>(null)
+
+const activeNonSuppressedFindings = computed<FindingOut[]>(() =>
+  findings.value.filter((f) => f.status !== 'suppressed'),
+)
+
+const highMedActiveFindings = computed<FindingOut[]>(() =>
+  activeNonSuppressedFindings.value.filter((f) => f.severity === 'high' || f.severity === 'medium'),
+)
+
+const shareEffectiveFindings = computed<FindingOut[]>(() => {
+  if (shareScopeMode.value === 'selected') {
+    return shareTriggerData.value.selectedFindings
+  }
+  if (shareScopeMode.value === 'high_medium') {
+    return highMedActiveFindings.value
+  }
+  return shareTriggerData.value.filteredFindings
+})
+
+const shareEffectiveScopeLabel = computed<string>(() => {
+  if (shareScopeMode.value === 'selected') {
+    return `手动勾选 (${shareTriggerData.value.selectedFindings.length} 项)`
+  }
+  if (shareScopeMode.value === 'high_medium') {
+    return '仅高 + 中危风险'
+  }
+  return shareTriggerData.value.filterDescription || '全部有效风险'
+})
+
+const sharePreviewText = computed<string>(() => {
+  const t = task.value
+  const ourSide = t?.our_side || t?.stance_parsed?.our_party_role || ''
+  return formatShareMessageText({
+    title: t?.title || t?.file_name || '待审合同',
+    ourSide,
+    scopeLabel: shareEffectiveScopeLabel.value,
+    findings: shareEffectiveFindings.value,
+  })
+})
+
+function buildFullShareUrl(sharePath: string): string {
+  if (typeof window === 'undefined') return sharePath
+  return `${window.location.origin}${sharePath}`
+}
+
+async function loadTaskShares(): Promise<void> {
+  if (!task.value) return
+  shareListLoading.value = true
+  try {
+    taskShares.value = await sharesApi.listByTask(task.value.id)
+  } catch {
+    taskShares.value = []
+  } finally {
+    shareListLoading.value = false
+  }
+}
+
+function handleOpenShareDialog(payload: RiskShareTriggerPayload): void {
+  shareTriggerData.value = payload
+  shareScopeMode.value = payload.selectedFindings.length > 0 ? 'selected' : 'filtered'
+  shareCreatedResult.value = null
+  shareCreatedAccessCode.value = ''
+  shareAccessCode.value = ''
+  shareExpiresHours.value = 168
+  shareDialogVisible.value = true
+  void loadTaskShares()
+}
+
+async function handleCopyShareMessage(): Promise<void> {
+  const ok = await copyText(sharePreviewText.value)
+  if (ok) {
+    ElMessage.success('已复制沟通话术到剪贴板，可直接粘贴发微信/企微')
+  } else {
+    ElMessage.warning('自动复制受限，请手动选中文本框内容复制')
+  }
+}
+
+async function handleCreateShareLink(): Promise<void> {
+  if (!task.value || shareCreating.value) return
+  if (shareEffectiveFindings.value.length === 0) {
+    ElMessage.warning('当前所选范围暂无有效风险条目，无法生成分享链接')
+    return
+  }
+  const cleanCode = shareAccessCode.value.trim()
+  if (cleanCode && (cleanCode.length < 4 || cleanCode.length > 32)) {
+    ElMessage.warning('提取码长度须为 4~32 位字符（或留空免密访问）')
+    return
+  }
+
+  const isFullUnfiltered =
+    shareScopeMode.value === 'filtered' && shareTriggerData.value.isUnfilteredAll
+
+  shareCreating.value = true
+  try {
+    const res = await sharesApi.create(task.value.id, {
+      finding_ids: isFullUnfiltered
+        ? undefined
+        : shareEffectiveFindings.value.map((f) => f.id),
+      domain_filter: isFullUnfiltered ? undefined : shareEffectiveScopeLabel.value.slice(0, 128),
+      expires_hours: shareExpiresHours.value,
+      access_code: cleanCode || undefined,
+    })
+    shareCreatedResult.value = res
+    shareCreatedAccessCode.value = cleanCode
+    ElMessage.success('免登录只读分享短链已生成')
+    void loadTaskShares()
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '生成分享链接失败')
+    ElMessage.error(String(detail))
+  } finally {
+    shareCreating.value = false
+  }
+}
+
+async function handleCopyShareUrl(sharePath: string, accessCode?: string): Promise<void> {
+  const fullUrl = buildFullShareUrl(sharePath)
+  const text = accessCode ? `${fullUrl}\n提取码：${accessCode}` : fullUrl
+  const ok = await copyText(text)
+  if (ok) {
+    ElMessage.success(accessCode ? '已复制分享链接与提取码' : '已复制分享链接')
+  } else {
+    ElMessage.warning('自动复制受限，请手动复制链接')
+  }
+}
+
+async function handleRevokeShare(shareId: number): Promise<void> {
+  if (revokingShareId.value !== null) return
+  revokingShareId.value = shareId
+  try {
+    await sharesApi.revoke(shareId)
+    taskShares.value = taskShares.value.filter((s) => s.id !== shareId)
+    if (shareCreatedResult.value?.id === shareId) {
+      shareCreatedResult.value = null
+      shareCreatedAccessCode.value = ''
+    }
+    ElMessage.success('已撤销该分享链接，外部访问将立即失效')
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      '撤销失败'
+    ElMessage.error(String(detail))
+  } finally {
+    revokingShareId.value = null
+  }
+}
 
 const isRunningOrPending = computed<boolean>(() => {
   return task.value?.status === 'pending' || task.value?.status === 'running'
@@ -728,6 +901,7 @@ onMounted(() => {
             @ask-clause="handleAskClause"
             @rewrite-clause="handleRewriteClause"
             @domain-filter-change="handleDomainFilterChange"
+            @open-share="handleOpenShareDialog"
           />
         </div>
       </div>
@@ -786,6 +960,155 @@ onMounted(() => {
             {{ rewritingLoading ? '生成中，约 10~20 秒' : '一键复制修订条文' }}
           </el-button>
         </template>
+      </el-dialog>
+
+      <!-- T78 分享风险清单给销售/售前弹窗 -->
+      <el-dialog
+        v-model="shareDialogVisible"
+        title="分享风险清单给销售 / 售前"
+        width="740px"
+      >
+        <div class="share-scope-bar">
+          <span class="share-sec-label">统一分享范围：</span>
+          <el-radio-group v-model="shareScopeMode" size="small">
+            <el-radio-button value="filtered">
+              {{ shareTriggerData.isUnfilteredAll ? '全部有效' : '当前筛选' }} ({{ shareTriggerData.filteredFindings.length }})
+            </el-radio-button>
+            <el-radio-button value="high_medium">
+              仅高 + 中危 ({{ highMedActiveFindings.length }})
+            </el-radio-button>
+            <el-radio-button
+              value="selected"
+              :disabled="shareTriggerData.selectedFindings.length === 0"
+            >
+              已勾选 ({{ shareTriggerData.selectedFindings.length }})
+            </el-radio-button>
+          </el-radio-group>
+          <span class="share-scope-hint">下方「复制话术」与「只读短链」同步使用该范围</span>
+        </div>
+
+        <!-- 通道 A：聊天消息级一键复制 -->
+        <div class="share-section">
+          <div class="share-sec-hd">
+            <b>方式一 · 复制聊天话术（直接贴微信 / 企业微信）</b>
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="shareEffectiveFindings.length === 0"
+              @click="handleCopyShareMessage"
+            >
+              一键复制发微信/企微
+            </el-button>
+          </div>
+          <el-input
+            type="textarea"
+            :rows="6"
+            readonly
+            :model-value="sharePreviewText"
+          />
+        </div>
+
+        <!-- 通道 B：免登录只读分享短链 -->
+        <div class="share-section">
+          <div class="share-sec-hd">
+            <b>方式二 · 生成免登录只读短链（不暴露完整原合同与内部入口）</b>
+          </div>
+
+          <div class="share-link-form">
+            <div class="share-form-item">
+              <span class="sf-lbl">有效期：</span>
+              <el-radio-group v-model="shareExpiresHours" size="small">
+                <el-radio-button :value="24">24 小时</el-radio-button>
+                <el-radio-button :value="168">7 天</el-radio-button>
+                <el-radio-button :value="720">30 天</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div class="share-form-item">
+              <span class="sf-lbl">提取码（可选）：</span>
+              <el-input
+                v-model="shareAccessCode"
+                size="small"
+                placeholder="留空免密，或设 4~12 位提取码"
+                maxlength="32"
+                clearable
+                style="width: 210px"
+              />
+            </div>
+            <el-button
+              type="success"
+              size="small"
+              :loading="shareCreating"
+              :disabled="shareEffectiveFindings.length === 0"
+              @click="handleCreateShareLink"
+            >
+              生成免登录短链
+            </el-button>
+          </div>
+
+          <div v-if="shareCreatedResult" class="share-created-box">
+            <div class="scb-row">
+              <code class="scb-url">{{ buildFullShareUrl(shareCreatedResult.share_path) }}</code>
+              <span v-if="shareCreatedAccessCode" class="scb-code">
+                提取码：<b>{{ shareCreatedAccessCode }}</b>
+              </span>
+            </div>
+            <div class="scb-ops">
+              <el-button
+                size="small"
+                type="primary"
+                @click="handleCopyShareUrl(shareCreatedResult.share_path, shareCreatedAccessCode)"
+              >
+                {{ shareCreatedAccessCode ? '复制链接 + 提取码' : '复制链接' }}
+              </el-button>
+              <a
+                :href="buildFullShareUrl(shareCreatedResult.share_path)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="scb-preview-link"
+              >
+                新窗口打开预览
+              </a>
+            </div>
+          </div>
+
+          <div class="share-history-box">
+            <div class="shb-title">当前合同有效分享记录</div>
+            <div v-if="shareListLoading" class="shb-empty">加载中…</div>
+            <div v-else-if="taskShares.length === 0" class="shb-empty">
+              暂无有效分享记录
+            </div>
+            <div v-else class="shb-list">
+              <div v-for="s in taskShares" :key="s.id" class="shb-item">
+                <div class="shb-meta">
+                  <span class="shb-scope">{{ s.domain_filter || '全部有效风险' }}</span>
+                  <span class="shb-stat">{{ s.finding_count }} 条 · 查看 {{ s.view_count }} 次</span>
+                  <span class="shb-tag">{{ s.has_access_code ? '带提取码' : '免提取码' }}</span>
+                  <span class="shb-exp" :class="{ expired: s.is_expired }">
+                    {{ s.is_expired ? '已过期' : `有效至 ${formatTaskTime(s.expires_at)}` }}
+                  </span>
+                </div>
+                <div class="shb-ops">
+                  <el-button
+                    size="small"
+                    plain
+                    @click="handleCopyShareUrl(s.share_path)"
+                  >
+                    复制链接
+                  </el-button>
+                  <el-button
+                    size="small"
+                    type="danger"
+                    plain
+                    :loading="revokingShareId === s.id"
+                    @click="handleRevokeShare(s.id)"
+                  >
+                    一键撤销
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </el-dialog>
     </template>
   </div>
@@ -1038,5 +1361,183 @@ onMounted(() => {
   padding: 8px 12px;
   border-radius: 0 6px 6px 0;
   line-height: 1.55;
+}
+
+/* T78 分享弹窗样式 */
+.share-scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+
+.share-sec-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.share-scope-hint {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.share-section {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: #ffffff;
+}
+
+.share-sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--navy);
+}
+
+.share-link-form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.share-form-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sf-lbl {
+  font-size: 12px;
+  color: var(--txt-sec);
+  white-space: nowrap;
+}
+
+.share-created-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scb-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scb-url {
+  font-size: 12px;
+  color: #166534;
+  word-break: break-all;
+}
+
+.scb-code {
+  font-size: 12px;
+  color: #166534;
+  background: #dcfce7;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.scb-ops {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.scb-preview-link {
+  font-size: 12.5px;
+  color: var(--blue);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.scb-preview-link:hover {
+  text-decoration: underline;
+}
+
+.share-history-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.shb-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  margin-bottom: 6px;
+}
+
+.shb-empty {
+  font-size: 12px;
+  color: var(--mut);
+  padding: 6px 0;
+}
+
+.shb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.shb-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+}
+
+.shb-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.shb-scope {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.shb-stat,
+.shb-tag,
+.shb-exp {
+  color: var(--txt-sec);
+}
+
+.shb-exp.expired {
+  color: var(--red);
+}
+
+.shb-ops {
+  display: flex;
+  gap: 6px;
 }
 </style>

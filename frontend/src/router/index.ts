@@ -15,6 +15,7 @@ import ChangePasswordView from '@/views/ChangePasswordView.vue'
 import KnowledgeView from '@/views/KnowledgeView.vue'
 import ContractDiffView from '@/views/ContractDiffView.vue'
 import UsersManageView from '@/views/UsersManageView.vue'
+import ShareView from '@/views/ShareView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -22,6 +23,12 @@ const routes: RouteRecordRaw[] = [
     name: 'login',
     component: LoginView,
     meta: { public: true, title: '登录门' },
+  },
+  {
+    path: '/share/:token',
+    name: 'share-view',
+    component: ShareView,
+    meta: { public: true, title: '合同风险分享清单' },
   },
   {
     path: '/',
@@ -129,6 +136,11 @@ router.beforeEach((to) => {
     if (authStore.isAuthenticated) {
       return { path: '/dashboard' }
     }
+    return true
+  }
+
+  // 1.5 T78：公开只读分享页（meta.public）无需登录直接放行
+  if (to.meta.public) {
     return true
   }
 

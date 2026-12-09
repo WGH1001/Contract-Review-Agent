@@ -26,7 +26,7 @@ from sqlalchemy import or_
 from backend import worker as worker_mod
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
-from backend.models import QaSession, ReviewFinding, ReviewTask, RuleConfig, Tenant, User
+from backend.models import QaSession, ReportShare, ReviewFinding, ReviewTask, RuleConfig, Tenant, User
 from backend.pathing import resolve_task_file_path
 from backend.schemas import (
     BUSINESS_SCENES,
@@ -1007,8 +1007,8 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             # 窗口里也不会再有写库动作；数据库层短事务，不存在锁死。
             worker.request_cancel(task_id)
             file_path = task.file_path
-            # T69：先清理问答历史等从表引用（qa_sessions.task_id 外键指向本任务，
-            # 不清会在 PostgreSQL 下触发 ForeignKeyViolation 使删除整体失败）
+            # T69 / T78：先清理问答历史与报告分享等从表引用，防止 PostgreSQL 外键约束报错
+            session.query(ReportShare).filter_by(task_id=task_id).delete()
             session.query(QaSession).filter_by(task_id=task_id).delete()
             session.delete(task)
             session.commit()

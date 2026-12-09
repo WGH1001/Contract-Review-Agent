@@ -194,6 +194,28 @@ class UserModelConfig(Base):
     user = relationship('User')
 
 
+class ReportShare(Base):
+    """T78 风险清单免登录受控只读分享记录表（仅暴露脱敏风险摘要，绝不暴露原合同）。"""
+    __tablename__ = 'report_shares'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token = Column(String(64), nullable=False, unique=True, index=True)
+    task_id = Column(Integer, ForeignKey('review_tasks.id', ondelete='CASCADE'),
+                     nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False, index=True)
+    creator_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    title = Column(String(256), nullable=False)
+    selected_finding_ids = Column(JSON, nullable=True)
+    domain_filter = Column(String(128), nullable=True)
+    access_code_hash = Column(String(128), nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked = Column(Boolean, nullable=False, default=False)
+    view_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+
+    task = relationship('ReviewTask')
+
+
 # ── 以下两个辅助函数由 Gemini 实现（T19 验收对象）─────────────────────
 def get_default_database_url() -> str:
     """解析默认数据库 URL：优先环境变量 DATABASE_URL；否则回退

@@ -18,9 +18,9 @@
 
 ## 当前基线（改动前的第一验收线）
 
-- 后端：**393 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 312 项；V1 Streamlit 工作台 `app.py` 与其 7 条旧测试 `tests/test_app.py` 已于 v2.0.38 下线移除）；
-  - 注：`config/models.yaml` 当前 `default_env: prod`（`PRIVATE_API_KEY`），离线本机未配 `PRIVATE_API_KEY` 时执行 `.venv\Scripts\python -m pytest tests/ -q` 预期为 **`388 passed` + 5 项既有环境密钥依赖**（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
-- 前端：`vue-tsc --noEmit && vite build` 零错误零警告（1866 模块）；
+- 后端：**401 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 320 项；V1 Streamlit 工作台 `app.py` 与其 7 条旧测试 `tests/test_app.py` 已于 v2.0.38 下线移除）；
+  - 注：`config/models.yaml` 当前 `default_env: prod`（`PRIVATE_API_KEY`），离线本机未配 `PRIVATE_API_KEY` 时执行 `.venv\Scripts\python -m pytest tests/ -q` 预期为 **`396 passed` + 5 项既有环境密钥依赖**（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
+- 前端：`vue-tsc --noEmit && vite build` 零错误零警告（1870 模块）；
 - 压测：15 份合成语料并发压测 15/15（PostgreSQL + Redis 容器化实测：端到端 ~1.5s，吞吐 ~10 任务/秒）。
 
 ## 文档阅读清单（按需深入）
@@ -36,14 +36,14 @@
 ## 目录速记
 
 `core/`=审查内核（解析/切分/规则/语义/RAG/ReAct/Redline/立场/编排）·
-`backend/`=FastAPI 服务层（8 张表/Redis 可选队列与缓存/SSE/10 组路由/bcrypt 鉴权/三角色隔离与部门治理/审计）·
-`frontend/`=Vue3 业务模块（含部门与账号管理 `/users` 与改密页）·
+`backend/`=FastAPI 服务层（9 张表/Redis 可选队列与缓存/SSE/11 组路由/bcrypt 鉴权/三角色隔离与部门治理/免登录分享/审计）·
+`frontend/`=Vue3 业务模块（含部门与账号管理 `/users`、改密页与公开分享页 `/share/:token`）·
 `config/`=规则与模型配置（已卷挂载，改 yaml 即时生效）· `scripts/`=压测/迁移/改密/试用账号开通脚本 ·
-`tests/`=393 项测试 · `data/knowledge/`=法条库与模板 · `data/uploads/`=运行时上传。
+`tests/`=401 项测试 · `data/knowledge/`=法条库与模板 · `data/uploads/`=运行时上传。
 
 ## 铁律（每一条都是踩过的坑）
 
-1. **既有 393 项核心测试零回归**——改任何代码后必须全量跑通（离线缺 `PRIVATE_API_KEY` 时 388 passed + 5 项既有环境配置依赖）；
+1. **既有 401 项核心测试零回归**——改任何代码后必须全量跑通（离线缺 `PRIVATE_API_KEY` 时 396 passed + 5 项既有环境配置依赖）；
 2. **签名与数据类严禁修改**（`core/interfaces.py`、`INTERFACE.md` 锁定）；
 3. **有外键约束的字段不信任前端传参**——服务端从 Bearer token 解析；
 4. **面向用户控制台的清单/脚本一律纯 ASCII**（GBK 代码页下中文注释会炸 pip）；

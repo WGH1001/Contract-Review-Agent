@@ -36,12 +36,29 @@ const appStore = useAppStore()
 const notificationStore = useTaskNotificationsStore()
 const notifPopoverOpen = ref(false)
 
-const isLoginPage = computed(() => route.path === '/login')
+const isShareRoute = computed(
+  () =>
+    route.path.startsWith('/share/') ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/share/')),
+)
+const isStandalonePage = computed(
+  () => route.path === '/login' || Boolean(route.meta.public) || isShareRoute.value,
+)
 
-// T75：登录态 → 通知作用域同步（按账号/租户隔离历史；登出清空内存态）
+// T75：登录态 → 通知作用域同步（按账号/租户隔离历史；登出或进入公开页时停止轮询并清空内存态）
 watch(
-  () => [authStore.isAuthenticated, authStore.user?.username, authStore.tenantId] as const,
-  ([authed, username, tid]) => {
+  () => [
+    authStore.isAuthenticated,
+    authStore.user?.username,
+    authStore.tenantId,
+    isStandalonePage.value,
+  ] as const,
+  ([authed, username, tid, standalone]) => {
+    if (standalone) {
+      notificationStore.stopAndReset()
+      notifPopoverOpen.value = false
+      return
+    }
     if (authed && username) {
       notificationStore.syncUserScope(username, tid)
     } else {
@@ -389,9 +406,9 @@ watch(
 )
 
 watch(
-  () => authStore.isAuthenticated,
-  (authed) => {
-    if (authed) {
+  () => [authStore.isAuthenticated, isStandalonePage.value] as const,
+  ([authed, standalone]) => {
+    if (authed && !standalone) {
       void authStore.refreshMe()
       void authStore.fetchTenants()
     }
@@ -399,8 +416,10 @@ watch(
 )
 
 onMounted(() => {
-  void appStore.fetchUiConfig()
-  if (authStore.isAuthenticated) {
+  if (!isShareRoute.value) {
+    void appStore.fetchUiConfig()
+  }
+  if (authStore.isAuthenticated && !isStandalonePage.value) {
     void authStore.refreshMe()
     void authStore.fetchTenants()
   }
@@ -408,8 +427,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <!-- 登录页全屏渲染 -->
-  <router-view v-if="isLoginPage" />
+  <!-- 登录页与公开分享页全屏渲染 -->
+  <router-view v-if="isStandalonePage" />
 
   <!-- 主应用框架：白底顶栏 + Navy 深色左侧导航栏 + 主内容区 -->
   <div v-else class="app-shell" :class="{ 'is-embed': isEmbedMode }">

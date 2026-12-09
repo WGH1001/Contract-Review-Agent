@@ -745,3 +745,63 @@ export interface UserModelConfigTestResult {
   reply_preview: string
   message: string
 }
+
+// ── T78 风险清单一键分享给销售/售前契约 ──────────────────────────────
+export interface ShareCreatePayload {
+  finding_ids?: number[] | null
+  domain_filter?: string | null
+  title?: string | null
+  expires_hours?: number
+  access_code?: string | null
+}
+
+export interface ShareCreateOut {
+  id: number
+  token: string
+  share_path: string
+  expires_at: string
+  has_access_code: boolean
+  finding_count: number
+  view_count: number
+  created_at: string
+}
+
+export interface ShareListItemOut {
+  id: number
+  token: string
+  share_path: string
+  title: string
+  domain_filter?: string | null
+  has_access_code: boolean
+  is_expired: boolean
+  finding_count: number
+  view_count: number
+  expires_at: string
+  created_at: string
+}
+
+export interface SharePublicFindingOut {
+  id: number
+  severity: SeverityLevel
+  category: string
+  domain: ReviewDomain | string
+  status: string
+  clause_no: string
+  rule_name: string
+  quote: string
+  message: string
+  suggestion: string
+  legal_basis: string
+}
+
+export interface SharePublicDetailOut {
+  title: string
+  our_side?: string | null
+  created_at: string
+  expires_at: string
+  domain_filter?: string | null
+  high_count: number
+  medium_count: number
+  low_count: number
+  findings: SharePublicFindingOut[]
+}

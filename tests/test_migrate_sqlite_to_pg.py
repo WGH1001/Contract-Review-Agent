@@ -4,13 +4,15 @@
 验证 run_migration 的拷贝完整性、对账一致性、幂等（truncate 重跑）与
 外键依赖序——PG 专属的序列校正在双容器联调阶段验证。
 """
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
-from backend.models import (AuditLog, QaSession, ReviewFinding, ReviewTask,
-                            RuleConfig, Tenant, User)
+from backend.models import (AuditLog, QaSession, ReportShare, ReviewFinding,
+                            ReviewTask, RuleConfig, Tenant, User)
 from scripts.migrate_sqlite_to_pg import run_migration, verify
 
 
@@ -44,20 +46,25 @@ def _seed_src(src_engine):
     qa = QaSession(id=1, task_id=1, tenant_id=1, username='specialist',
                    title='迁移测试会话', messages=[{'role': 'user', 'text': 'q'}],
                    title_custom=True)
-    for obj in (tenant, user, rule, task, finding, audit, qa):
+    share = ReportShare(id=1, token='mig_tok_001', task_id=1, tenant_id=1,
+                        creator_id=1, title='迁移分享',
+                        selected_finding_ids=[1], domain_filter='财务账',
+                        expires_at=datetime.now() + timedelta(days=7),
+                        revoked=False, view_count=2)
+    for obj in (tenant, user, rule, task, finding, audit, qa, share):
         s.add(obj)
     s.commit()
     s.close()
 
 
 def test_01_run_migration_copies_all_seven_tables(two_engines):
-    """① 全量拷贝：7 张表行数一致 + 对账 True。"""
+    """① 全量拷贝：全部表行数一致 + 对账 True。"""
     src, dst = two_engines
     _seed_src(src)
     counts = run_migration(src, dst)
     assert counts == {'tenants': 1, 'users': 1, 'rule_configs': 1,
-                      'review_tasks': 1, 'review_findings': 1,
-                      'qa_sessions': 1, 'audit_logs': 1}
+                      'review_tasks': 1, 'report_shares': 1,
+                      'review_findings': 1, 'qa_sessions': 1, 'audit_logs': 1}
     assert verify(src, dst) is True
 
 
@@ -83,7 +90,7 @@ def test_03_truncate_rerun_idempotent(two_engines):
 
 
 def test_04_json_and_boolean_fields_survive(two_engines):
-    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions 双列）。"""
+    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions 与 report_shares）。"""
     src, dst = two_engines
     _seed_src(src)
     run_migration(src, dst)
@@ -91,4 +98,10 @@ def test_04_json_and_boolean_fields_survive(two_engines):
     qa = d.query(QaSession).filter_by(id=1).first()
     assert qa.title_custom is True
     assert qa.messages == [{'role': 'user', 'text': 'q'}]
+    sh = d.query(ReportShare).filter_by(id=1).first()
+    assert sh is not None
+    assert sh.token == 'mig_tok_001'
+    assert sh.selected_finding_ids == [1]
+    assert sh.revoked is False
+    assert sh.view_count == 2
     d.close()

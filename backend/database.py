@@ -23,7 +23,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 import yaml
 
-from backend.models import (AuditLog, Base, RuleConfig, ReviewFinding,
+from backend.models import (AuditLog, Base, ReportShare, RuleConfig, ReviewFinding,
                             ReviewTask, Tenant, User, UserModelConfig,
                             apply_sqlite_pragmas, get_default_database_url)
 
@@ -31,7 +31,7 @@ from backend.models import (AuditLog, Base, RuleConfig, ReviewFinding,
 __all__ = [
     'get_engine', 'get_session_factory', 'init_db', 'seed_demo_data',
     'Base', 'Tenant', 'User', 'ReviewTask', 'ReviewFinding', 'RuleConfig',
-    'AuditLog', 'UserModelConfig',
+    'AuditLog', 'UserModelConfig', 'ReportShare',
 ]
 
 SEED_TENANTS = [
