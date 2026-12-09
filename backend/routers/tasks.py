@@ -12,6 +12,7 @@
 装配模式：create_tasks_router(session_factory, worker) 工厂（依赖注入，
 TestClient 测试可注入 tmp 隔离库与独立 worker；生产由 main.create_app 装配）。
 """
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -21,12 +22,21 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from backend import worker as worker_mod
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
-from backend.models import QaSession, ReportShare, ReviewFinding, ReviewTask, RuleConfig, Tenant, User
+from backend.models import (
+    ContractProject,
+    QaSession,
+    ReportShare,
+    ReviewFinding,
+    ReviewTask,
+    RuleConfig,
+    Tenant,
+    User,
+)
 from backend.pathing import resolve_task_file_path
 from backend.schemas import (
     BUSINESS_SCENES,
@@ -110,43 +120,146 @@ def _build_meta_overrides(rule_cfg: Optional[RuleConfig]) -> Optional[dict]:
     return overrides
 
 
+def _assert_tenant_access(target_tenant_id: int, user_payload: Optional[dict], detail: str) -> None:
+    """T79/T80 租户归属校验：无 Token 兼容老测试（REQUIRE_AUTH=1 已在 get_optional_user 拦 401）；
+    携带有效 Token 时 admin 放行全部，非 admin 仅限本部门（跨部门 403）。"""
+    if user_payload is None:
+        return
+    if str(user_payload.get('role') or '') == 'admin':
+        return
+    user_tid = user_payload.get('tenant_id')
+    if user_tid is None or int(user_tid) != int(target_tenant_id):
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def _resolve_creator_id(session, user_payload: Optional[dict]) -> Optional[int]:
+    """从 Bearer Token 安全解析 users.id；虚拟测试 Token 查无此人时返回 None 防外键报错。"""
+    if user_payload is None:
+        return None
+    uid = user_payload.get('uid')
+    if uid is not None:
+        try:
+            uid_int = int(uid)
+            if session.query(User.id).filter_by(id=uid_int).first() is not None:
+                return uid_int
+        except (TypeError, ValueError):
+            pass
+    sub = str(user_payload.get('sub') or '').strip()
+    if sub:
+        row = session.query(User.id).filter_by(username=sub).first()
+        if row is not None:
+            return int(row[0])
+    return None
+
+
+def _cleanup_unreferenced_upload_files(
+    session,
+    candidate_paths: list[str],
+    upload_dir: Optional[Path] = None,
+) -> list[str]:
+    """T80 共享引用安全清理：删库提交后校验剩余 ReviewTask 已无任何记录引用同一规范化路径，
+    且文件位于 data/uploads/ 内，才连带清理原合同文件及 .ocr.txt / .ocr.json 伴生缓存。"""
+    upload_root = (upload_dir if upload_dir is not None else _UPLOAD_DIR).resolve()
+    targets: list[Path] = []
+    seen_targets: set[Path] = set()
+    for raw_fp in candidate_paths:
+        if not raw_fp or not str(raw_fp).strip():
+            continue
+        try:
+            resolved = resolve_task_file_path(str(raw_fp)).resolve()
+        except OSError:
+            continue
+        if resolved in seen_targets:
+            continue
+        if resolved.is_file() and upload_root in resolved.parents:
+            seen_targets.add(resolved)
+            targets.append(resolved)
+
+    if not targets:
+        return []
+
+    still_referenced: set[Path] = set()
+    for (rem_fp,) in session.query(ReviewTask.file_path).all():
+        if not rem_fp or not str(rem_fp).strip():
+            continue
+        try:
+            still_referenced.add(resolve_task_file_path(str(rem_fp)).resolve())
+        except OSError:
+            continue
+
+    removed_files: list[str] = []
+    for src in targets:
+        if src in still_referenced:
+            continue
+        try:
+            if src.is_file():
+                src.unlink()
+                removed_files.append(src.name)
+            for cache_suffix in ('.ocr.txt', '.ocr.json'):
+                cache_path = src.with_name(src.name + cache_suffix)
+                if cache_path.is_file():
+                    cache_path.unlink()
+                    removed_files.append(cache_path.name)
+        except OSError:
+            pass
+    return removed_files
+
+
+def _task_to_out(task: ReviewTask, project: Optional[ContractProject] = None) -> TaskOut:
+    """ORM 行 → TaskOut（created_at 转 ISO 字符串；对无 project_id 历史记录完全空安全）。"""
+    created_iso = (
+        task.created_at.isoformat()
+        if getattr(task, 'created_at', None) is not None
+        else None
+    )
+    proj = project
+    ver_no = int(getattr(task, 'version_no', None) or 1)
+    ver_label = (getattr(task, 'version_label', None) or '').strip() or f"V{ver_no}"
+    is_final = bool(
+        proj is not None
+        and proj.final_task_id is not None
+        and task.id is not None
+        and int(proj.final_task_id) == int(task.id)
+    )
+    return TaskOut(
+        id=task.id,
+        title=task.title,
+        file_name=task.file_name,
+        file_path=task.file_path,
+        contract_type=task.contract_type,
+        our_side=getattr(task, 'our_side', None),
+        business_scene=getattr(task, 'business_scene', None) or 'general',
+        stance_input=getattr(task, 'stance_input', None),
+        stance_parsed=getattr(task, 'stance_parsed', None),
+        mode=task.mode or 'rules',
+        status=task.status or 'pending',
+        current_step=task.current_step,
+        pages=task.pages,
+        chars=task.chars,
+        high_count=int(task.high_count or 0),
+        medium_count=int(task.medium_count or 0),
+        low_count=int(task.low_count or 0),
+        cost=float(task.cost or 0.0),
+        elapsed_sec=task.elapsed_sec,
+        error_msg=task.error_msg,
+        tenant_id=task.tenant_id,
+        creator_id=task.creator_id,
+        created_at=created_iso,
+        project_id=getattr(task, 'project_id', None),
+        version_no=ver_no,
+        version_label=ver_label,
+        version_note=getattr(task, 'version_note', None),
+        is_final=is_final,
+        customer_name=getattr(proj, 'customer_name', None) if proj is not None else None,
+        sales_owner=getattr(proj, 'sales_owner', None) if proj is not None else None,
+        signer_name=getattr(proj, 'signer_name', None) if proj is not None else None,
+    )
+
+
 def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
     """构建任务路由（依赖注入版）。session_factory 为 T19 SessionLocal 工厂，
     worker 为 TaskWorker 实例（单例或测试独立实例）。"""
     router = APIRouter(prefix='/api/tasks', tags=['tasks'])
-
-    def _task_to_out(task: ReviewTask) -> TaskOut:
-        """ORM 行 → TaskOut（created_at 转 ISO 字符串）。"""
-        created_iso = (
-            task.created_at.isoformat()
-            if getattr(task, 'created_at', None) is not None
-            else None
-        )
-        return TaskOut(
-            id=task.id,
-            title=task.title,
-            file_name=task.file_name,
-            file_path=task.file_path,
-            contract_type=task.contract_type,
-            our_side=getattr(task, 'our_side', None),
-            business_scene=getattr(task, 'business_scene', None) or 'general',
-            stance_input=getattr(task, 'stance_input', None),
-            stance_parsed=getattr(task, 'stance_parsed', None),
-            mode=task.mode or 'rules',
-            status=task.status or 'pending',
-            current_step=task.current_step,
-            pages=task.pages,
-            chars=task.chars,
-            high_count=int(task.high_count or 0),
-            medium_count=int(task.medium_count or 0),
-            low_count=int(task.low_count or 0),
-            cost=float(task.cost or 0.0),
-            elapsed_sec=task.elapsed_sec,
-            error_msg=task.error_msg,
-            tenant_id=task.tenant_id,
-            creator_id=task.creator_id,
-            created_at=created_iso,
-        )
 
     def _finding_to_out(f: ReviewFinding) -> FindingOut:
         """ORM 行 → FindingOut。"""
@@ -251,6 +364,13 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                      business_role: str = Form(''),
                      stance_input: str = Form(''),
                      stance_parsed: str = Form(''),
+                     project_id: Optional[str] = Form(None),
+                     project_title: Optional[str] = Form(None),
+                     customer_name: Optional[str] = Form(None),
+                     sales_owner: Optional[str] = Form(None),
+                     signer_name: Optional[str] = Form(None),
+                     version_label: Optional[str] = Form(None),
+                     version_note: Optional[str] = Form(None),
                      current_user: Optional[dict] = Depends(get_optional_user)):
         """单份/批量上传：把每个文件保存到 data/uploads/（保留扩展名，
         重名加时间戳/序号后缀），逐个建 ReviewTask 行（status='pending'），
@@ -308,16 +428,35 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         if not files:
             raise HTTPException(status_code=422, detail="上传文件列表不能为空")
 
+        # T80：multipart 表单下空串 project_id="" 按 None 处理，防 FastAPI 直接抛 422
+        parsed_project_id: Optional[int] = None
+        raw_pid = (project_id or '').strip()
+        if raw_pid:
+            try:
+                parsed_project_id = int(raw_pid)
+                if parsed_project_id <= 0:
+                    raise ValueError()
+            except ValueError:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"非法的合同主任务 ID：project_id={project_id!r}",
+                )
+
+        # T79/T80：携带 Token 时校验租户越权（先拦 403 再查库）
+        _assert_tenant_access(tenant_id, current_user, '无权向其他业务部门提交审查任务')
+
+        clean_project_title = (project_title or '').strip()[:256] or None
+        clean_customer = (customer_name or '').strip()[:128] or None
+        clean_sales = (sales_owner or '').strip()[:64] or None
+        clean_signer = (signer_name or '').strip()[:128] or None
+        clean_ver_label = (version_label or '').strip()[:64] or None
+        clean_ver_note = (version_note or '').strip()[:256] or None
+
         session = session_factory()
         try:
             # creator_id 从 token 身份解析（review_tasks.creator_id 是
             # users.id 外键，绝不能使用前端传入的部门/租户 id）
-            resolved_creator_id = None
-            if current_user:
-                user_row = session.query(User).filter_by(
-                    username=current_user.get('sub')
-                ).first()
-                resolved_creator_id = user_row.id if user_row else None
+            resolved_creator_id = _resolve_creator_id(session, current_user)
 
             tenant = session.query(Tenant).filter_by(id=tenant_id).first()
             if tenant is None:
@@ -326,6 +465,25 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     detail=f"未找到指定的租户/部门（tenant_id={tenant_id}）",
                 )
             tenant_code = tenant.code or 'default'
+
+            target_project: Optional[ContractProject] = None
+            if parsed_project_id is not None:
+                target_project = session.query(ContractProject).filter_by(id=parsed_project_id).first()
+                if target_project is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"未找到指定的合同主任务（project_id={parsed_project_id}）",
+                    )
+                _assert_tenant_access(
+                    target_project.tenant_id,
+                    current_user,
+                    '无权向其他业务部门的合同主任务追加版本',
+                )
+                if int(target_project.tenant_id) != int(tenant.id):
+                    raise HTTPException(
+                        status_code=403,
+                        detail='目标合同主任务不属于当前选择的业务部门',
+                    )
 
             rule_cfg = session.query(RuleConfig).filter_by(tenant_id=tenant.id).first()
             disabled_rule_ids = (
@@ -368,9 +526,61 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     parsed_stance_dict['role_desc'] = clean_business_role
 
             created_tasks: list[ReviewTask] = []
-            for up_file in files:
+            project_by_id: dict[int, ContractProject] = {}
+            next_version_base = 0
+            if target_project is not None:
+                project_by_id[target_project.id] = target_project
+                max_ver = (
+                    session.query(func.max(ReviewTask.version_no))
+                    .filter(ReviewTask.project_id == target_project.id)
+                    .scalar()
+                )
+                next_version_base = int(max_ver or 0)
+
+            for idx, up_file in enumerate(files):
                 orig_name, saved_path = _save_upload_file(up_file, _UPLOAD_DIR)
+                if target_project is not None:
+                    assigned_project = target_project
+                    ver_no = next_version_base + idx + 1
+                    if clean_ver_label:
+                        ver_lbl = (
+                            clean_ver_label
+                            if len(files) == 1
+                            else f"V{ver_no} · {clean_ver_label}"[:64]
+                        )
+                    else:
+                        ver_lbl = f"V{ver_no}"
+                    target_project.updated_at = datetime.now()
+                else:
+                    # T80 批量上传关键语义：未传 project_id 时逐文件各自建 1 个主任务（V1）
+                    proj_title = (
+                        clean_project_title
+                        if (clean_project_title and len(files) == 1)
+                        else (Path(orig_name).stem or orig_name)
+                    )
+                    assigned_project = ContractProject(
+                        title=proj_title[:256],
+                        customer_name=clean_customer,
+                        sales_owner=clean_sales,
+                        signer_name=clean_signer,
+                        biz_status='in_review',
+                        final_task_id=None,
+                        tenant_id=tenant.id,
+                        creator_id=resolved_creator_id,
+                        our_side=effective_our_side,
+                        business_scene=clean_scene,
+                    )
+                    session.add(assigned_project)
+                    session.flush()
+                    project_by_id[assigned_project.id] = assigned_project
+                    ver_no = 1
+                    ver_lbl = clean_ver_label or 'V1'
+
                 task_row = ReviewTask(
+                    project_id=assigned_project.id,
+                    version_no=ver_no,
+                    version_label=ver_lbl,
+                    version_note=clean_ver_note,
                     title=orig_name,
                     file_name=orig_name,
                     file_path=saved_path.as_posix(),
@@ -411,11 +621,16 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                             }
                             row.our_side = auto_role
                             row.stance_parsed = row_sp
+                            if target_project is None and row.project_id in project_by_id:
+                                project_by_id[row.project_id].our_side = auto_role
                     except Exception:
                         pass
 
             session.commit()
-            out_list = [_task_to_out(t) for t in created_tasks]
+            out_list = [
+                _task_to_out(t, project_by_id.get(t.project_id))
+                for t in created_tasks
+            ]
             enqueue_specs = [
                 (t.id, t.file_path, t.our_side, t.stance_parsed) for t in created_tasks
             ]
@@ -448,9 +663,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
 
     @router.get('', response_model=TaskListResponse)
     def list_tasks(tenant_id: int = None, status: str = None,
-                   keyword: str = None, page: int = 1, page_size: int = 20):
-        """分页列表：tenant_id/status 精确过滤（status 非法 422）、keyword
-        对 title/file_name 模糊匹配（contains）；按 id 倒序；page 从 1 起。
+                   keyword: str = None, project_id: int = None,
+                   page: int = 1, page_size: int = 20,
+                   current_user: Optional[dict] = Depends(get_optional_user)):
+        """分页列表：tenant_id/status/project_id 精确过滤（status 非法 422）、keyword
+        对 title/file_name 及所属主任务客户/销售/签署人模糊匹配；按 id 倒序；page 从 1 起。
         返回 {total, items}——total 为过滤后总数（非本页行数）。"""
         if status is not None and status not in TASK_STATUSES:
             raise HTTPException(
@@ -463,19 +680,36 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 detail="分页参数非法：要求 page >= 1 且 1 <= page_size <= 100",
             )
 
+        effective_tenant_id = tenant_id
+        if current_user is not None and str(current_user.get('role') or '') != 'admin':
+            user_tid = current_user.get('tenant_id')
+            if tenant_id is not None and (user_tid is None or int(tenant_id) != int(user_tid)):
+                raise HTTPException(status_code=403, detail='无权查看其他业务部门的审查任务列表')
+            effective_tenant_id = int(user_tid) if user_tid is not None else -1
+
         session = session_factory()
         try:
             query = session.query(ReviewTask)
-            if tenant_id is not None:
-                query = query.filter(ReviewTask.tenant_id == tenant_id)
+            if effective_tenant_id is not None:
+                query = query.filter(ReviewTask.tenant_id == effective_tenant_id)
             if status is not None:
                 query = query.filter(ReviewTask.status == status)
+            if project_id is not None:
+                query = query.filter(ReviewTask.project_id == project_id)
             if keyword is not None and keyword.strip():
                 kw = keyword.strip()
-                query = query.filter(
+                query = query.outerjoin(
+                    ContractProject,
+                    ReviewTask.project_id == ContractProject.id,
+                ).filter(
                     or_(
                         ReviewTask.title.contains(kw),
                         ReviewTask.file_name.contains(kw),
+                        ReviewTask.version_label.contains(kw),
+                        ContractProject.title.contains(kw),
+                        ContractProject.customer_name.contains(kw),
+                        ContractProject.sales_owner.contains(kw),
+                        ContractProject.signer_name.contains(kw),
                     )
                 )
 
@@ -487,9 +721,20 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 .limit(page_size)
                 .all()
             )
+            proj_ids = {r.project_id for r in rows if getattr(r, 'project_id', None) is not None}
+            project_map = (
+                {
+                    p.id: p
+                    for p in session.query(ContractProject)
+                    .filter(ContractProject.id.in_(proj_ids))
+                    .all()
+                }
+                if proj_ids
+                else {}
+            )
             return TaskListResponse(
                 total=total,
-                items=[_task_to_out(r) for r in rows],
+                items=[_task_to_out(r, project_map.get(getattr(r, 'project_id', None))) for r in rows],
             )
         finally:
             session.close()
@@ -506,6 +751,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     status_code=404,
                     detail=f"审查任务不存在（task_id={task_id}）",
                 )
+            proj = (
+                session.query(ContractProject).filter_by(id=task.project_id).first()
+                if getattr(task, 'project_id', None) is not None
+                else None
+            )
             sorted_findings = sorted(
                 list(task.findings or []),
                 key=lambda f: (
@@ -515,7 +765,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 ),
             )
             return TaskDetailResponse(
-                task=_task_to_out(task),
+                task=_task_to_out(task, proj),
                 findings=[_finding_to_out(f) for f in sorted_findings],
             )
         finally:
@@ -786,18 +1036,17 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         }
 
     @router.post('/{task_id}/recheck', response_model=TaskOut)
-    def recheck_task(task_id: int):
-        """T76：基于原文件与当前规则配置创建一条新的审查任务（原任务结果保留）。
+    def recheck_task(
+        task_id: int,
+        current_user: Optional[dict] = Depends(get_optional_user),
+    ):
+        """T76 / T80：基于原文件与当前规则配置创建一条新的审查任务（原任务结果保留）。
 
         与 retry 的区别：
             - retry 只针对 failed，复用原任务行并覆盖旧结果；
             - recheck 针对 done/failed，新建任务行，原任务与历史 findings 原样保留，
+              继承原 project_id，version_no 递增且标签标记“规则重审”，
               适合“改了规则后想再跑一遍”或“留档对比两次审查结果”。
-        规格:
-            1. 仅 done/failed 可重新审查，pending/running 422；
-            2. 源文件不存在 → 422（请删除记录后重新上传）；
-            3. 新任务继承合同文件、模式、立场、业务场景与创建人；
-            4. 使用当前租户 RuleConfig（阈值/自定义规则）入队。
         """
         session = session_factory()
         try:
@@ -807,6 +1056,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     status_code=404,
                     detail=f"审查任务不存在（id={task_id}）",
                 )
+            _assert_tenant_access(
+                original.tenant_id,
+                current_user,
+                '无权重新审查其他业务部门的审查任务',
+            )
             if original.status not in ('done', 'failed'):
                 raise HTTPException(
                     status_code=422,
@@ -838,7 +1092,37 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             )
             raw_sp = getattr(original, 'stance_parsed', None)
             stance_ctx = raw_sp if isinstance(raw_sp, dict) and raw_sp else None
+
+            orig_project_id = getattr(original, 'project_id', None)
+            proj = (
+                session.query(ContractProject).filter_by(id=orig_project_id).first()
+                if orig_project_id is not None
+                else None
+            )
+            orig_ver_no = int(getattr(original, 'version_no', None) or 1)
+            if orig_project_id is not None:
+                max_ver = (
+                    session.query(func.max(ReviewTask.version_no))
+                    .filter(ReviewTask.project_id == orig_project_id)
+                    .scalar()
+                )
+                next_ver_no = int(max_ver or orig_ver_no) + 1
+            else:
+                next_ver_no = orig_ver_no + 1
+
+            raw_orig_lbl = (getattr(original, 'version_label', None) or '').strip()
+            base_lbl = (
+                raw_orig_lbl.split('· 规则重审')[0].strip()
+                if raw_orig_lbl
+                else f"V{orig_ver_no}"
+            ) or f"V{orig_ver_no}"
+            recheck_label = f"{base_lbl} · 规则重审"[:64]
+
             new_task = ReviewTask(
+                project_id=orig_project_id,
+                version_no=next_ver_no,
+                version_label=recheck_label,
+                version_note=f"基于 #{original.id} 同文件按当前规则重新审查",
                 title=original.title,
                 file_name=original.file_name,
                 file_path=file_path,
@@ -853,6 +1137,8 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 creator_id=original.creator_id,
             )
             session.add(new_task)
+            if proj is not None:
+                proj.updated_at = datetime.now()
             session.flush()
             enqueue = {
                 'task_id': new_task.id,
@@ -867,7 +1153,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 'meta_overrides': _build_meta_overrides(rule_cfg),
                 'stance_context': stance_ctx,
             }
-            out = _task_to_out(new_task)
+            out = _task_to_out(new_task, proj)
             session.commit()
         except HTTPException:
             session.rollback()
@@ -964,7 +1250,12 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 'meta_overrides': _build_meta_overrides(rule_cfg),
                 'stance_context': stance_ctx,
             }
-            out = _task_to_out(task)
+            proj_for_retry = (
+                session.query(ContractProject).filter_by(id=task.project_id).first()
+                if getattr(task, 'project_id', None) is not None
+                else None
+            )
+            out = _task_to_out(task, proj_for_retry)
             session.commit()
         except HTTPException:
             session.rollback()
@@ -980,17 +1271,21 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         return out
 
     @router.delete('/{task_id}')
-    def delete_task(task_id: int):
-        """删除审查任务记录：删任务行（findings 经 relationship 级联）+ 清理文件。
+    def delete_task(
+        task_id: int,
+        current_user: Optional[dict] = Depends(get_optional_user),
+    ):
+        """删除审查任务记录：删任务行（findings 经 relationship 级联）+ 共享引用保护清理文件。
 
         规格:
             1. 仅终态（done/failed）可删；pending/running 422（避免与
                在途审查线程竞争）；
-            2. 文件清理仅限 data/uploads/ 目录内的上传件（连带
-               <file>.ocr.txt 伴生缓存），种子/样本参照文件绝不误删；
-               清理失败不阻断删除（DB 已删，孤儿文件可手动清理）。
+            2. T80：若删除的是所属主任务的 final_task_id，先置空 final_task_id 再删行；
+            3. 文件清理仅限 data/uploads/ 目录内且已无其他 ReviewTask 共用的上传件
+               （连带 <file>.ocr.txt 与 <file>.ocr.json 伴生缓存），防止 recheck 同文件误删。
         """
         session = session_factory()
+        removed_files: list[str] = []
         try:
             task = session.query(ReviewTask).filter_by(id=task_id).first()
             if task is None:
@@ -998,6 +1293,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     status_code=404,
                     detail=f"审查任务不存在（id={task_id}）",
                 )
+            _assert_tenant_access(
+                task.tenant_id,
+                current_user,
+                '无权删除其他业务部门的审查任务',
+            )
             if task.status not in ('done', 'failed'):
                 raise HTTPException(
                     status_code=422,
@@ -1007,11 +1307,19 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
             # 窗口里也不会再有写库动作；数据库层短事务，不存在锁死。
             worker.request_cancel(task_id)
             file_path = task.file_path
+            # T80：若删掉的恰好是所属项目的最终生效版，先置空 final_task_id 再删行
+            if getattr(task, 'project_id', None) is not None:
+                proj = session.query(ContractProject).filter_by(id=task.project_id).first()
+                if proj is not None and proj.final_task_id == task_id:
+                    proj.final_task_id = None
+                    proj.updated_at = datetime.now()
             # T69 / T78：先清理问答历史与报告分享等从表引用，防止 PostgreSQL 外键约束报错
             session.query(ReportShare).filter_by(task_id=task_id).delete()
             session.query(QaSession).filter_by(task_id=task_id).delete()
             session.delete(task)
             session.commit()
+            # T80：校验剩余 ReviewTask 已无其他引用同一 file_path 后，再清理磁盘原件与 OCR 缓存
+            removed_files = _cleanup_unreferenced_upload_files(session, [file_path])
         except HTTPException:
             session.rollback()
             raise
@@ -1029,19 +1337,6 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         except Exception:
             pass  # 集合清理失败不影响删除主流程
 
-        # 文件清理：仅删 uploads 目录内的文件（防种子/样本参照文件误删）
-        removed_files: list[str] = []
-        try:
-            src = Path(file_path).resolve()
-            if src.is_file() and _UPLOAD_DIR.resolve() in src.parents:
-                src.unlink()
-                removed_files.append(src.name)
-                ocr_cache = src.with_name(src.name + '.ocr.txt')
-                if ocr_cache.is_file():
-                    ocr_cache.unlink()
-                    removed_files.append(ocr_cache.name)
-        except OSError:
-            pass
         return {'ok': True, 'deleted_task_id': task_id, 'removed_files': removed_files}
 
     return router

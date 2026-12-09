@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T19 / T42 / T48 / T60 · 企业级关系型数据库 8 张核心 ORM 表（SQLAlchemy 2.0）。
+"""T19 / T42 / T48 / T60 / T78 / T80 · 企业级关系型数据库 10 张核心 ORM 表（SQLAlchemy 2.0）。
 
 表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
 Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改既有字段）。
@@ -59,11 +59,43 @@ class User(Base):
     tasks = relationship('ReviewTask', back_populates='creator')
 
 
+class ContractProject(Base):
+    """T80 合同主任务/签约项目表：聚合同一份合同的多轮迭代审查节点、业务归属与最终生效版。"""
+    __tablename__ = 'contract_projects'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_code = Column(String(64), nullable=True)
+    title = Column(String(256), nullable=False)
+    customer_name = Column(String(128), nullable=True, index=True)
+    sales_owner = Column(String(64), nullable=True, index=True)
+    signer_name = Column(String(128), nullable=True)
+    biz_status = Column(String(24), nullable=False, default='in_review')  # 'in_review'|'completed'|'voided'
+    # 逻辑引用最终生效 review_tasks.id，严禁加数据库循环外键以防建删死锁
+    final_task_id = Column(Integer, nullable=True)
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False, index=True)
+    creator_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    our_side = Column(String(16), nullable=True)
+    business_scene = Column(String(32), nullable=True, default='general')
+    remark = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
+
+    tenant = relationship('Tenant')
+    creator = relationship('User')
+    tasks = relationship('ReviewTask', back_populates='project',
+                         order_by='ReviewTask.version_no.asc()')
+
+
 class ReviewTask(Base):
-    """审查任务台账表：一次审查的全生命周期记录（大盘统计的数据源）。"""
+    """审查任务台账表：一次审查的全生命周期记录（大盘统计的数据源；T80 定位为主任务下的版本节点）。"""
     __tablename__ = 'review_tasks'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey('contract_projects.id'), nullable=True, index=True)
+    version_no = Column(Integer, nullable=False, default=1)
+    version_label = Column(String(64), nullable=True)
+    version_note = Column(String(256), nullable=True)
     title = Column(String(256), nullable=False)
     file_name = Column(String(256), nullable=False)
     file_path = Column(String(512), nullable=False)
@@ -87,6 +119,7 @@ class ReviewTask(Base):
     creator_id = Column(Integer, ForeignKey('users.id'), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
 
+    project = relationship('ContractProject', back_populates='tasks')
     tenant = relationship('Tenant', back_populates='tasks')
     creator = relationship('User', back_populates='tasks')
     findings = relationship('ReviewFinding', back_populates='task',

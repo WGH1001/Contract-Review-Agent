@@ -193,6 +193,15 @@ export interface TaskOut {
   tenant_id: number
   creator_id?: number | null
   created_at?: string | null
+  /** T80 合同主任务与多版本兼容可选字段 */
+  project_id?: number | null
+  version_no?: number
+  version_label?: string | null
+  version_note?: string | null
+  is_final?: boolean
+  customer_name?: string | null
+  sales_owner?: string | null
+  signer_name?: string | null
 }
 
 export interface TaskListResponse {
@@ -804,4 +813,85 @@ export interface SharePublicDetailOut {
   medium_count: number
   low_count: number
   findings: SharePublicFindingOut[]
+}
+
+// ── T80 合同主任务多版本迭代与最终版标记契约 ───────────────────────────
+export type ProjectBizStatus = 'in_review' | 'completed' | 'voided'
+
+export interface TaskSummaryOut {
+  id: number
+  project_id?: number | null
+  version_no: number
+  version_label?: string | null
+  version_note?: string | null
+  is_final: boolean
+  title: string
+  file_name: string
+  contract_type?: string | null
+  our_side?: string | null
+  business_scene?: BusinessScene | string | null
+  mode: TaskMode
+  status: TaskStatus
+  current_step?: string | null
+  pages?: number | null
+  chars?: number | null
+  high_count: number
+  medium_count: number
+  low_count: number
+  cost: number
+  elapsed_sec?: number | null
+  error_msg?: string | null
+  tenant_id: number
+  created_at?: string | null
+}
+
+export interface ProjectOut {
+  id: number
+  project_code?: string | null
+  title: string
+  customer_name?: string | null
+  sales_owner?: string | null
+  signer_name?: string | null
+  biz_status: ProjectBizStatus
+  final_task_id?: number | null
+  tenant_id: number
+  creator_id?: number | null
+  our_side?: string | null
+  business_scene?: BusinessScene | string | null
+  remark?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  version_count: number
+  latest_task?: TaskSummaryOut | null
+  final_task?: TaskSummaryOut | null
+  versions: TaskSummaryOut[]
+}
+
+export interface ProjectListResponse {
+  total: number
+  items: ProjectOut[]
+}
+
+export interface ProjectCreatePayload {
+  title: string
+  tenant_id?: number | null
+  project_code?: string | null
+  customer_name?: string | null
+  sales_owner?: string | null
+  signer_name?: string | null
+  our_side?: string | null
+  business_scene?: string | null
+  remark?: string | null
+}
+
+export interface ProjectUpdatePayload {
+  title?: string
+  project_code?: string | null
+  customer_name?: string | null
+  sales_owner?: string | null
+  signer_name?: string | null
+  biz_status?: ProjectBizStatus
+  our_side?: string | null
+  business_scene?: string | null
+  remark?: string | null
 }

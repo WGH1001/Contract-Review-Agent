@@ -31,6 +31,7 @@ const targetMode = ref<SourceMode>('upload')
 const baseTaskId = ref<number | undefined>(undefined)
 const targetTaskId = ref<number | undefined>(undefined)
 const baseLockedFromQuery = ref(false)
+const targetLockedFromQuery = ref(false)
 
 const baseFile = ref<File | null>(null)
 const targetFile = ref<File | null>(null)
@@ -82,17 +83,43 @@ const rewrittenClause = ref('')
 const rewriteExplanation = ref('')
 
 // ---------------------------------------------------------------------------
-// 加载历史任务列表 & 识别 ?base_task_id= 参数
+// 加载历史任务列表 & 识别 ?base_task_id=&target_task_id= 参数（T80 双版本直通）
 // ---------------------------------------------------------------------------
+function formatHistoryTaskLabel(t: TaskOut): string {
+  const ver = t.version_label ? ` [${t.version_label}]` : ''
+  const finalTag = t.is_final ? ' ★最终版' : ''
+  const cust = t.customer_name ? ` · ${t.customer_name}` : ''
+  const typeTag = t.contract_type ? ` (${t.contract_type})` : ''
+  return `#${t.id} ${t.title || t.file_name}${ver}${finalTag}${cust}${typeTag}`
+}
+
+async function ensureQueryTasksInHistory() {
+  const neededIds = [baseTaskId.value, targetTaskId.value].filter(
+    (id): id is number => typeof id === 'number' && id > 0,
+  )
+  for (const id of neededIds) {
+    if (historyTasks.value.some((item) => item.id === id)) continue
+    try {
+      const detail = await tasksApi.detail(id)
+      if (detail?.task && !historyTasks.value.some((item) => item.id === detail.task.id)) {
+        historyTasks.value = [detail.task, ...historyTasks.value]
+      }
+    } catch {
+      // 单条兜底失败时静默忽略，不阻塞主比对页
+    }
+  }
+}
+
 async function fetchHistoryTasks() {
   loadingTasks.value = true
   try {
     const res = await tasksApi.list({
-      tenant_id: authStore.tenantId,
+      tenant_id: authStore.isAdmin ? undefined : authStore.tenantId,
       page: 1,
       page_size: 100,
     })
     historyTasks.value = res.items || []
+    await ensureQueryTasksInHistory()
   } catch {
     // 静默兜底
   } finally {
@@ -101,13 +128,22 @@ async function fetchHistoryTasks() {
 }
 
 function applyRouteQueryTask() {
-  const rawId = route.query.base_task_id
-  if (rawId) {
-    const parsed = Number(rawId)
+  const rawBase = route.query.base_task_id
+  if (rawBase) {
+    const parsed = Number(rawBase)
     if (!Number.isNaN(parsed) && parsed > 0) {
       baseMode.value = 'task'
       baseTaskId.value = parsed
       baseLockedFromQuery.value = true
+    }
+  }
+  const rawTarget = route.query.target_task_id
+  if (rawTarget) {
+    const parsedTarget = Number(rawTarget)
+    if (!Number.isNaN(parsedTarget) && parsedTarget > 0) {
+      targetMode.value = 'task'
+      targetTaskId.value = parsedTarget
+      targetLockedFromQuery.value = true
     }
   }
 }
@@ -118,9 +154,10 @@ onMounted(async () => {
 })
 
 watch(
-  () => route.query.base_task_id,
-  () => {
+  () => [route.query.base_task_id, route.query.target_task_id],
+  async () => {
     applyRouteQueryTask()
+    await ensureQueryTasksInHistory()
   },
 )
 
@@ -565,7 +602,7 @@ function handleExportCsv() {
                 <el-option
                   v-for="t in historyTasks"
                   :key="t.id"
-                  :label="t.contract_type ? `#${t.id} ${t.title || t.file_name} (${t.contract_type})` : `#${t.id} ${t.title || t.file_name}`"
+                  :label="formatHistoryTaskLabel(t)"
                   :value="t.id"
                 />
               </el-select>
@@ -613,7 +650,7 @@ function handleExportCsv() {
         <div class="source-box target-box">
           <div class="source-box-header">
             <span class="version-badge v2-badge">V2 修订稿（对方返回稿 / 最新谈判稿）</span>
-            <el-radio-group v-model="targetMode">
+            <el-radio-group v-model="targetMode" :disabled="targetLockedFromQuery">
               <el-radio-button value="upload">上传本地文件</el-radio-button>
               <el-radio-button value="task">历史审查任务</el-radio-button>
             </el-radio-group>
@@ -641,21 +678,34 @@ function handleExportCsv() {
           </div>
 
           <div v-else class="source-body">
-            <el-select
-              v-model="targetTaskId"
-              placeholder="选择已上传的 V2 修订稿任务..."
-              filterable
-              clearable
-              :loading="loadingTasks"
-              style="width: 100%"
-            >
-              <el-option
-                v-for="t in historyTasks"
-                :key="t.id"
-                :label="t.contract_type ? `#${t.id} ${t.title || t.file_name} (${t.contract_type})` : `#${t.id} ${t.title || t.file_name}`"
-                :value="t.id"
-              />
-            </el-select>
+            <div style="display: flex; gap: 8px; align-items: center">
+              <el-select
+                v-model="targetTaskId"
+                placeholder="选择已上传的 V2 修订稿任务..."
+                filterable
+                clearable
+                :loading="loadingTasks"
+                :disabled="targetLockedFromQuery"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="t in historyTasks"
+                  :key="t.id"
+                  :label="formatHistoryTaskLabel(t)"
+                  :value="t.id"
+                />
+              </el-select>
+              <el-button
+                v-if="targetLockedFromQuery"
+                size="small"
+                @click="targetLockedFromQuery = false"
+              >
+                解锁切换
+              </el-button>
+            </div>
+            <div v-if="targetLockedFromQuery" class="lock-hint">
+              已从合同主任务自动锁定对比版本 #{{ targetTaskId }}，如需更换可点击「解锁切换」
+            </div>
           </div>
         </div>
       </div>

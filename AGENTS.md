@@ -11,15 +11,15 @@
 
 ## 项目一句话
 
-企业级 AI 合同风险审查系统（**v2.0.38 已发版**）：上传合同 → 规则 + AI 语义双审查 →
-法规引用 + Word/PDF 批注回写（含扫描件 OCR 夹心层批注） + 流式法务问答（三档推理深度 + 答后 AI 追问推荐）+
-问答历史会话持久化 + bcrypt 生产级账号密码 + 多部门/业务线管理与三角色分权（`specialist`/`dept_admin`/`admin`）+
+企业级 AI 合同风险审查系统（**v2.0.38 已发版**）：上传合同 → 合同主任务多版本迭代与最终生效版标记 → 规则 + AI 语义双审查 →
+法规引用 + Word/PDF 批注回写（含字符级底纹高亮与扫描件 OCR 夹心层批注） + Web 风险清单一键复制/免登录只读分享 +
+流式法务问答（三档推理深度 + 答后 AI 追问推荐）+ 问答历史会话持久化 + bcrypt 生产级账号密码 + 多部门/业务线管理与三角色分权（`specialist`/`dept_admin`/`admin`）+
 `token_version` 令牌吊销 + 审计 + 法条/模板知识库网页端热管理 + 任务协作式中断 + 顶栏完成通知。
 
 ## 当前基线（改动前的第一验收线）
 
-- 后端：**401 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 320 项；V1 Streamlit 工作台 `app.py` 与其 7 条旧测试 `tests/test_app.py` 已于 v2.0.38 下线移除）；
-  - 注：`config/models.yaml` 当前 `default_env: prod`（`PRIVATE_API_KEY`），离线本机未配 `PRIVATE_API_KEY` 时执行 `.venv\Scripts\python -m pytest tests/ -q` 预期为 **`396 passed` + 5 项既有环境密钥依赖**（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
+- 后端：**407 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 326 项，含 T77 4 项 / T78 4 项 / T80 6 项；V1 Streamlit 工作台 `app.py` 与其 7 条旧测试 `tests/test_app.py` 已于 v2.0.38 下线移除）；
+  - 注：`config/models.yaml` 当前 `default_env: prod`（`PRIVATE_API_KEY`），离线本机未配 `PRIVATE_API_KEY` 时执行 `.venv\Scripts\python -m pytest tests/ -q` 预期为 **`402 passed` + 5 项既有环境密钥依赖**（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
 - 前端：`vue-tsc --noEmit && vite build` 零错误零警告（1870 模块）；
 - 压测：15 份合成语料并发压测 15/15（PostgreSQL + Redis 容器化实测：端到端 ~1.5s，吞吐 ~10 任务/秒）。
 
@@ -36,14 +36,14 @@
 ## 目录速记
 
 `core/`=审查内核（解析/切分/规则/语义/RAG/ReAct/Redline/立场/编排）·
-`backend/`=FastAPI 服务层（9 张表/Redis 可选队列与缓存/SSE/11 组路由/bcrypt 鉴权/三角色隔离与部门治理/免登录分享/审计）·
+`backend/`=FastAPI 服务层（10 张表/Redis 可选队列与缓存/SSE/13 组路由/bcrypt 鉴权/三角色隔离与部门治理/合同主任务多版本与最终版/免登录分享/审计）·
 `frontend/`=Vue3 业务模块（含部门与账号管理 `/users`、改密页与公开分享页 `/share/:token`）·
-`config/`=规则与模型配置（已卷挂载，改 yaml 即时生效）· `scripts/`=压测/迁移/改密/试用账号开通脚本 ·
-`tests/`=401 项测试 · `data/knowledge/`=法条库与模板 · `data/uploads/`=运行时上传。
+`config/`=规则与模型配置（已卷挂载，改 yaml 即时生效）· `scripts/`=压测/迁移/清库/改密/试用账号开通脚本 ·
+`tests/`=407 项测试 · `data/knowledge/`=法条库与模板 · `data/uploads/`=运行时上传。
 
 ## 铁律（每一条都是踩过的坑）
 
-1. **既有 401 项核心测试零回归**——改任何代码后必须全量跑通（离线缺 `PRIVATE_API_KEY` 时 396 passed + 5 项既有环境配置依赖）；
+1. **既有 407 项核心测试零回归**——改任何代码后必须全量跑通（离线缺 `PRIVATE_API_KEY` 时 402 passed + 5 项既有环境配置依赖）；
 2. **签名与数据类严禁修改**（`core/interfaces.py`、`INTERFACE.md` 锁定）；
 3. **有外键约束的字段不信任前端传参**——服务端从 Bearer token 解析；
 4. **面向用户控制台的清单/脚本一律纯 ASCII**（GBK 代码页下中文注释会炸 pip）；

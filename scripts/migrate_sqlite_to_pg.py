@@ -10,13 +10,14 @@
     --truncate      导入前按外键逆序清空 PG 目标表（幂等可重跑）
 
 特性:
-    1. 7 张表按外键依赖序迁移（tenants -> users -> rule_configs ->
-       review_tasks -> review_findings -> qa_sessions -> audit_logs，
-       Gemini 硬约束 1）；
+    1. 9 张表按外键依赖序迁移（tenants -> users -> rule_configs ->
+       contract_projects -> review_tasks -> report_shares ->
+       review_findings -> qa_sessions -> audit_logs，
+       并在 review_tasks 落库后两段回填 contract_projects.final_task_id）；
     2. ORM 直传（JSON/DateTime/Boolean 由 SQLAlchemy 双方言透明序列化），
        merge 按 PK upsert（幂等）；
-    3. 导入后对全部 7 张表执行 setval(pg_get_serial_sequence(...), max(id))
-       校正自增序列，防止后续新建任务/会话主键冲突（Gemini 硬约束 2）；
+    3. 导入后对全部 9 张表执行 setval(pg_get_serial_sequence(...), max(id))
+       校正自增序列，防止后续新建任务/主任务/会话主键冲突（Gemini 硬约束 2）；
     4. 停机读库铁律（Gemini 硬约束 3）：读取宿主机 data/enterprise.db 前
        请先 `docker stop contract-review-agent` 确保 WAL 落盘一致——本脚本
        不代做该操作，由调用方保证。
@@ -28,14 +29,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
-from backend.models import (AuditLog, QaSession, ReportShare, ReviewFinding,
-                            ReviewTask, RuleConfig, Tenant, User)
+from backend.models import (AuditLog, ContractProject, QaSession, ReportShare,
+                            ReviewFinding, ReviewTask, RuleConfig, Tenant, User)
 
-# 外键依赖序（Gemini 硬约束 1：按外键依赖序迁移，report_shares 紧跟 review_tasks 之后）
+# 外键依赖序（Gemini 硬约束 1：按外键依赖序迁移；contract_projects 在 review_tasks 之前，report_shares 在其之后）
 TABLE_ORDER = [
     ('tenants', Tenant),
     ('users', User),
     ('rule_configs', RuleConfig),
+    ('contract_projects', ContractProject),
     ('review_tasks', ReviewTask),
     ('report_shares', ReportShare),
     ('review_findings', ReviewFinding),
@@ -46,7 +48,7 @@ TABLE_ORDER_REVERSED = list(reversed(TABLE_ORDER))
 
 
 def run_migration(src_engine, dst_engine, truncate: bool = False) -> dict:
-    """核心迁移函数（方言无关，可单元测试）：按外键序全量导 7 张表 + 序列校正。
+    """核心迁移函数（方言无关，可单元测试）：按外键序全量导 9 张表 + final_task_id 两段回填 + 序列校正。
 
     返回 {表名: 迁移行数} 字典。dst 已有数据时配合 truncate=True 清空重导。
     """
@@ -54,6 +56,7 @@ def run_migration(src_engine, dst_engine, truncate: bool = False) -> dict:
     src = sessionmaker(bind=src_engine)()
     dst = sessionmaker(bind=dst_engine)()
     counts = {}
+    pending_final_refs: list[tuple[int, int]] = []
     try:
         if truncate:
             for name, model in TABLE_ORDER_REVERSED:
@@ -61,10 +64,40 @@ def run_migration(src_engine, dst_engine, truncate: bool = False) -> dict:
             dst.commit()
         for name, model in TABLE_ORDER:
             rows = src.query(model).all()
+            if name == 'contract_projects':
+                for r in rows:
+                    if r.final_task_id is not None:
+                        pending_final_refs.append((int(r.id), int(r.final_task_id)))
+                    dst.merge(ContractProject(
+                        id=r.id,
+                        project_code=r.project_code,
+                        title=r.title,
+                        customer_name=r.customer_name,
+                        sales_owner=r.sales_owner,
+                        signer_name=r.signer_name,
+                        biz_status=r.biz_status,
+                        final_task_id=None,
+                        tenant_id=r.tenant_id,
+                        creator_id=r.creator_id,
+                        our_side=r.our_side,
+                        business_scene=r.business_scene,
+                        remark=r.remark,
+                        created_at=r.created_at,
+                        updated_at=r.updated_at,
+                    ))
+                dst.commit()
+                counts[name] = len(rows)
+                continue
             for r in rows:
                 dst.merge(r)
             dst.commit()
             counts[name] = len(rows)
+            if name == 'review_tasks' and pending_final_refs:
+                for proj_id, final_tid in pending_final_refs:
+                    proj_row = dst.query(ContractProject).filter_by(id=proj_id).first()
+                    if proj_row is not None:
+                        proj_row.final_task_id = final_tid
+                dst.commit()
         # PG 序列校正（Gemini 硬约束 2）：仅 postgresql 方言执行
         if dst_engine.dialect.name == 'postgresql':
             for name, _model in TABLE_ORDER:
@@ -133,7 +166,7 @@ def main(argv=None):
         print('校验结果:', '全部一致 ✓' if ok else '存在不一致 ✗')
         return 0 if ok else 1
 
-    print('开始迁移（7 张表，外键序）...')
+    print('开始迁移（9 张表，外键序）...')
     counts = run_migration(src_engine, dst_engine, truncate=args.truncate)
     for name, n in counts.items():
         print(f'  {name}: {n} 行')

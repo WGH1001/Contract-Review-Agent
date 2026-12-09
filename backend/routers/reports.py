@@ -426,6 +426,7 @@ def create_reports_router(session_factory) -> APIRouter:
                 detail="单次批量打包上限为 50 份审查报告，请减少勾选数量后重试",
             )
 
+        user_role = str(user_payload.get('role') or '')
         user_tenant_id = user_payload.get('tenant_id')
 
         valid_fmt_set = {'docx', 'csv', 'redline'}
@@ -447,10 +448,27 @@ def create_reports_router(session_factory) -> APIRouter:
         packed_entries: list[tuple[str, bytes]] = []
         used_arcnames: set[str] = set()
 
-        def _alloc_arcname(base_name: str, suffix_ext: str, tid_val: int) -> str:
+        def _safe_ver_token(raw_lbl: Optional[str]) -> str:
+            cleaned = (raw_lbl or '').strip()
+            if not cleaned:
+                return ''
+            for ch in ('/', '\\', ':', '*', '?', '"', '<', '>', '|'):
+                cleaned = cleaned.replace(ch, '_')
+            return cleaned[:32]
+
+        def _alloc_arcname(
+            base_name: str,
+            suffix_ext: str,
+            tid_val: int,
+            ver_label: Optional[str] = None,
+        ) -> str:
             cand = f"{base_name}{suffix_ext}"
             if cand in used_arcnames:
-                cand = f"{base_name}_{tid_val}{suffix_ext}"
+                ver_tok = _safe_ver_token(ver_label)
+                if ver_tok:
+                    cand = f"{base_name}_{ver_tok}{suffix_ext}"
+                if cand in used_arcnames:
+                    cand = f"{base_name}_{tid_val}{suffix_ext}"
             used_arcnames.add(cand)
             return cand
 
@@ -461,7 +479,8 @@ def create_reports_router(session_factory) -> APIRouter:
                 if task is None:
                     continue
                 if (
-                    user_tenant_id is not None
+                    user_role != 'admin'
+                    and user_tenant_id is not None
                     and task.tenant_id is not None
                     and int(task.tenant_id) != int(user_tenant_id)
                 ):
@@ -483,12 +502,13 @@ def create_reports_router(session_factory) -> APIRouter:
                 result = _rebuild_review_result(task, finding_rows)
                 raw_file_name = task.file_name or task.title or f"合同_{task.id}"
                 stem = Path(raw_file_name).stem or raw_file_name
+                task_ver_label = (getattr(task, 'version_label', None) or '').strip() or None
 
                 if 'docx' in req_formats:
                     try:
                         docx_data = report_bytes(result)
                         if docx_data:
-                            arc = _alloc_arcname(f"审查报告_{stem}", ".docx", task.id)
+                            arc = _alloc_arcname(f"审查报告_{stem}", ".docx", task.id, task_ver_label)
                             packed_entries.append((arc, docx_data))
                     except Exception:
                         pass
@@ -522,7 +542,7 @@ def create_reports_router(session_factory) -> APIRouter:
                                 r.status or 'active',
                             ])
                         csv_bytes = text_buf.getvalue().encode('utf-8-sig')
-                        arc = _alloc_arcname(f"风险明细_{stem}", ".csv", task.id)
+                        arc = _alloc_arcname(f"风险明细_{stem}", ".csv", task.id, task_ver_label)
                         packed_entries.append((arc, csv_bytes))
                     except Exception:
                         pass
@@ -545,7 +565,7 @@ def create_reports_router(session_factory) -> APIRouter:
                                     author='AI法务初审员',
                                 )
                             if rl_bytes:
-                                arc = _alloc_arcname(f"Redline批注_{stem}", ext, task.id)
+                                arc = _alloc_arcname(f"Redline批注_{stem}", ext, task.id, task_ver_label)
                                 packed_entries.append((arc, rl_bytes))
                         except Exception:
                             pass

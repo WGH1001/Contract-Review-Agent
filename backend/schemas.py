@@ -21,6 +21,7 @@ TASK_MODES = ('rules', 'llm')
 BUSINESS_SCENES = ('general', 'software_service', 'hardware_purchase')
 STANCE_CHOICES = ('', '甲方', '乙方', '居间')
 REVIEW_DOMAINS = ('合规', '财务账', '技术条款', '销售+客户反馈')
+PROJECT_BIZ_STATUSES = ('in_review', 'completed', 'voided')
 
 
 class TaskProgressMessage(BaseModel):
@@ -89,6 +90,15 @@ class TaskOut(BaseModel):
     tenant_id: int
     creator_id: Optional[int] = None
     created_at: Optional[str] = None        # ISO 字符串（序列化时由 ORM 转换）
+    # T80 合同主任务与多版本兼容可选字段（老调用方/无 project_id 历史记录均空安全）
+    project_id: Optional[int] = None
+    version_no: int = 1
+    version_label: Optional[str] = None
+    version_note: Optional[str] = None
+    is_final: bool = False
+    customer_name: Optional[str] = None
+    sales_owner: Optional[str] = None
+    signer_name: Optional[str] = None
 
 
 class TaskListResponse(BaseModel):
@@ -502,3 +512,92 @@ class SharePublicDetailOut(BaseModel):
     medium_count: int = 0
     low_count: int = 0
     findings: list[SharePublicFindingOut]
+
+
+# ── T80 合同主任务多版本迭代与最终版标记契约 ───────────────────────────
+class TaskSummaryOut(BaseModel):
+    """主任务列表/时间轴内嵌的单版本摘要节点。"""
+    id: int
+    project_id: Optional[int] = None
+    version_no: int = 1
+    version_label: Optional[str] = None
+    version_note: Optional[str] = None
+    is_final: bool = False
+    title: str
+    file_name: str
+    contract_type: Optional[str] = None
+    our_side: Optional[str] = None
+    business_scene: Optional[str] = 'general'
+    mode: str = 'rules'
+    status: str = 'pending'
+    current_step: Optional[str] = None
+    pages: Optional[int] = None
+    chars: Optional[int] = None
+    high_count: int = 0
+    medium_count: int = 0
+    low_count: int = 0
+    cost: float = 0.0
+    elapsed_sec: Optional[float] = None
+    error_msg: Optional[str] = None
+    tenant_id: int
+    created_at: Optional[str] = None
+
+
+class ProjectCreateRequest(BaseModel):
+    """POST /api/projects 新建合同主任务请求体（业务归属严格选填）。"""
+    title: str = Field(min_length=1, max_length=256)
+    tenant_id: Optional[int] = None
+    project_code: Optional[str] = Field(default=None, max_length=64)
+    customer_name: Optional[str] = Field(default=None, max_length=128)
+    sales_owner: Optional[str] = Field(default=None, max_length=64)
+    signer_name: Optional[str] = Field(default=None, max_length=128)
+    our_side: Optional[str] = Field(default=None, max_length=16)
+    business_scene: Optional[str] = Field(default='general', max_length=32)
+    remark: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ProjectUpdateRequest(BaseModel):
+    """PATCH /api/projects/{project_id} 更新业务归属与闭环状态请求体。"""
+    title: Optional[str] = Field(default=None, max_length=256)
+    project_code: Optional[str] = Field(default=None, max_length=64)
+    customer_name: Optional[str] = Field(default=None, max_length=128)
+    sales_owner: Optional[str] = Field(default=None, max_length=64)
+    signer_name: Optional[str] = Field(default=None, max_length=128)
+    biz_status: Optional[str] = None
+    our_side: Optional[str] = Field(default=None, max_length=16)
+    business_scene: Optional[str] = Field(default=None, max_length=32)
+    remark: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ProjectFinalVersionRequest(BaseModel):
+    """POST /api/projects/{project_id}/final-version 标定或取消最终生效版请求体。"""
+    task_id: Optional[int] = None
+
+
+class ProjectOut(BaseModel):
+    """合同主任务响应体（聚合全部版本节点、最新版本与最终生效版）。"""
+    id: int
+    project_code: Optional[str] = None
+    title: str
+    customer_name: Optional[str] = None
+    sales_owner: Optional[str] = None
+    signer_name: Optional[str] = None
+    biz_status: str = 'in_review'
+    final_task_id: Optional[int] = None
+    tenant_id: int
+    creator_id: Optional[int] = None
+    our_side: Optional[str] = None
+    business_scene: Optional[str] = 'general'
+    remark: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    version_count: int = 0
+    latest_task: Optional[TaskSummaryOut] = None
+    final_task: Optional[TaskSummaryOut] = None
+    versions: list[TaskSummaryOut] = Field(default_factory=list)
+
+
+class ProjectListResponse(BaseModel):
+    """GET /api/projects 分页列表响应。"""
+    total: int
+    items: list[ProjectOut]

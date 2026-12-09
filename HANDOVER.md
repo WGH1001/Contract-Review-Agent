@@ -8,9 +8,9 @@
 
 ## 1. 当前基线
 
-- **版本**：**v2.0.38**（已交付 T79 / T77；**T78** Web 风险清单一键分享与免登录受控只读分享已完成编码与自动化验收，待内网浏览器实机联调后定版）
-- **后端**：**401 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 320 项，含 T77 新增 4 项、T78 新增 4 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
-  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `396 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
+- **版本**：**v2.0.38**（已交付入库 T79 / T77 `150f6e2` / T78 `1d4a4b3`；**T80** 合同主任务多版本迭代、业务归属与最终生效版标记已完成编码与自动化验收，待实机联调后确认入库）
+- **后端**：**407 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 326 项，含 T77 新增 4 项、T78 新增 4 项、T80 新增 6 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
+  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `402 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
 - **前端**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**1870 模块零错误零警告**
 - **知识库**：**10 部法规 1788 条**（官方底表双账：民法典全文 1260 + 三部司法解释 129 + 专项单行法 399）；flk 2026 版在线一键同步已打通并完成首轮真同步（新增 1723 / 修订 23）
 - **压测**：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
@@ -55,7 +55,7 @@ npm --prefix frontend run build
              双版本条款对齐比对引擎 + 溯源防幻觉校验
 ② 文档层    docx / pdf / 图片 / txt 解析、公告噪音剥离、离线 RapidOCR、
              Word OOXML 批注（三段式瘦身）、PDF 高亮与扫描件 OCR 夹心层批注
-① 数据层    PostgreSQL 16 主库（SQLite 开发回退，8 张表）、Redis 队列与缓存、
+① 数据层    PostgreSQL 16 主库（SQLite 开发回退，10 张表含 contract_projects/report_shares）、Redis 队列与缓存、
              官方底表与 10 部法规库、标准合同模板、部门反馈记忆、uploads/outputs
 ```
 
@@ -232,10 +232,10 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
     1. 实测 `low` / `high` / `max` 三档推理参数与耗时表现；
     2. 核对并更新 [config/models.yaml](config/models.yaml) 内网端点与模型列表；
     3. 全链路验证 `default_env: prod`（含补齐环境变量 `PRIVATE_API_KEY`）跑通一次完整 LLM 审查与问答。
-- **📋 已立卡待实施需求（2026-12 演示会迭代，保持在 `docs/cards/`）**：
-  - [T77 · Word 批注底纹高亮与修订模式兼容](docs/cards/T77-Word批注底纹高亮与修订模式兼容卡.md)（已编码并通过 397 项回归，待 Office/WPS 实机复验后定版）
-  - [T78 · Web 风险清单一键分享给销售售前](docs/cards/T78-Web风险清单一键分享给销售售前卡.md)（已编码并通过 401 项回归与前端构建，待浏览器实机验收）
-  - [T80 · 合同主任务多版本迭代与最终版标记](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md)
+- **📋 2026-12 演示会迭代任务卡进度（保持在 `docs/cards/`）**：
+  - [T77 · Word 批注底纹高亮与修订模式兼容](docs/cards/T77-Word批注底纹高亮与修订模式兼容卡.md)（已入库 `150f6e2`，待 Office/WPS 实机复验后定版）
+  - [T78 · Web 风险清单一键分享给销售售前](docs/cards/T78-Web风险清单一键分享给销售售前卡.md)（已实机验收并入库 `1d4a4b3`）
+  - [T80 · 合同主任务多版本迭代与最终版标记](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md)（已编码并通过 407 项回归与前端构建，待实机复验确认后 commit）
 
 ### 8.2 已落地任务卡索引（详稿均已归档，按需查阅）
 
@@ -259,12 +259,13 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ### 9.2 V2 当前基线（v2.0.38）
 
-- 后端 **401 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 320 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 396 passed + 5 项既有环境密钥检查）；
+- 后端 **407 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 326 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 402 passed + 5 项既有环境密钥检查）；
 - 前端 `vue-tsc --noEmit && vite build` 零错误零警告（1870 模块）；
 - 15 份合成语料并发压测 15/15，容器化部署端到端 ~1.5s，吞吐 ~10 任务/秒；
 - OCR 扫描件 `真实-01` 实测 1 高 2 中，扫描件 Redline 实测 3 处高亮命中；
-- Word 批注字符级底纹（T77）：`tests/test_redline.py` 19/19 通过（高/中/低三色 `FCE4E4`/`FFF0DB`/`FFFBE0`、高危不降级、OOXML `<w:rPr>` Schema 顺序、非三色自定义底纹保留、表格单元格与首段兜底不误染，待 Word/WPS 实机复验）；
-- Web 风险清单分享（T78）：`tests/test_t78_report_shares.py` 4/4 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（全量/子集、空 `[]` 拦截、跨租户 403、`REQUIRE_AUTH=1` 公开只读放行、404/410 优先于提取码、连错 5 次 429 限流、删除任务级联清理及迁移对账全覆盖，待内网浏览器实机验收）；
+- Word 批注字符级底纹（T77）：`tests/test_redline.py` 19/19 通过（高/中/低三色 `FCE4E4`/`FFF0DB`/`FFFBE0`、高危不降级、OOXML `<w:rPr>` Schema 顺序、非三色自定义底纹保留、表格单元格与首段兜底不误染，已入库 `150f6e2`）；
+- Web 风险清单分享（T78）：`tests/test_t78_report_shares.py` 4/4 通过（全量/子集、空 `[]` 拦截、跨租户 403、`REQUIRE_AUTH=1` 公开只读放行、404/410 优先于提取码、连错 5 次 429 限流、删除任务级联清理及迁移对账全覆盖，已实机验收并入库 `1d4a4b3`）；
+- 合同主任务多版本迭代与最终版标记（T80）：`tests/test_t80_contract_projects_versions.py` 6/6 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（批量逐建主任务、`project_id=""` 容错、V1/V2/V3 递增、`recheck` 归回与共用原件删单版本防误删含 `.ocr.json`、非末版标记最终生效版与取消、客户/销售/签署人检索、业务状态闭环流转、删主任务 422 阻断与级联/磁盘清理、存量 `project_id IS NULL` 幂等回填、跨租户 403、`admin` 跨部门 `export-zip` 放行、9 表 PG 迁移含 `final_task_id` 两段回填及 `reset_ledger.py` 清库对齐）；
 - 知识库热管理与 flk 2026 在线同步：10 部法规 1788 条 9.1 秒入库，问答实时引用；
 - 部门与账号管理（T79）：`specialist` / `dept_admin` / `admin` 权限隔离、越权 403 独立短事务审计落库、`token_version` 即时吊销及 `provision_trial_accounts.py` 幂等开通全部覆盖。
 
@@ -272,7 +273,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ## 10. 工程红线
 
-1. **后端核心回归基线**：**401 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 396 passed + 5 项既有环境密钥依赖）；
+1. **后端核心回归基线**：**407 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 402 passed + 5 项既有环境密钥依赖）；
 2. **前端构建闸门**：必须通过 `vue-tsc --noEmit && vite build`；
 3. **契约锁定**：既有函数签名与数据类不得修改，契约以 [INTERFACE.md](INTERFACE.md) 为准；
 4. **身份不信任前端**：有外键或租户/角色语义的字段不信任前端传参，服务端从 Bearer token 与数据库实时解析校验；
@@ -314,7 +315,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 | `HANDOVER.md` | 本文件：唯一当前态主交接文档（架构、基线、环境变量、待办 T43、文档索引） |
 | `INTERFACE.md` | 函数签名与数据类契约（写死不改） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径引入、Tokens、路由约定） |
-| `docs/cards/` | 研发任务卡目录（已入库 T79 与待实施 T77/T78/T80） |
+| `docs/cards/` | 研发任务卡目录（已入库 T77/T78/T79 与已编码待实机复验 T80） |
 | `docs/ops/` | 部署运维资料：[新服务器部署手册.md](docs/ops/新服务器部署手册.md)、[部署速查与答疑.html](docs/ops/部署速查与答疑.html) |
 | `docs/delivery/` | 演示、压测与版本摘要：[客户演示脚本.md](docs/delivery/客户演示脚本.md)、[演示前准备与答问手册.md](docs/delivery/演示前准备与答问手册.md)、[压测验收报告-V2.0.md](docs/delivery/压测验收报告-V2.0.md)、[RELEASE-NOTES-v2.0.md](docs/delivery/RELEASE-NOTES-v2.0.md) |
 | `docs/archive/` | 历史阶段与长篇详稿归档（V1、v2.0.1~18、T52~T61、T62~T76、三板斧/盲测清单、T28 同步、冷启动口令归档） |

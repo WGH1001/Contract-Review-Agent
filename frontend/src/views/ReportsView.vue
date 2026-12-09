@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { reportsApi, tasksApi } from '@/api'
-import type { TaskOut } from '@/api/types'
+import { projectsApi, reportsApi } from '@/api'
+import type { ProjectBizStatus, ProjectOut, TaskSummaryOut } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
@@ -13,36 +13,129 @@ const scopeMode = ref<'current' | 'all'>('current')
 // 窄屏（<1360px）隐藏所属部门列，避免报告表格横向溢出
 const isNarrow = ref<boolean>(typeof window !== 'undefined' && window.innerWidth < 1360)
 const keyword = ref<string>('')
+const bizStatusFilter = ref<string>('')
 const loading = ref<boolean>(true)
-const doneTasks = ref<TaskOut[]>([])
+const projects = ref<ProjectOut[]>([])
+
+// 每个主任务当前选中的导出版本 task_id（默认最终生效版，未标定时取最新已完成版）
+const selectedVersionMap = ref<Record<number, number>>({})
+// 表格已勾选的主任务列表
+const checkedProjects = ref<ProjectOut[]>([])
 
 // 异步下载 loading 字典映射：{ [taskId_type]: boolean }
 const actionLoadingMap = ref<Record<string, boolean>>({})
-const selectedTaskIds = ref<number[]>([])
 const batchFormats = ref<string[]>(['docx', 'csv', 'redline'])
 const batchZipLoading = ref<boolean>(false)
 const MAX_BATCH_ZIP_COUNT = 50
 
-const filteredTasks = computed<TaskOut[]>(() => {
+function getDoneVersions(proj: ProjectOut): TaskSummaryOut[] {
+  return (proj.versions || []).filter((v) => v.status === 'done')
+}
+
+function getDefaultDoneVersion(proj: ProjectOut): TaskSummaryOut | null {
+  if (proj.final_task && proj.final_task.status === 'done') {
+    return proj.final_task
+  }
+  const doneVers = getDoneVersions(proj)
+  return doneVers.length > 0 ? doneVers[doneVers.length - 1] : null
+}
+
+function getSelectedVersion(proj: ProjectOut): TaskSummaryOut | null {
+  const doneVers = getDoneVersions(proj)
+  if (doneVers.length === 0) return null
+  const chosenId = selectedVersionMap.value[proj.id]
+  if (chosenId) {
+    const found = doneVers.find((v) => v.id === chosenId)
+    if (found) return found
+  }
+  return getDefaultDoneVersion(proj)
+}
+
+function syncDefaultVersionSelections(list: ProjectOut[]): void {
+  const nextMap: Record<number, number> = { ...selectedVersionMap.value }
+  for (const proj of list) {
+    const doneVers = getDoneVersions(proj)
+    if (doneVers.length === 0) {
+      delete nextMap[proj.id]
+      continue
+    }
+    const existing = nextMap[proj.id]
+    if (!existing || !doneVers.some((v) => v.id === existing)) {
+      const def = getDefaultDoneVersion(proj)
+      if (def) {
+        nextMap[proj.id] = def.id
+      }
+    }
+  }
+  selectedVersionMap.value = nextMap
+}
+
+function formatVersionOptionLabel(v: TaskSummaryOut): string {
+  const lbl = v.version_label || `V${v.version_no}`
+  const star = v.is_final ? ' ★最终生效版' : ''
+  return `${lbl}${star} · ${v.file_name}`
+}
+
+function getBizStatusMeta(status: ProjectBizStatus): {
+  label: string
+  type: 'primary' | 'success' | 'info'
+} {
+  if (status === 'completed') return { label: '已完成', type: 'success' }
+  if (status === 'voided') return { label: '已作废', type: 'info' }
+  return { label: '审核进行中', type: 'primary' }
+}
+
+const filteredProjects = computed<ProjectOut[]>(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return doneTasks.value.filter((t) => {
-    if (scopeMode.value === 'current' && t.tenant_id !== authStore.tenantId) {
+  return projects.value.filter((p) => {
+    if (scopeMode.value === 'current' && p.tenant_id !== authStore.tenantId) {
+      return false
+    }
+    if (bizStatusFilter.value && p.biz_status !== bizStatusFilter.value) {
       return false
     }
     if (!kw) return true
-    return (
-      (t.title && t.title.toLowerCase().includes(kw)) ||
-      (t.file_name && t.file_name.toLowerCase().includes(kw))
+    const inProj =
+      (p.title && p.title.toLowerCase().includes(kw)) ||
+      (p.customer_name && p.customer_name.toLowerCase().includes(kw)) ||
+      (p.sales_owner && p.sales_owner.toLowerCase().includes(kw)) ||
+      (p.signer_name && p.signer_name.toLowerCase().includes(kw))
+    if (inProj) return true
+    return (p.versions || []).some(
+      (v) =>
+        (v.file_name && v.file_name.toLowerCase().includes(kw)) ||
+        (v.version_label && v.version_label.toLowerCase().includes(kw)),
     )
   })
 })
 
+const exportableProjectCount = computed<number>(
+  () => filteredProjects.value.filter((p) => getDoneVersions(p).length > 0).length,
+)
+
+const selectedTaskIds = computed<number[]>(() => {
+  const ids: number[] = []
+  for (const proj of checkedProjects.value) {
+    const target = getSelectedVersion(proj)
+    if (target) {
+      ids.push(target.id)
+    }
+  }
+  return ids
+})
+
 const totalCostSum = computed<number>(() => {
-  return doneTasks.value.reduce((acc, t) => acc + Number(t.cost || 0), 0)
+  let sum = 0
+  for (const p of filteredProjects.value) {
+    for (const v of p.versions || []) {
+      sum += Number(v.cost || 0)
+    }
+  }
+  return sum
 })
 
 const involvedTenantsCount = computed<number>(() => {
-  const set = new Set(doneTasks.value.map((t) => t.tenant_id))
+  const set = new Set(filteredProjects.value.map((p) => p.tenant_id))
   return set.size
 })
 
@@ -50,24 +143,35 @@ function getTenantName(tid: number): string {
   return authStore.getTenantName(tid)
 }
 
-async function fetchDoneTasks(): Promise<void> {
+async function fetchProjects(): Promise<void> {
   loading.value = true
   try {
-    const res = await tasksApi.list({
-      status: 'done',
+    const res = await projectsApi.list({
+      tenant_id: scopeMode.value === 'current' ? authStore.tenantId : undefined,
       page: 1,
       page_size: 100,
     })
-    doneTasks.value = res.items || []
+    projects.value = res.items || []
+    syncDefaultVersionSelections(projects.value)
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : '获取已完成报告列表失败'
+    const msg = err instanceof Error ? err.message : '获取合同报告主任务列表失败'
     ElMessage.error(msg)
   } finally {
     loading.value = false
   }
 }
 
-async function handleDownloadDocx(task: TaskOut): Promise<void> {
+function openProjectDetail(proj: ProjectOut): void {
+  const target = getSelectedVersion(proj) || proj.latest_task
+  if (!target) {
+    ElMessage.info('该合同主任务暂无版本记录，请前往任务中心上传版本')
+    return
+  }
+  router.push(`/tasks/${target.id}`)
+}
+
+async function handleDownloadDocx(task: TaskSummaryOut | null): Promise<void> {
+  if (!task) return
   const key = `${task.id}_docx`
   if (actionLoadingMap.value[key]) return
   actionLoadingMap.value[key] = true
@@ -81,7 +185,8 @@ async function handleDownloadDocx(task: TaskOut): Promise<void> {
   }
 }
 
-async function handleDownloadRedline(task: TaskOut): Promise<void> {
+async function handleDownloadRedline(task: TaskSummaryOut | null): Promise<void> {
+  if (!task) return
   const key = `${task.id}_redline`
   if (actionLoadingMap.value[key]) return
   actionLoadingMap.value[key] = true
@@ -95,7 +200,8 @@ async function handleDownloadRedline(task: TaskOut): Promise<void> {
   }
 }
 
-async function handleDownloadCsv(task: TaskOut): Promise<void> {
+async function handleDownloadCsv(task: TaskSummaryOut | null): Promise<void> {
+  if (!task) return
   const key = `${task.id}_csv`
   if (actionLoadingMap.value[key]) return
   actionLoadingMap.value[key] = true
@@ -109,21 +215,30 @@ async function handleDownloadCsv(task: TaskOut): Promise<void> {
   }
 }
 
-function handleSelectionChange(rows: TaskOut[]): void {
+function isRowSelectable(row: ProjectOut): boolean {
+  return getSelectedVersion(row) !== null
+}
+
+function handleSelectionChange(rows: ProjectOut[]): void {
   if (rows.length > MAX_BATCH_ZIP_COUNT) {
-    ElMessage.warning(`单次最多支持勾选 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`)
-    selectedTaskIds.value = rows.slice(0, MAX_BATCH_ZIP_COUNT).map((r) => r.id)
+    ElMessage.warning(
+      `单次最多支持勾选 ${MAX_BATCH_ZIP_COUNT} 份合同报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`,
+    )
+    checkedProjects.value = rows.slice(0, MAX_BATCH_ZIP_COUNT)
     return
   }
-  selectedTaskIds.value = rows.map((r) => r.id)
+  checkedProjects.value = rows
 }
 
 async function handleBatchDownloadZip(): Promise<void> {
-  if (selectedTaskIds.value.length === 0 || batchZipLoading.value) return
+  const ids = selectedTaskIds.value
+  if (ids.length === 0 || batchZipLoading.value) return
   const chosenFormats = batchFormats.value.length > 0 ? batchFormats.value : ['docx']
-  let targetIds = [...selectedTaskIds.value]
+  let targetIds = [...ids]
   if (targetIds.length > MAX_BATCH_ZIP_COUNT) {
-    ElMessage.warning(`单次最多支持打包 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`)
+    ElMessage.warning(
+      `单次最多支持打包 ${MAX_BATCH_ZIP_COUNT} 份审查报告，已自动截断保留前 ${MAX_BATCH_ZIP_COUNT} 项`,
+    )
     targetIds = targetIds.slice(0, MAX_BATCH_ZIP_COUNT)
   }
   batchZipLoading.value = true
@@ -137,6 +252,14 @@ async function handleBatchDownloadZip(): Promise<void> {
   }
 }
 
+watch(
+  () => [authStore.tenantId, scopeMode.value],
+  () => {
+    checkedProjects.value = []
+    fetchProjects()
+  },
+)
+
 function syncViewport(): void {
   isNarrow.value = typeof window !== 'undefined' && window.innerWidth < 1360
 }
@@ -144,7 +267,7 @@ function syncViewport(): void {
 onMounted(() => {
   syncViewport()
   window.addEventListener('resize', syncViewport)
-  fetchDoneTasks()
+  fetchProjects()
 })
 
 onUnmounted(() => {
@@ -159,14 +282,14 @@ onUnmounted(() => {
       <div>
         <h1>报告交付中心</h1>
         <div class="sub">
-          已完成审查合同的三格式资产一键交付（Word 审查报告 · Word/PDF 原合同批注副本 · CSV 明细）
+          按合同主任务聚合交付（优先导出「★ 最终生效版」，未标定时默认最新已完成版，支持行内切换历史版本）
         </div>
       </div>
 
       <div class="summary-pills-row">
         <div class="stat-pill-item">
-          <span class="sp-lbl">可导出报告：</span>
-          <span class="sp-val">{{ doneTasks.length }} 份</span>
+          <span class="sp-lbl">可导出合同：</span>
+          <span class="sp-val">{{ exportableProjectCount }} / {{ filteredProjects.length }} 份</span>
         </div>
         <div class="stat-pill-item">
           <span class="sp-lbl">涉及部门：</span>
@@ -186,11 +309,23 @@ onUnmounted(() => {
         <el-radio-button value="all">全部部门汇总</el-radio-button>
       </el-radio-group>
 
+      <el-select
+        v-model="bizStatusFilter"
+        placeholder="全部业务状态"
+        clearable
+        style="width: 145px"
+      >
+        <el-option label="全部业务状态" value="" />
+        <el-option label="审核进行中" value="in_review" />
+        <el-option label="已完成" value="completed" />
+        <el-option label="已作废" value="voided" />
+      </el-select>
+
       <el-input
         v-model="keyword"
-        placeholder="搜索合同名称或文件名过滤…"
+        placeholder="搜索合同名、客户、销售、签署人或文件名…"
         clearable
-        style="flex: 1; min-width: 220px"
+        style="flex: 1; min-width: 200px"
       />
 
       <el-select
@@ -199,7 +334,7 @@ onUnmounted(() => {
         collapse-tags
         collapse-tags-tooltip
         placeholder="选择打包格式"
-        style="width: 210px"
+        style="width: 200px"
       >
         <el-option label="审查报告 (.docx)" value="docx" />
         <el-option label="风险明细 (.csv)" value="csv" />
@@ -215,7 +350,7 @@ onUnmounted(() => {
         打包下载{{ selectedTaskIds.length > 0 ? ` (${selectedTaskIds.length})` : '' }}
       </el-button>
 
-      <el-button :loading="loading" @click="fetchDoneTasks">刷新列表</el-button>
+      <el-button :loading="loading" @click="fetchProjects">刷新列表</el-button>
     </div>
 
     <!-- 加载骨架 -->
@@ -224,74 +359,111 @@ onUnmounted(() => {
     </div>
 
     <!-- 空态 -->
-    <div v-else-if="filteredTasks.length === 0" class="cra-card empty-card">
-      <el-empty description="当前范围内暂无已完成审查的合同报告资产">
+    <div v-else-if="filteredProjects.length === 0" class="cra-card empty-card">
+      <el-empty description="当前范围内暂无合同主任务报告资产">
         <el-button type="primary" @click="router.push('/tasks')">
           前往审查任务中心新建任务 →
         </el-button>
       </el-empty>
     </div>
 
-    <!-- 批量勾选列表与报告卡片矩阵 -->
+    <!-- 主任务聚合报告表格与卡片矩阵 -->
     <template v-else>
       <div class="cra-card reports-table-card">
         <el-table
-          :data="filteredTasks"
+          :data="filteredProjects"
           row-key="id"
           stripe
           style="width: 100%"
           @selection-change="handleSelectionChange"
         >
-          <el-table-column type="selection" width="48" />
+          <el-table-column type="selection" width="44" :selectable="isRowSelectable" />
 
-          <el-table-column prop="id" label="ID" width="60">
+          <el-table-column label="合同主任务 / 业务归属" min-width="230">
             <template #default="{ row }">
-              <span class="mono-id">#{{ row.id }}</span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="合同名称 / 源文件" min-width="240">
-            <template #default="{ row }">
-              <div class="rcard-title" @click="router.push(`/tasks/${row.id}`)">
-                {{ row.title || row.file_name }}
+              <div class="proj-title-row">
+                <span class="rcard-title" :title="row.title" @click="openProjectDetail(row)">
+                  {{ row.title }}
+                </span>
+                <el-tag
+                  :type="getBizStatusMeta(row.biz_status).type"
+                  size="small"
+                  effect="light"
+                >
+                  {{ getBizStatusMeta(row.biz_status).label }}
+                </el-tag>
               </div>
-              <div class="rcard-subtitle">{{ row.file_name }}</div>
+              <div class="biz-meta-row">
+                <span v-if="row.customer_name" class="biz-chip">客户：{{ row.customer_name }}</span>
+                <span v-if="row.sales_owner" class="biz-chip">销售：{{ row.sales_owner }}</span>
+                <span v-if="row.signer_name" class="biz-chip">签署：{{ row.signer_name }}</span>
+                <span v-if="!row.customer_name && !row.sales_owner && !row.signer_name" class="biz-chip muted">
+                  共 {{ row.version_count }} 版
+                </span>
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column v-if="!isNarrow" label="所属部门" width="100">
+          <el-table-column v-if="!isNarrow" label="所属部门" width="96">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ getTenantName(row.tenant_id) }}</el-tag>
             </template>
           </el-table-column>
 
-          <el-table-column label="审查模式" width="110">
+          <el-table-column label="导出版本（默认最终/最新完成版）" min-width="220">
             <template #default="{ row }">
-              <span class="mode-badge" :class="row.mode">
-                {{ row.mode === 'llm' ? '规则 + AI' : '纯规则' }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="风险分布" width="210">
-            <template #default="{ row }">
-              <div class="table-risks">
-                <span class="tag-pill high">{{ row.high_count }} 高危</span>
-                <span class="tag-pill medium">{{ row.medium_count }} 中危</span>
-                <span class="tag-pill low">{{ row.low_count }} 低危</span>
+              <div v-if="getDoneVersions(row).length > 0" class="ver-select-cell">
+                <div class="ver-select-top">
+                  <el-select
+                    v-model="selectedVersionMap[row.id]"
+                    size="small"
+                    style="flex: 1; min-width: 160px"
+                  >
+                    <el-option
+                      v-for="ver in getDoneVersions(row)"
+                      :key="ver.id"
+                      :value="ver.id"
+                      :label="formatVersionOptionLabel(ver)"
+                    />
+                  </el-select>
+                </div>
+                <div class="ver-select-sub">
+                  <span v-if="getSelectedVersion(row)?.is_final" class="final-star-badge">
+                    ★ 最终生效版
+                  </span>
+                  <span v-else class="latest-hint-badge">
+                    已完成版（共 {{ getDoneVersions(row).length }}/{{ row.version_count }} 版可导）
+                  </span>
+                </div>
+              </div>
+              <div v-else class="no-done-tip">
+                <el-tag type="info" size="small" effect="plain">暂无已完成版</el-tag>
+                <span class="no-done-sub">（请等待审查完成或上传版本）</span>
               </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="单份导出" min-width="260">
+          <el-table-column label="风险分布" width="165">
+            <template #default="{ row }">
+              <div v-if="getSelectedVersion(row)" class="table-risks">
+                <span class="tag-pill high">{{ getSelectedVersion(row)!.high_count }}高</span>
+                <span class="tag-pill medium">{{ getSelectedVersion(row)!.medium_count }}中</span>
+                <span class="tag-pill low">{{ getSelectedVersion(row)!.low_count }}低</span>
+              </div>
+              <span v-else class="muted-dash">-</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="单份导出" min-width="235">
             <template #default="{ row }">
               <div class="table-actions">
                 <el-button
                   size="small"
                   type="primary"
                   plain
-                  :loading="Boolean(actionLoadingMap[`${row.id}_docx`])"
-                  @click="handleDownloadDocx(row)"
+                  :disabled="!getSelectedVersion(row)"
+                  :loading="Boolean(getSelectedVersion(row) && actionLoadingMap[`${getSelectedVersion(row)!.id}_docx`])"
+                  @click="handleDownloadDocx(getSelectedVersion(row))"
                 >
                   报告(.docx)
                 </el-button>
@@ -299,17 +471,19 @@ onUnmounted(() => {
                   size="small"
                   type="primary"
                   plain
-                  :loading="Boolean(actionLoadingMap[`${row.id}_redline`])"
-                  @click="handleDownloadRedline(row)"
+                  :disabled="!getSelectedVersion(row)"
+                  :loading="Boolean(getSelectedVersion(row) && actionLoadingMap[`${getSelectedVersion(row)!.id}_redline`])"
+                  @click="handleDownloadRedline(getSelectedVersion(row))"
                 >
                   批注副本
                 </el-button>
                 <el-button
                   size="small"
-                  :loading="Boolean(actionLoadingMap[`${row.id}_csv`])"
-                  @click="handleDownloadCsv(row)"
+                  :disabled="!getSelectedVersion(row)"
+                  :loading="Boolean(getSelectedVersion(row) && actionLoadingMap[`${getSelectedVersion(row)!.id}_csv`])"
+                  @click="handleDownloadCsv(getSelectedVersion(row))"
                 >
-                  CSV 明细
+                  CSV
                 </el-button>
               </div>
             </template>
@@ -319,57 +493,83 @@ onUnmounted(() => {
 
       <!-- 报告卡片矩阵 (Reports Grid) -->
       <div class="reports-grid">
-      <div v-for="task in filteredTasks" :key="task.id" class="cra-card report-card-item">
-        <div class="rcard-hd">
-          <span class="mono-id">#{{ task.id }}</span>
-          <el-tag size="small" effect="plain">{{ getTenantName(task.tenant_id) }}</el-tag>
-          <span class="mode-badge" :class="task.mode">
-            {{ task.mode === 'llm' ? '规则 + AI' : '纯规则' }}
-          </span>
+        <div v-for="proj in filteredProjects" :key="proj.id" class="cra-card report-card-item">
+          <div class="rcard-hd">
+            <el-tag :type="getBizStatusMeta(proj.biz_status).type" size="small" effect="light">
+              {{ getBizStatusMeta(proj.biz_status).label }}
+            </el-tag>
+            <el-tag size="small" effect="plain">{{ getTenantName(proj.tenant_id) }}</el-tag>
+            <span v-if="getSelectedVersion(proj)?.is_final" class="final-star-badge">
+              ★ 最终生效版
+            </span>
+          </div>
+
+          <div class="rcard-title" @click="openProjectDetail(proj)">
+            {{ proj.title }}
+          </div>
+          <div class="rcard-subtitle">
+            <template v-if="proj.customer_name || proj.sales_owner">
+              {{ [proj.customer_name ? `客户:${proj.customer_name}` : '', proj.sales_owner ? `销售:${proj.sales_owner}` : ''].filter(Boolean).join(' · ') }}
+            </template>
+            <template v-else>
+              {{ getSelectedVersion(proj)?.file_name || `共 ${proj.version_count} 个版本` }}
+            </template>
+          </div>
+
+          <div v-if="getDoneVersions(proj).length > 0" class="card-ver-picker">
+            <el-select v-model="selectedVersionMap[proj.id]" size="small" style="width: 100%">
+              <el-option
+                v-for="ver in getDoneVersions(proj)"
+                :key="ver.id"
+                :value="ver.id"
+                :label="formatVersionOptionLabel(ver)"
+              />
+            </el-select>
+          </div>
+
+          <div v-if="getSelectedVersion(proj)" class="rcard-risks">
+            <span class="tag-pill high">{{ getSelectedVersion(proj)!.high_count }} 高危</span>
+            <span class="tag-pill medium">{{ getSelectedVersion(proj)!.medium_count }} 中危</span>
+            <span class="tag-pill low">{{ getSelectedVersion(proj)!.low_count }} 低危</span>
+            <span class="meta-cost">¥{{ Number(getSelectedVersion(proj)!.cost || 0).toFixed(4) }}</span>
+          </div>
+          <div v-else class="rcard-risks">
+            <span class="no-done-sub">当前无已完成审查版本，暂不可导出</span>
+          </div>
+
+          <div class="rcard-actions">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="!getSelectedVersion(proj)"
+              :loading="Boolean(getSelectedVersion(proj) && actionLoadingMap[`${getSelectedVersion(proj)!.id}_docx`])"
+              @click="handleDownloadDocx(getSelectedVersion(proj))"
+            >
+              审查报告(.docx)
+            </el-button>
+
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="!getSelectedVersion(proj)"
+              :loading="Boolean(getSelectedVersion(proj) && actionLoadingMap[`${getSelectedVersion(proj)!.id}_redline`])"
+              @click="handleDownloadRedline(getSelectedVersion(proj))"
+            >
+              批注副本
+            </el-button>
+
+            <el-button
+              size="small"
+              :disabled="!getSelectedVersion(proj)"
+              :loading="Boolean(getSelectedVersion(proj) && actionLoadingMap[`${getSelectedVersion(proj)!.id}_csv`])"
+              @click="handleDownloadCsv(getSelectedVersion(proj))"
+            >
+              CSV 明细
+            </el-button>
+          </div>
         </div>
-
-        <div class="rcard-title" @click="router.push(`/tasks/${task.id}`)">
-          {{ task.title || task.file_name }}
-        </div>
-        <div class="rcard-subtitle">{{ task.file_name }}</div>
-
-        <div class="rcard-risks">
-          <span class="tag-pill high">{{ task.high_count }} 高危</span>
-          <span class="tag-pill medium">{{ task.medium_count }} 中危</span>
-          <span class="tag-pill low">{{ task.low_count }} 低危</span>
-          <span class="meta-cost">成本 ¥{{ Number(task.cost || 0).toFixed(4) }}</span>
-        </div>
-
-        <div class="rcard-actions">
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            :loading="Boolean(actionLoadingMap[`${task.id}_docx`])"
-            @click="handleDownloadDocx(task)"
-          >
-            审查报告(.docx)
-          </el-button>
-
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            :loading="Boolean(actionLoadingMap[`${task.id}_redline`])"
-            @click="handleDownloadRedline(task)"
-          >
-            批注副本
-          </el-button>
-
-          <el-button
-            size="small"
-            :loading="Boolean(actionLoadingMap[`${task.id}_csv`])"
-            @click="handleDownloadCsv(task)"
-          >
-            CSV 明细
-          </el-button>
-        </div>
-      </div>
       </div>
     </template>
   </div>
@@ -400,7 +600,7 @@ onUnmounted(() => {
 .sp-val {
   color: var(--navy);
   font-weight: 800;
-  margin-left: 4px;
+  font-family: Consolas, monospace;
 }
 
 .filter-toolbar {
@@ -408,36 +608,109 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  margin-bottom: 18px;
   padding: 14px 18px;
 }
 
 .empty-card {
-  padding: 48px 20px;
+  padding: 40px 20px;
+}
+
+.reports-table-card {
+  padding: 10px 16px 16px;
+  margin-bottom: 18px;
+}
+
+.proj-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.biz-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.biz-chip {
+  font-size: 11px;
+  color: var(--txt-sec);
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.biz-chip.muted {
+  color: var(--mut);
+}
+
+.ver-select-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ver-select-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ver-select-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.final-star-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.latest-hint-badge {
+  font-size: 11px;
+  color: var(--mut);
+}
+
+.no-done-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.no-done-sub {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.muted-dash {
+  color: var(--mut);
 }
 
 .reports-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 16px;
 }
 
-@media (max-width: 1400px) {
-  .reports-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 768px) {
-  .reports-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 .report-card-item {
-  margin-bottom: 0;
   display: flex;
   flex-direction: column;
-  transition: transform 0.15s, box-shadow 0.15s;
+  padding: 16px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .report-card-item:hover {
@@ -448,42 +721,20 @@ onUnmounted(() => {
 .rcard-hd {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 8px;
-}
-
-.mono-id {
-  font-family: Consolas, monospace;
-  color: var(--mut);
-  font-weight: 700;
-}
-
-.mode-badge {
-  margin-left: auto;
-  font-size: 10.5px;
-  padding: 1px 8px;
-  border-radius: 99px;
-  font-weight: 700;
-}
-
-.mode-badge.llm {
-  background: var(--blue-soft);
-  color: var(--blue);
-}
-
-.mode-badge.rules {
-  background: #f1f5f9;
-  color: #475569;
+  flex-wrap: wrap;
 }
 
 .rcard-title {
   font-weight: 800;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--navy);
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .rcard-title:hover {
@@ -497,6 +748,10 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.card-ver-picker {
+  margin-top: 10px;
 }
 
 .rcard-risks {
@@ -529,14 +784,10 @@ onUnmounted(() => {
   margin-left: 0 !important;
 }
 
-.reports-table-card {
-  padding: 10px 18px 18px;
-}
-
 .table-risks {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 

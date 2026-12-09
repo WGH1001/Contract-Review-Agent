@@ -23,15 +23,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 import yaml
 
-from backend.models import (AuditLog, Base, ReportShare, RuleConfig, ReviewFinding,
-                            ReviewTask, Tenant, User, UserModelConfig,
-                            apply_sqlite_pragmas, get_default_database_url)
+from backend.models import (AuditLog, Base, ContractProject, ReportShare,
+                            RuleConfig, ReviewFinding, ReviewTask, Tenant, User,
+                            UserModelConfig, apply_sqlite_pragmas,
+                            get_default_database_url)
 
 # 供 routers/worker 等模块 import 的公共符号（保持此导出面稳定）
 __all__ = [
     'get_engine', 'get_session_factory', 'init_db', 'seed_demo_data',
-    'Base', 'Tenant', 'User', 'ReviewTask', 'ReviewFinding', 'RuleConfig',
-    'AuditLog', 'UserModelConfig', 'ReportShare',
+    'Base', 'Tenant', 'User', 'ContractProject', 'ReviewTask', 'ReviewFinding',
+    'RuleConfig', 'AuditLog', 'UserModelConfig', 'ReportShare',
 ]
 
 SEED_TENANTS = [
@@ -437,6 +438,11 @@ def _run_lightweight_migrations(engine) -> None:
         f"ALTER TABLE users ADD COLUMN last_login_at {dt_type}",
         f"ALTER TABLE users ADD COLUMN created_at {dt_type}",
         f"ALTER TABLE users ADD COLUMN updated_at {dt_type}",
+        # T80：review_tasks 绑定合同主任务与多版本元数据（兼容 SQLite 与 PostgreSQL）
+        "ALTER TABLE review_tasks ADD COLUMN project_id INTEGER",
+        "ALTER TABLE review_tasks ADD COLUMN version_no INTEGER DEFAULT 1",
+        "ALTER TABLE review_tasks ADD COLUMN version_label VARCHAR(64)",
+        "ALTER TABLE review_tasks ADD COLUMN version_note VARCHAR(256)",
     ]
     for stmt in statements:
         try:
@@ -454,6 +460,7 @@ def _run_lightweight_migrations(engine) -> None:
         "UPDATE users SET token_version = 1 WHERE token_version IS NULL",
         "UPDATE users SET created_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE created_at IS NULL",
         "UPDATE users SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL",
+        "UPDATE review_tasks SET version_no = 1 WHERE version_no IS NULL",
     ]
     for stmt in backfill_statements:
         try:
@@ -464,8 +471,57 @@ def _run_lightweight_migrations(engine) -> None:
             continue
 
 
+def _backfill_legacy_projects(engine) -> int:
+    """T80 存量任务幂等回填：对 project_id IS NULL 的历史 ReviewTask 逐条补建 1:1 ContractProject。
+
+    说明：放于 init_db() 末尾，不改动 seed_demo_data() 返回的 5 键统计字典，保障既有幂等测试零回归。
+    """
+    from datetime import datetime
+
+    SessionLocal = get_session_factory(engine)
+    session = SessionLocal()
+    created = 0
+    try:
+        orphans = (
+            session.query(ReviewTask)
+            .filter(ReviewTask.project_id.is_(None))
+            .order_by(ReviewTask.id.asc())
+            .all()
+        )
+        if not orphans:
+            return 0
+        for task in orphans:
+            now_ts = task.created_at or datetime.now()
+            proj = ContractProject(
+                title=(task.title or task.file_name or f"合同任务 #{task.id}")[:256],
+                biz_status='in_review',
+                final_task_id=None,
+                tenant_id=task.tenant_id,
+                creator_id=task.creator_id,
+                our_side=getattr(task, 'our_side', None),
+                business_scene=getattr(task, 'business_scene', None) or 'general',
+                created_at=now_ts,
+                updated_at=now_ts,
+            )
+            session.add(proj)
+            session.flush()
+            task.project_id = proj.id
+            ver_no = int(getattr(task, 'version_no', None) or 1)
+            task.version_no = ver_no if ver_no >= 1 else 1
+            if not getattr(task, 'version_label', None):
+                task.version_label = f"V{task.version_no}"
+            created += 1
+        session.commit()
+        return created
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 def init_db(database_url: str = None, seed: bool = True):
-    """初始化数据库：建全部表 +（seed=True 时）写种子数据，返回 Engine。"""
+    """初始化数据库：建全部表 + 轻量迁移 +（seed=True 时）写种子数据 + 存量主任务回填，返回 Engine。"""
     engine = get_engine(database_url)
     Base.metadata.create_all(engine)
     _run_lightweight_migrations(engine)
@@ -482,4 +538,5 @@ def init_db(database_url: str = None, seed: bool = True):
         finally:
             session.close()
 
+    _backfill_legacy_projects(engine)
     return engine

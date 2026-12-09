@@ -144,6 +144,9 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     # T78 挂载：风险批注清单一键分享与免登录受控只读分享端点
     from backend.routers.shares import create_shares_router
     app.include_router(create_shares_router(session_factory))
+    # T80 挂载：合同主任务多版本迭代、业务归属与最终生效版标记
+    from backend.routers.projects import create_projects_router
+    app.include_router(create_projects_router(session_factory, worker))
 
     # 审计 middleware：对全部写操作（POST/PUT/DELETE /api/*）自动留痕——
     # 身份从 Authorization Bearer token 解析（无 token 记 anonymous），

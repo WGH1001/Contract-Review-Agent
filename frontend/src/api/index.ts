@@ -50,6 +50,10 @@ import type {
   ShareCreatePayload,
   ShareListItemOut,
   SharePublicDetailOut,
+  ProjectCreatePayload,
+  ProjectListResponse,
+  ProjectOut,
+  ProjectUpdatePayload,
   UserModelConfigOut,
   UserModelConfigSavePayload,
   UserModelConfigTestPayload,
@@ -127,6 +131,7 @@ export const tasksApi = {
     tenant_id?: number
     status?: string
     keyword?: string
+    project_id?: number
     page?: number
     page_size?: number
   }): Promise<TaskListResponse> {
@@ -460,5 +465,50 @@ export const sharesApi = {
       },
     )
     return res.data
+  },
+}
+
+/** T80 合同主任务多版本迭代与最终生效版 API */
+export const projectsApi = {
+  list(params?: {
+    tenant_id?: number
+    biz_status?: string
+    keyword?: string
+    customer_name?: string
+    sales_owner?: string
+    page?: number
+    page_size?: number
+  }): Promise<ProjectListResponse> {
+    return get<ProjectListResponse>('/projects', { params })
+  },
+  create(payload: ProjectCreatePayload): Promise<ProjectOut> {
+    return post<ProjectOut>('/projects', payload)
+  },
+  detail(projectId: number): Promise<ProjectOut> {
+    return get<ProjectOut>(`/projects/${projectId}`)
+  },
+  update(projectId: number, payload: ProjectUpdatePayload): Promise<ProjectOut> {
+    return patch<ProjectOut>(`/projects/${projectId}`, payload)
+  },
+  uploadVersion(projectId: number, formData: FormData): Promise<TaskOut> {
+    return post<TaskOut>(`/projects/${projectId}/versions`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  setFinalVersion(projectId: number, taskId: number | null): Promise<ProjectOut> {
+    return post<ProjectOut>(`/projects/${projectId}/final-version`, { task_id: taskId })
+  },
+  remove(projectId: number): Promise<{
+    ok: boolean
+    deleted_project_id: number
+    deleted_task_ids: number[]
+    removed_files: string[]
+  }> {
+    return del<{
+      ok: boolean
+      deleted_project_id: number
+      deleted_task_ids: number[]
+      removed_files: string[]
+    }>(`/projects/${projectId}`)
   },
 }

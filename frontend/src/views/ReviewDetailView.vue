@@ -2,14 +2,19 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { reportsApi, sharesApi, tasksApi } from '@/api'
+import { projectsApi, reportsApi, sharesApi, tasksApi } from '@/api'
 import { post } from '@/api/http'
+import type { UploadFile } from 'element-plus'
 import type {
   FindingOut,
+  ProjectBizStatus,
+  ProjectOut,
   ShareCreateOut,
   ShareListItemOut,
+  TaskMode,
   TaskOut,
   TaskStatus,
+  TaskSummaryOut,
 } from '@/api/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -64,6 +69,174 @@ const retrying = ref<boolean>(false)
 const canceling = ref<boolean>(false)
 // T76 已完成任务重新审查（基于原文件新建任务）
 const rechecking = ref<boolean>(false)
+
+// T80 合同主任务多版本迭代与最终版标记状态
+const currentProject = ref<ProjectOut | null>(null)
+const updatingFinalVersion = ref<boolean>(false)
+const updatingBizStatus = ref<boolean>(false)
+const compareOtherTaskId = ref<number | undefined>(undefined)
+const uploadVersionDialogVisible = ref<boolean>(false)
+const uploadVersionFile = ref<File | null>(null)
+const uploadVersionFileName = ref<string>('')
+const uploadVersionMode = ref<TaskMode>('rules')
+const uploadVersionLabel = ref<string>('')
+const uploadVersionNote = ref<string>('')
+const uploadingVersion = ref<boolean>(false)
+
+const siblingVersions = computed<TaskSummaryOut[]>(() => {
+  if (!currentProject.value || !task.value) return []
+  return (currentProject.value.versions || []).filter((v) => v.id !== task.value?.id)
+})
+
+const isCurrentTaskFinal = computed<boolean>(() => {
+  if (!task.value) return false
+  if (currentProject.value) {
+    return currentProject.value.final_task_id === task.value.id
+  }
+  return Boolean(task.value.is_final)
+})
+
+function getProjectBizStatusMeta(status?: ProjectBizStatus): {
+  label: string
+  type: 'primary' | 'success' | 'info'
+} {
+  if (status === 'completed') return { label: '已完成', type: 'success' }
+  if (status === 'voided') return { label: '已作废', type: 'info' }
+  return { label: '审核进行中', type: 'primary' }
+}
+
+async function loadCurrentProject(projectId?: number | null): Promise<void> {
+  if (!projectId) {
+    currentProject.value = null
+    compareOtherTaskId.value = undefined
+    return
+  }
+  try {
+    const proj = await projectsApi.detail(projectId)
+    currentProject.value = proj
+    const others = (proj.versions || []).filter((v) => v.id !== task.value?.id)
+    if (others.length > 0) {
+      if (!compareOtherTaskId.value || !others.some((v) => v.id === compareOtherTaskId.value)) {
+        compareOtherTaskId.value = others[others.length - 1].id
+      }
+    } else {
+      compareOtherTaskId.value = undefined
+    }
+  } catch {
+    currentProject.value = null
+  }
+}
+
+async function handleToggleFinalVersion(): Promise<void> {
+  if (!currentProject.value || !task.value) return
+  const nextTaskId = isCurrentTaskFinal.value ? null : task.value.id
+  updatingFinalVersion.value = true
+  try {
+    const updated = await projectsApi.setFinalVersion(currentProject.value.id, nextTaskId)
+    currentProject.value = updated
+    task.value = { ...task.value, is_final: updated.final_task_id === task.value.id }
+    ElMessage.success(
+      nextTaskId ? '已将当前版本标记为「★ 最终生效版」' : '已取消最终生效版本标记',
+    )
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '更新最终生效版本失败')
+    ElMessage.error(detail)
+  } finally {
+    updatingFinalVersion.value = false
+  }
+}
+
+async function handleSwitchProjectBizStatus(nextStatus: ProjectBizStatus): Promise<void> {
+  if (!currentProject.value) return
+  updatingBizStatus.value = true
+  try {
+    const updated = await projectsApi.update(currentProject.value.id, { biz_status: nextStatus })
+    currentProject.value = updated
+    ElMessage.success(
+      nextStatus === 'completed'
+        ? '主任务已标记为「审核已完成」'
+        : nextStatus === 'voided'
+          ? '主任务已标记为「已作废」'
+          : '主任务已重新开启为「审核进行中」',
+    )
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '更新主任务状态失败')
+    ElMessage.error(detail)
+  } finally {
+    updatingBizStatus.value = false
+  }
+}
+
+function openUploadVersionDialog(): void {
+  uploadVersionFile.value = null
+  uploadVersionFileName.value = ''
+  uploadVersionMode.value = task.value?.mode || 'rules'
+  uploadVersionLabel.value = ''
+  uploadVersionNote.value = ''
+  uploadVersionDialogVisible.value = true
+}
+
+function handleVersionFilePick(uploadFile: UploadFile): void {
+  if (uploadFile.raw) {
+    uploadVersionFile.value = uploadFile.raw
+    uploadVersionFileName.value = uploadFile.name
+  }
+}
+
+async function submitUploadNewVersion(): Promise<void> {
+  if (!currentProject.value) return
+  if (!uploadVersionFile.value) {
+    ElMessage.warning('请先选择要上传的新修订版合同文件')
+    return
+  }
+  const fd = new FormData()
+  fd.append('file', uploadVersionFile.value, uploadVersionFileName.value || uploadVersionFile.value.name)
+  fd.append('mode', uploadVersionMode.value)
+  if (uploadVersionLabel.value.trim()) {
+    fd.append('version_label', uploadVersionLabel.value.trim())
+  }
+  if (uploadVersionNote.value.trim()) {
+    fd.append('version_note', uploadVersionNote.value.trim())
+  }
+  uploadingVersion.value = true
+  try {
+    const created = await projectsApi.uploadVersion(currentProject.value.id, fd)
+    notificationStore.registerTrackedTask({ taskId: created.id, title: created.title })
+    uploadVersionDialogVisible.value = false
+    ElMessage.success(`已上传新版本「${created.version_label || `V${created.version_no}`}」并入队审查`)
+    await router.push(`/tasks/${created.id}`)
+  } catch (err: unknown) {
+    const detail =
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+      (err instanceof Error ? err.message : '上传新修订版本失败')
+    ElMessage.error(detail)
+  } finally {
+    uploadingVersion.value = false
+  }
+}
+
+function handleJumpProjectDiff(): void {
+  if (!currentProject.value || !task.value || !compareOtherTaskId.value) return
+  const curVer = currentProject.value.versions.find((v) => v.id === task.value?.id)
+  const otherVer = currentProject.value.versions.find((v) => v.id === compareOtherTaskId.value)
+  let baseId = task.value.id
+  let targetId = compareOtherTaskId.value
+  if (curVer && otherVer && otherVer.version_no < curVer.version_no) {
+    baseId = otherVer.id
+    targetId = curVer.id
+  }
+  router.push({
+    path: '/diff',
+    query: {
+      base_task_id: String(baseId),
+      target_task_id: String(targetId),
+    },
+  })
+}
 
 // T55 风险卡片 AI 一键重写示范条款状态
 const rewriteDialogVisible = ref<boolean>(false)
@@ -313,6 +486,7 @@ async function loadTaskDetail(showSkeleton = true): Promise<void> {
     } else {
       findings.value = res.findings || []
     }
+    await loadCurrentProject(res.task.project_id)
   } catch (err: unknown) {
     const axiosErr = err as {
       response?: { status?: number; data?: { detail?: string } }
@@ -728,6 +902,12 @@ onMounted(() => {
             <span class="mode-pill" :class="task.mode">
               {{ task.mode === 'llm' ? '规则 + AI 语义双引擎' : '纯确定性规则引擎' }}
             </span>
+            <span v-if="task.version_label" class="ver-pill">
+              {{ task.version_label }}
+            </span>
+            <span v-if="isCurrentTaskFinal" class="final-pill">
+              ★ 最终生效版
+            </span>
             <span v-if="task.contract_type" class="type-pill">
               {{ task.contract_type }}
             </span>
@@ -838,6 +1018,121 @@ onMounted(() => {
           >
             针对本合同追问法务
           </el-button>
+        </div>
+      </div>
+
+      <!-- T80 合同主任务多版本胶囊切换条与闭环操作 -->
+      <div v-if="currentProject" class="cra-card project-version-bar">
+        <div class="pvb-top">
+          <div class="pvb-meta">
+            <span class="pvb-title">合同主任务：{{ currentProject.title }}</span>
+            <el-tag
+              :type="getProjectBizStatusMeta(currentProject.biz_status).type"
+              size="small"
+              effect="light"
+            >
+              {{ getProjectBizStatusMeta(currentProject.biz_status).label }}
+            </el-tag>
+            <span v-if="currentProject.customer_name" class="pvb-chip">
+              客户：{{ currentProject.customer_name }}
+            </span>
+            <span v-if="currentProject.sales_owner" class="pvb-chip">
+              销售：{{ currentProject.sales_owner }}
+            </span>
+            <span v-if="currentProject.signer_name" class="pvb-chip">
+              签署：{{ currentProject.signer_name }}
+            </span>
+          </div>
+
+          <div class="pvb-ops">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              @click="openUploadVersionDialog"
+            >
+              ＋ 上传新修订版
+            </el-button>
+            <el-button
+              v-if="task.status === 'done'"
+              size="small"
+              :type="isCurrentTaskFinal ? 'warning' : 'success'"
+              :plain="!isCurrentTaskFinal"
+              :loading="updatingFinalVersion"
+              @click="handleToggleFinalVersion"
+            >
+              {{ isCurrentTaskFinal ? '★ 取消最终版标记' : '★ 设为最终生效版' }}
+            </el-button>
+            <el-button
+              v-if="currentProject.biz_status !== 'completed'"
+              size="small"
+              type="success"
+              plain
+              :loading="updatingBizStatus"
+              @click="handleSwitchProjectBizStatus('completed')"
+            >
+              标记审核完成
+            </el-button>
+            <el-button
+              v-else
+              size="small"
+              plain
+              :loading="updatingBizStatus"
+              @click="handleSwitchProjectBizStatus('in_review')"
+            >
+              重新开启审核
+            </el-button>
+          </div>
+        </div>
+
+        <div class="pvb-versions-row">
+          <span class="pvb-row-lbl">版本迭代（共 {{ currentProject.version_count }} 版）：</span>
+          <div class="pvb-pills">
+            <button
+              v-for="ver in currentProject.versions"
+              :key="ver.id"
+              type="button"
+              class="ver-capsule"
+              :class="{
+                active: ver.id === task.id,
+                final: ver.is_final,
+              }"
+              :title="`${ver.file_name}${ver.version_note ? ' · ' + ver.version_note : ''}`"
+              @click="ver.id !== task.id && router.replace(`/tasks/${ver.id}`)"
+            >
+              <span class="vc-dot" :class="ver.status"></span>
+              <span class="vc-lbl">{{ ver.version_label || `V${ver.version_no}` }}</span>
+              <span v-if="ver.is_final" class="vc-star">★最终版</span>
+              <span v-if="ver.status === 'done'" class="vc-risk">
+                {{ ver.high_count }}高/{{ ver.medium_count }}中
+              </span>
+            </button>
+          </div>
+
+          <div v-if="siblingVersions.length > 0" class="pvb-diff-box">
+            <el-select
+              v-model="compareOtherTaskId"
+              size="small"
+              placeholder="选择另一版对比"
+              style="width: 170px"
+            >
+              <el-option
+                v-for="sv in siblingVersions"
+                :key="sv.id"
+                :value="sv.id"
+                :label="`${sv.version_label || `V${sv.version_no}`}${sv.is_final ? ' ★最终版' : ''} (#${sv.id})`"
+              />
+            </el-select>
+            <el-button
+              size="small"
+              type="warning"
+              plain
+              :disabled="!compareOtherTaskId"
+              @click="handleJumpProjectDiff"
+            >
+              双版本直连比对
+            </el-button>
+          </div>
         </div>
       </div>
 
@@ -958,6 +1253,71 @@ onMounted(() => {
             @click="handleCopyRewrittenClause"
           >
             {{ rewritingLoading ? '生成中，约 10~20 秒' : '一键复制修订条文' }}
+          </el-button>
+        </template>
+      </el-dialog>
+
+      <!-- T80 上传新修订版本弹窗 -->
+      <el-dialog
+        v-model="uploadVersionDialogVisible"
+        title="上传新修订版本"
+        width="520px"
+        destroy-on-close
+      >
+        <div class="ver-upload-form">
+          <div class="vuf-proj-tip">
+            所属合同主任务：<b>{{ currentProject?.title }}</b>
+            （新版本将自动递增为 <code>V{{ (currentProject?.version_count || 0) + 1 }}</code> 并继承当前立场与场景）
+          </div>
+          <el-upload
+            drag
+            :auto-upload="false"
+            :limit="1"
+            accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg"
+            :on-change="handleVersionFilePick"
+          >
+            <div style="padding: 10px 0">
+              <div v-if="uploadVersionFileName" style="font-weight: 700; color: var(--navy)">
+                已选文件：{{ uploadVersionFileName }}
+              </div>
+              <div v-else style="color: var(--txt-sec); font-size: 13px">
+                拖拽新修订版合同到此，或 <em>点击选择单份文件</em>
+              </div>
+            </div>
+          </el-upload>
+
+          <div class="vuf-row">
+            <span class="vuf-lbl">审查模式：</span>
+            <el-radio-group v-model="uploadVersionMode" size="small">
+              <el-radio-button value="rules">纯规则秒审</el-radio-button>
+              <el-radio-button value="llm">规则 + AI 深度语义</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div class="vuf-row">
+            <span class="vuf-lbl">版本标签：</span>
+            <el-input
+              v-model="uploadVersionLabel"
+              size="small"
+              clearable
+              placeholder="可选：如 V2 · 客户回传（留空自动编号）"
+            />
+          </div>
+
+          <div class="vuf-row">
+            <span class="vuf-lbl">修订备注：</span>
+            <el-input
+              v-model="uploadVersionNote"
+              size="small"
+              clearable
+              placeholder="可选：记录本轮主要改动点（如违约金调整/管辖让步）"
+            />
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="uploadVersionDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="uploadingVersion" @click="submitUploadNewVersion">
+            提交新版本并开始审查
           </el-button>
         </template>
       </el-dialog>
@@ -1539,5 +1899,201 @@ onMounted(() => {
 .shb-ops {
   display: flex;
   gap: 6px;
+}
+
+/* T80 主任务版本胶囊条与弹窗样式 */
+.ver-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.final-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #b45309;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.project-version-bar {
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f8fafc;
+  border: 1px solid #dbeafe;
+}
+
+.pvb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pvb-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pvb-title {
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--navy);
+}
+
+.pvb-chip {
+  font-size: 11.5px;
+  color: var(--txt-sec);
+  background: #ffffff;
+  border: 1px solid var(--line);
+  padding: 1px 8px;
+  border-radius: 4px;
+}
+
+.pvb-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pvb-versions-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.pvb-row-lbl {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  white-space: nowrap;
+}
+
+.pvb-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.ver-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: var(--navy);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ver-capsule:hover {
+  border-color: var(--blue);
+  background: #eff6ff;
+}
+
+.ver-capsule.active {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.ver-capsule.final:not(.active) {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.vc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.vc-dot.done {
+  background: #22c55e;
+}
+
+.vc-dot.running,
+.vc-dot.pending {
+  background: #3b82f6;
+}
+
+.vc-dot.failed {
+  background: #ef4444;
+}
+
+.vc-star {
+  font-size: 11px;
+  font-weight: 800;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0 5px;
+  border-radius: 4px;
+}
+
+.vc-risk {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.pvb-diff-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ver-upload-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vuf-proj-tip {
+  font-size: 12.5px;
+  color: var(--txt-sec);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+
+.vuf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vuf-lbl {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--txt-sec);
+  white-space: nowrap;
+  min-width: 68px;
 }
 </style>
