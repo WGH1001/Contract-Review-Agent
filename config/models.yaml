@@ -1,5 +1,5 @@
 # 模型网关配置 —— 换部署形态只改这个文件，业务代码零改动
-default_env: demo
+default_env: prod
 
 envs:
   # 演示环境：智谱开放平台（OpenAI 兼容协议）
@@ -25,8 +25,8 @@ envs:
     base_url: http://10.0.2.81:3000/v1
     api_key_env: PRIVATE_API_KEY
     models:
-      flagship: GLM-5.3-Flash
-      flash: GLM-5.3-Flash
+      flagship: DeepSeek-V4.1-Flash-1017
+      flash: DeepSeek-V4.1-Flash-1017
     chat_options:
       reasoning_effort: low
     pricing:                           # 计价单位：网关积分 D（非人民币）——输入 0.8 D / 输出 2.8 D 每百万
