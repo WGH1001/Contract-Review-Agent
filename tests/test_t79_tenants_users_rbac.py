@@ -244,6 +244,30 @@ def test_02_user_crud_guards_and_token_version_revocation(t79_env):
     assert client.patch(f"/api/auth/users/{admin_id}", json={"is_active": False}, headers=headers).status_code == 409
     assert client.patch(f"/api/auth/users/{admin_id}", json={"role": "dept_admin"}, headers=headers).status_code == 409
 
+    # 护栏 1 联动部门启停：已停用部门内的 admin 不计入可登录活跃管理员
+    a2_id = r_a2.json()["id"]
+    a2_headers = {"Authorization": f"Bearer {_login(client, 'admin_2', 'Admin2Pass#123')['token']}"}
+    r_abiz = client.post(
+        "/api/auth/users",
+        json={
+            "username": "admin_biz_inactive",
+            "display_name": "停用部门超管",
+            "password": "AdminBiz#123",
+            "role": "admin",
+            "tenant_id": biz_id,
+        },
+        headers=headers,
+    )
+    assert r_abiz.status_code == 200
+    assert client.patch(f"/api/auth/tenants/{biz_id}", json={"is_active": False}, headers=headers).status_code == 200
+    # 先由 admin_2 停用原 admin，使启用部门内仅剩 admin_2 一名活跃超管
+    assert client.patch(f"/api/auth/users/{admin_id}", json={"is_active": False}, headers=a2_headers).status_code == 200
+    # 停用部门的 admin_biz_inactive 可正常停用，但禁用启用部门最后一名 admin_2 必须触发最后超管护栏
+    assert client.patch(f"/api/auth/users/{r_abiz.json()['id']}", json={"is_active": False}, headers=a2_headers).status_code == 200
+    r_last_guard = client.patch(f"/api/auth/users/{a2_id}", json={"is_active": False}, headers=a2_headers)
+    assert r_last_guard.status_code == 409
+    assert "最后一名管理员" in r_last_guard.json()["detail"]
+
 
 def test_03_three_role_rules_rbac_and_violation_audit(t79_env):
     """③ 三角色访问 /api/rules 权限矩阵 + 跨部门 403 早于 404 + 越权审计落库不回滚。"""

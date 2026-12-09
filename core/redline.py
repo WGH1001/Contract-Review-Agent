@@ -44,12 +44,25 @@ import lxml.etree as ET
 from core.quote_verifier import normalize_zh
 from core.parser import OCR_MIN_CHARS, get_pdf_ocr_data
 
-# severity → PDF 高亮颜色（RGB 0~1 浮点，Word 侧颜色仅用于说明文字不设底色）
+# severity → PDF 高亮颜色（RGB 0~1 浮点）与 Word 字符级柔和底纹填充色
 _SEVERITY_COLORS = {
     'high': (1.0, 0.0, 0.0),
     'medium': (1.0, 0.5, 0.0),
     'low': (1.0, 1.0, 0.0),
 }
+
+# T77：Word 字符级底纹颜色与等级优先级映射（high > medium > low，数值越小优先级越高）
+_SEVERITY_SHADING_FILL = {
+    'high': 'FCE4E4',
+    'medium': 'FFF0DB',
+    'low': 'FFFBE0',
+}
+SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
+SHADING_FILL_RANK = {'FCE4E4': 0, 'FFF0DB': 1, 'FFFBE0': 2}
+_RPR_AFTER_SHD_TAGS = frozenset({
+    'fitText', 'vertAlign', 'rtl', 'cs', 'em',
+    'lang', 'eastAsianLayout', 'specVanish', 'oMath', 'rPrChange',
+})
 
 _SEVERITY_ZH = {
     'high': '高',
@@ -165,8 +178,63 @@ def _iter_all_paragraphs(doc) -> list:
     return paras
 
 
+def _apply_run_shading(r_el, severity: str) -> bool:
+    """T77：为命中条款的 <w:r> 注入柔和字符级底纹（<w:shd>）。
+
+    规则：
+    - high='FCE4E4' / medium='FFF0DB' / low='FFFBE0'；
+    - 重叠命中时仅允许由低危向高危升级，绝不降级；
+    - 原合同自带非我方三色的自定义底纹（或非 clear/nil 图案底纹）予以保留不覆盖；
+    - 严格遵守 OOXML CT_RPr 子元素顺序，将 <w:shd> 插在后置元素集合之前。
+    """
+    sev_key = (severity or '').strip().lower()
+    if not sev_key:
+        return False
+    if sev_key not in _SEVERITY_SHADING_FILL:
+        sev_key = 'low'
+    target_fill = _SEVERITY_SHADING_FILL[sev_key]
+    target_rank = SEVERITY_RANK[sev_key]
+
+    rPr = r_el.find(qn('w:rPr'))
+    if rPr is None:
+        rPr = OxmlElement('w:rPr')
+        r_el.insert(0, rPr)
+
+    existing_shd = rPr.find(qn('w:shd'))
+    if existing_shd is not None:
+        cur_fill = (existing_shd.get(qn('w:fill')) or '').strip().upper()
+        cur_val = (existing_shd.get(qn('w:val')) or '').strip().lower()
+        if cur_fill in SHADING_FILL_RANK:
+            if target_rank >= SHADING_FILL_RANK[cur_fill]:
+                return False
+        elif not (cur_fill in ('', 'AUTO', 'FFFFFF') and cur_val in ('', 'clear', 'nil')):
+            # 保留原合同自带非三色自定义底纹（如重点灰底 D9D9D9 或图案底纹）
+            return False
+        existing_shd.set(qn('w:val'), 'clear')
+        existing_shd.set(qn('w:color'), 'auto')
+        existing_shd.set(qn('w:fill'), target_fill)
+        return True
+
+    shd_el = OxmlElement('w:shd')
+    shd_el.set(qn('w:val'), 'clear')
+    shd_el.set(qn('w:color'), 'auto')
+    shd_el.set(qn('w:fill'), target_fill)
+
+    insert_idx = None
+    for idx, child in enumerate(list(rPr)):
+        if ET.QName(child.tag).localname in _RPR_AFTER_SHD_TAGS:
+            insert_idx = idx
+            break
+    if insert_idx is not None:
+        rPr.insert(insert_idx, shd_el)
+    else:
+        rPr.append(shd_el)
+    return True
+
+
 def _try_attach_quote_in_paragraph(p, norm_quote: str, comment_id: int,
-                                   allow_longest_submatch: bool = False) -> bool:
+                                   allow_longest_submatch: bool = False,
+                                   severity: str = '') -> bool:
     """在单个段落 p 中按 normalize_zh 映射定位 norm_quote，支持单 Run 与跨 Run 切分包裹。"""
     if not norm_quote:
         return False
@@ -239,6 +307,11 @@ def _try_attach_quote_in_paragraph(p, norm_quote: str, comment_id: int,
     start_r_el.addprevious(start_el)
     end_r_el.addnext(end_el)
     end_el.addnext(ref_run)
+
+    # 4. T77：仅对命中的 text_runs 切片注入字符级底纹（跳过批注引用标记与未命中前后文）
+    if severity:
+        for matched_r_el in text_runs[start_run_idx:end_run_idx + 1]:
+            _apply_run_shading(matched_r_el, severity)
     return True
 
 
@@ -364,19 +437,24 @@ def inject_word_comments(src_docx_path: str, findings: list,
             continue
 
         norm_q = normalize_zh(finding.quote)
+        sev = (getattr(finding, 'severity', None) or 'low').strip().lower()
         attached = False
 
         # 第一遍：全段落精确归一化子串匹配
         if norm_q:
             for p in all_paragraphs:
-                if _try_attach_quote_in_paragraph(p, norm_q, comment_id, allow_longest_submatch=False):
+                if _try_attach_quote_in_paragraph(
+                    p, norm_q, comment_id, allow_longest_submatch=False, severity=sev
+                ):
                     attached = True
                     break
 
         # 第二遍：若 quote 跨行或含局部省略，尝试最长连续公共子块匹配
         if not attached and norm_q:
             for p in all_paragraphs:
-                if _try_attach_quote_in_paragraph(p, norm_q, comment_id, allow_longest_submatch=True):
+                if _try_attach_quote_in_paragraph(
+                    p, norm_q, comment_id, allow_longest_submatch=True, severity=sev
+                ):
                     attached = True
                     break
 

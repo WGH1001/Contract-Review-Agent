@@ -843,13 +843,20 @@ def create_auth_router(session_factory) -> APIRouter:
                     raise HTTPException(status_code=409, detail='目标所属部门已停用，无法调入账号')
                 new_tenant_id = target_tenant.id
 
-            # 护栏 1：系统至少保留 1 名活跃超级管理员
-            was_active_admin = old_role == 'admin' and old_active
+            # 护栏 1：系统至少保留 1 名活跃超级管理员（且所属部门须处于启用状态）
+            old_tenant = session.query(Tenant).filter_by(id=old_tenant_id).first()
+            old_tenant_active = bool(getattr(old_tenant, 'is_active', True)) if old_tenant is not None else False
+            was_active_admin = old_role == 'admin' and old_active and old_tenant_active
             will_lose_active_admin = (not new_active) or (new_role != 'admin')
             if was_active_admin and will_lose_active_admin:
                 active_admin_count = (
                     session.query(User)
-                    .filter(User.role == 'admin', User.is_active.is_(True))
+                    .join(Tenant, User.tenant_id == Tenant.id)
+                    .filter(
+                        User.role == 'admin',
+                        User.is_active.is_(True),
+                        Tenant.is_active.is_(True),
+                    )
                     .count()
                 )
                 if active_admin_count <= 1:

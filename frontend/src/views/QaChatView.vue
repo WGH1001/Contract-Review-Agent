@@ -120,9 +120,11 @@ async function openSession(meta: QaSessionMeta): Promise<void> {
     activeSessionIds.value = { ...activeSessionIds.value, [meta.task_id]: meta.id }
     // T66：打开哪个会话就记住哪个，刷新后回到这里
     qaChat.rememberLastSession(meta.task_id, meta.id)
-    // 跨合同自动切换（fetchDoneTasks 自带「不在当前范围→切全部范围」逻辑）
+    // 跨合同自动切换（仅 admin 允许自动扩至全部部门，非 admin 锁定本部门）
     if (meta.task_id !== selectedTaskId.value || !doneTasks.value.some((t) => t.id === meta.task_id)) {
-      scopeMode.value = 'all'
+      if (authStore.isAdmin) {
+        scopeMode.value = 'all'
+      }
       await fetchDoneTasks(meta.task_id)
     }
     const found = doneTasks.value.find((t) => t.id === meta.task_id)

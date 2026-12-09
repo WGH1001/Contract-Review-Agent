@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T79 · Provision business department and 2 trial accounts idempotently (pure ASCII).
+"""T79 - Provision business department and 2 trial accounts idempotently (pure ASCII).
 
 Usage:
     .venv\\Scripts\\python scripts/provision_trial_accounts.py

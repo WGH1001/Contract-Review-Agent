@@ -534,3 +534,259 @@ def test_t46_pdf_route_b_ocr_fuzzy_bbox_fallback(tmp_path):
     assert len(rects) == 1
     assert rects[0].width > 0 and rects[0].height > 0
     doc.close()
+
+
+# ---------------------------------------------------------------- T77 Word 字符级底纹专项测试用例
+def _get_run_shading_fill(r_el) -> str | None:
+    rPr = r_el.find(qn("w:rPr"))
+    if rPr is None:
+        return None
+    shd = rPr.find(qn("w:shd"))
+    if shd is None:
+        return None
+    return shd.get(qn("w:fill"))
+
+
+def test_t77_word_severity_shading_colors_and_preserve_rpr(tmp_path):
+    """T77-① 高/中/低危字符级底纹颜色映射（FCE4E4/FFF0DB/FFFBE0）且保留原 rPr 格式、不染前后文。"""
+    from docx.oxml import OxmlElement
+
+    src_path = str(tmp_path / "t77_colors.docx")
+    doc = docx.Document()
+    doc.add_paragraph("采购框架合同")
+    p_high = doc.add_paragraph("第一条：违约方须支付合同总额50%的违约金，请核实。")
+    p_med = doc.add_paragraph()
+    r_m1 = p_med.add_run("第二条：")
+    r_m1.bold = True
+    r_m2 = p_med.add_run("提交甲方所在地")
+    r_m2.italic = True
+    r_m3 = p_med.add_run("人民法院诉讼。")
+    r_m3.underline = True
+    p_low = doc.add_paragraph("第三条：本合同有效期为十年整。")
+    doc.save(src_path)
+
+    findings = [
+        _make_finding(rule_id="r_h", severity="high", clause_no="第一条", quote="支付合同总额50%的违约金"),
+        _make_finding(rule_id="r_m", severity="medium", clause_no="第二条", quote="提交甲方所在地人民法院"),
+        _make_finding(rule_id="r_l", severity="low", clause_no="第三条", quote="有效期为十年"),
+    ]
+    out_bytes = inject_word_comments(src_path, findings)
+    reopened = docx.Document(io.BytesIO(out_bytes))
+
+    # 校验高危段仅命中区间着 FCE4E4，前后文无底纹
+    p1_runs = [r._r for r in reopened.paragraphs[1].runs if "".join(t.text or "" for t in r._r.findall(qn("w:t")))]
+    assert [( "".join(t.text or "" for t in r.findall(qn("w:t"))), _get_run_shading_fill(r)) for r in p1_runs] == [
+        ("第一条：违约方须", None),
+        ("支付合同总额50%的违约金", "FCE4E4"),
+        ("，请核实。", None),
+    ]
+
+    # 校验中危跨 Run 着 FFF0DB，且保留斜体/下划线，未命中的加粗前缀与句号无底纹
+    p2_runs = [r._r for r in reopened.paragraphs[2].runs if "".join(t.text or "" for t in r._r.findall(qn("w:t")))]
+    p2_map = [("".join(t.text or "" for t in r.findall(qn("w:t"))), _get_run_shading_fill(r), r) for r in p2_runs]
+    assert [(txt, fill) for txt, fill, _ in p2_map] == [
+        ("第二条：", None),
+        ("提交甲方所在地", "FFF0DB"),
+        ("人民法院", "FFF0DB"),
+        ("诉讼。", None),
+    ]
+    assert p2_map[1][2].find(qn("w:rPr")).find(qn("w:i")) is not None
+    assert p2_map[2][2].find(qn("w:rPr")).find(qn("w:u")) is not None
+
+    # 校验低危着 FFFBE0
+    p3_runs = [r._r for r in reopened.paragraphs[3].runs if "".join(t.text or "" for t in r._r.findall(qn("w:t")))]
+    assert [(_get_run_shading_fill(r), "".join(t.text or "" for t in r.findall(qn("w:t")))) for r in p3_runs] == [
+        (None, "第三条：本合同"),
+        ("FFFBE0", "有效期为十年"),
+        (None, "整。"),
+    ]
+
+    # 校验 CommentReference 引用节点未被注入 w:shd
+    doc_root = ET.fromstring(zipfile.ZipFile(io.BytesIO(out_bytes)).read("word/document.xml"))
+    for ref in doc_root.findall(f".//{{{_W_NS}}}commentReference"):
+        parent_r = ref.getparent()
+        assert _get_run_shading_fill(parent_r) is None
+    assert OxmlElement is not None
+
+
+def test_t77_word_overlapping_severity_priority_both_orders(tmp_path):
+    """T77-② 重叠命中优先级：无论低→高还是高→低顺序，重叠区间均保留高危 FCE4E4，非重叠区间保留各自等级色。"""
+    src_a = str(tmp_path / "overlap_low_then_high.docx")
+    src_b = str(tmp_path / "overlap_high_then_low.docx")
+    for p_file in (src_a, src_b):
+        d = docx.Document()
+        d.add_paragraph("主合同")
+        d.add_paragraph("甲方有权单方解除合同并要求支付百分之五十违约金。")
+        d.save(p_file)
+
+    f_low = _make_finding(rule_id="r_low", severity="low", clause_no="第一条", quote="单方解除合同并要求支付")
+    f_high = _make_finding(rule_id="r_high", severity="high", clause_no="第一条", quote="要求支付百分之五十违约金")
+
+    # 顺序 A：先低危后高危
+    out_a = inject_word_comments(src_a, [f_low, f_high])
+    doc_a = docx.Document(io.BytesIO(out_a))
+    runs_a = [
+        ("".join(t.text or "" for t in r._r.findall(qn("w:t"))), _get_run_shading_fill(r._r))
+        for r in doc_a.paragraphs[1].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t")))
+    ]
+    assert runs_a == [
+        ("甲方有权", None),
+        ("单方解除合同并", "FFFBE0"),
+        ("要求支付", "FCE4E4"),
+        ("百分之五十违约金", "FCE4E4"),
+        ("。", None),
+    ]
+
+    # 顺序 B：先高危后低危（高危绝不被低危降级覆盖）
+    out_b = inject_word_comments(src_b, [f_high, f_low])
+    doc_b = docx.Document(io.BytesIO(out_b))
+    runs_b = [
+        ("".join(t.text or "" for t in r._r.findall(qn("w:t"))), _get_run_shading_fill(r._r))
+        for r in doc_b.paragraphs[1].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t")))
+    ]
+    assert runs_b == [
+        ("甲方有权", None),
+        ("单方解除合同并", "FFFBE0"),
+        ("要求支付", "FCE4E4"),
+        ("百分之五十违约金", "FCE4E4"),
+        ("。", None),
+    ]
+
+
+def test_t77_word_rpr_schema_order_and_preserve_custom_shading(tmp_path):
+    """T77-③ OOXML <w:rPr> 子元素顺序合法（插在 w:lang/eastAsianLayout/rPrChange 前），且保留非三色自定义底纹。"""
+    from docx.oxml import OxmlElement
+
+    src_path = str(tmp_path / "rpr_schema_custom.docx")
+    doc = docx.Document()
+    doc.add_paragraph("合同标题")
+
+    # 段落 1：含 w:b、w:lang、w:eastAsianLayout、w:rPrChange，无现有底纹
+    p1 = doc.add_paragraph()
+    r1 = p1.add_run("付款周期为验收后一百八十天。")
+    r1.bold = True
+    rPr1 = r1._r.get_or_add_rPr()
+    for tag in ("w:lang", "w:eastAsianLayout", "w:rPrChange"):
+        el = OxmlElement(tag)
+        if tag == "w:lang":
+            el.set(qn("w:val"), "zh-CN")
+        elif tag == "w:rPrChange":
+            el.set(qn("w:id"), "99")
+            el.set(qn("w:author"), "tester")
+        rPr1.append(el)
+
+    # 段落 2：自带灰色自定义底纹 D9D9D9 与原有 highlight，不应被风险底纹覆盖
+    p2 = doc.add_paragraph()
+    r2 = p2.add_run("核心违约责任条款须支付总额50%违约金。")
+    rPr2 = r2._r.get_or_add_rPr()
+    hl = OxmlElement("w:highlight")
+    hl.set(qn("w:val"), "cyan")
+    rPr2.append(hl)
+    shd2 = OxmlElement("w:shd")
+    shd2.set(qn("w:val"), "clear")
+    shd2.set(qn("w:color"), "auto")
+    shd2.set(qn("w:fill"), "D9D9D9")
+    rPr2.append(shd2)
+
+    # 段落 3：w:fill="auto" 的空底纹，应写入我方风险色
+    p3 = doc.add_paragraph()
+    r3 = p3.add_run("逾期每日按万分之十计息。")
+    rPr3 = r3._r.get_or_add_rPr()
+    shd3 = OxmlElement("w:shd")
+    shd3.set(qn("w:val"), "clear")
+    shd3.set(qn("w:color"), "auto")
+    shd3.set(qn("w:fill"), "auto")
+    rPr3.append(shd3)
+
+    doc.save(src_path)
+
+    findings = [
+        _make_finding(rule_id="r1", severity="medium", quote="验收后一百八十天"),
+        _make_finding(rule_id="r2", severity="high", quote="支付总额50%违约金"),
+        _make_finding(rule_id="r3", severity="high", quote="逾期每日按万分之十计息"),
+    ]
+    out_bytes = inject_word_comments(src_path, findings)
+    reopened = docx.Document(io.BytesIO(out_bytes))
+
+    # 校验 p1 中 w:shd 排在 w:b 之后且严格在 w:lang / w:eastAsianLayout / w:rPrChange 之前
+    target_r1 = next(
+        r._r for r in reopened.paragraphs[1].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t"))) == "验收后一百八十天"
+    )
+    child_tags = [ET.QName(c.tag).localname for c in target_r1.find(qn("w:rPr"))]
+    assert "shd" in child_tags
+    assert child_tags.index("b") < child_tags.index("shd")
+    assert child_tags.index("shd") < child_tags.index("lang")
+    assert child_tags.index("shd") < child_tags.index("eastAsianLayout")
+    assert child_tags.index("shd") < child_tags.index("rPrChange")
+
+    # 校验 p2 原非三色自定义底纹 D9D9D9 与 cyan highlight 均原样保留
+    target_r2 = next(
+        r._r for r in reopened.paragraphs[2].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t"))) == "支付总额50%违约金"
+    )
+    assert _get_run_shading_fill(target_r2) == "D9D9D9"
+    assert target_r2.find(qn("w:rPr")).find(qn("w:highlight")).get(qn("w:val")) == "cyan"
+
+    # 校验 p3 原 auto 空底纹被覆盖写入 FCE4E4
+    target_r3 = next(
+        r._r for r in reopened.paragraphs[3].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t"))) == "逾期每日按万分之十计息"
+    )
+    assert _get_run_shading_fill(target_r3) == "FCE4E4"
+
+
+def test_t77_word_table_cell_shading_and_global_fallback_clean(tmp_path):
+    """T77-④ 表格单元格内命中着字符级底纹且不污染 w:tcPr；全篇缺失/未命中挂首段不染花标题。"""
+    from docx.oxml import OxmlElement
+
+    src_path = str(tmp_path / "table_and_global.docx")
+    doc = docx.Document()
+    doc.add_paragraph("设备供货框架协议")
+    tbl = doc.add_table(rows=2, cols=2)
+    # 表头单元格设置深蓝底色
+    hdr_tcPr = tbl.cell(0, 0)._tc.get_or_add_tcPr()
+    hdr_shd = OxmlElement("w:shd")
+    hdr_shd.set(qn("w:val"), "clear")
+    hdr_shd.set(qn("w:color"), "auto")
+    hdr_shd.set(qn("w:fill"), "1F4E79")
+    hdr_tcPr.append(hdr_shd)
+    tbl.cell(0, 0).text = "条款项目"
+    tbl.cell(0, 1).text = "约定内容"
+    tbl.cell(1, 0).text = "违约金"
+    tbl.cell(1, 1).text = "若延期交货，供方应支付合同总价30%的违约金。"
+    doc.save(src_path)
+
+    findings = [
+        _make_finding(rule_id="r_tbl", severity="high", clause_no="报价表", quote="支付合同总价30%的违约金"),
+        _make_finding(rule_id="r_global", severity="low", clause_no="全篇", quote="", message="缺失保密条款"),
+        _make_finding(rule_id="r_miss", severity="medium", clause_no="第九条", quote="一段原合同中完全不存在的条文"),
+    ]
+    out_bytes = inject_word_comments(src_path, findings)
+    reopened = docx.Document(io.BytesIO(out_bytes))
+
+    # 表格表头 tcPr 底色保持 1F4E79，数据格无 tcPr 底色，命中的正文 Run 仅着字符级底纹 FCE4E4
+    out_tbl = reopened.tables[0]
+    assert out_tbl.cell(0, 0)._tc.find(qn("w:tcPr")).find(qn("w:shd")).get(qn("w:fill")) == "1F4E79"
+    body_tcPr = out_tbl.cell(1, 1)._tc.find(qn("w:tcPr"))
+    assert body_tcPr is None or body_tcPr.find(qn("w:shd")) is None
+
+    cell_runs = [
+        ("".join(t.text or "" for t in r._r.findall(qn("w:t"))), _get_run_shading_fill(r._r))
+        for r in out_tbl.cell(1, 1).paragraphs[0].runs
+        if "".join(t.text or "" for t in r._r.findall(qn("w:t")))
+    ]
+    assert cell_runs == [
+        ("若延期交货，供方应", None),
+        ("支付合同总价30%的违约金", "FCE4E4"),
+        ("。", None),
+    ]
+
+    # 首段（合同标题）挂载了 2 条全篇/未命中批注，但没有任何 Run 被加底纹
+    p0 = reopened.paragraphs[0]
+    p0_xml = ET.tostring(p0._p, encoding="unicode")
+    assert p0_xml.count("commentRangeStart") == 2
+    for r in p0.runs:
+        assert _get_run_shading_fill(r._r) is None

@@ -1,6 +1,6 @@
-# T77 · Word 批注关键段落底纹高亮与修订视图兼容卡
+# T77 · Word 批注关键段落底纹高亮与修订视图兼容卡（修订版）
 
-> 状态：**待开发（迭代一 · 第 1 周快赢项）** ｜ 优先级：**P1** ｜ 前置基线：`v2.0.37`（394 pytest 全绿）
+> 状态：**已编码并过自动化测试（迭代一 · 第 1 周快赢项，待 Word / WPS 实机复验后定版）** ｜ 优先级：**P1** ｜ 前置基线：`v2.0.38`（393 pytest 核心回归基线）
 > 需求来源：产品演示会录音 `output/合同意见.m4a`（07:05~09:05）& 纪要二-1、二-4
 
 ---
@@ -8,77 +8,87 @@
 ## 1. 背景与业务痛点
 
 1. **当前实现与缺口**：
-   - `core/redline.py` 的 `inject_word_comments` 已实现在用户原版 `.docx` 合同上注入原生 OOXML 右侧批注气泡（`w:commentRangeStart` / `w:commentRangeEnd` / `w:commentReference`），并展示 `🔴/🟠/🟡 等级｜▸风险 / ▸建议 / ▸依据`（纪要二-4 能力已具备）。
-   - 但 `core/redline.py` 当前明确“Word 侧不设底色”（仅 PDF 侧设置了高亮矩形），未给命中的 Word 正文加底纹或高亮。
+   - `core/redline.py` 的 `inject_word_comments` 已实现在原版 `.docx` 合同上注入原生 OOXML 右侧批注气泡（`w:commentRangeStart` / `w:commentRangeEnd` / `w:commentReference`），并展示三段式内容（`🔴/🟠/🟡 等级｜▸风险 / ▸建议 / ▸依据`）。
+   - 但目前仅 PDF 侧设置了高亮矩形，Word 侧尚未给命中的风险文本加字符级底纹。
 2. **客户真实痛点**：
    - 客户在演示中点开 Word 批注后专门追问：**“这个能加底纹吗？”**；
-   - 业务/销售/客户各方电脑上 Word 的「标记显示程度」设置不同（如默认的**精简修订 / 简单标记 Simple Markup** vs **全文修订 / 所有标记 All Markup**）：在精简模式下批注气泡常折叠成边栏小图标，没有底纹/高亮很容易漏看风险条款所在位置。
+   - 各方电脑上 Word / WPS 的「标记显示程度」设置不同（如默认的**简单标记 / 精简修订** vs **所有标记 / 全文修订**）：在精简模式下批注气泡常折叠为边栏小图标，正文没有底纹时容易漏看风险条款所在位置。
 
 ---
 
 ## 2. 核心目标与显式不做边界
 
 ### 核心目标
-1. **命中原文增加柔和底纹/高亮**：在 `inject_word_comments` 切分并包裹 `Finding.quote` 对应的 `<w:r>` 节点区间时，同步为命中的关键文本注入可清晰阅读的背景底纹/高亮（按 `high` / `medium` / `low` 区分色彩等级）。
-2. **全视图兼容（精简修订 / 全文修订）**：无论接收方在 Word / WPS 中开启「简单标记（精简修订）」「无标记」还是「所有标记（全文修订）」，关键风险段落的底纹均 100% 稳定显示，不因视图折叠而丢失风险定位。
-3. **跨条款/多命中与原样式安全**：保留原 `<w:rPr>` 字体/字号/加粗/下划线样式，若同一段落被多条风险命中（优先级 `high > medium > low`），高危底纹不被低危覆盖。
-4. **保持既有 Word 风险标注输出零退化**：三段式批注内容（风险提示、修改建议、依据）与全篇缺失首段兜底逻辑不变。
+1. **命中原文增加柔和字符级底纹**：在 `inject_word_comments` 定位并切分包裹 `Finding.quote` 对应的 `<w:r>` 文本区间时，同步为命中的关键文本注入柔和背景底纹，按 `high` / `medium` / `low` 区分色彩等级。
+2. **全视图稳定显示（精简修订 / 全文修订 / 无标记）**：因为 `<w:shd>` 属于正文 Run 样式而非修订气泡，无论接收方在 Word / WPS 中开启何种标记视图，命中条款底纹均保持清晰可见。
+3. **跨 Run / 多风险重叠与原样式安全**：完整保留原 `<w:rPr>` 的字体、字号、加粗、下划线等格式；同一句被多条风险重叠命中时按 `high > medium > low` 优先级升级，低危不覆盖高危。
+4. **单份导出与批量 ZIP 自动同步生效**：`backend/routers/reports.py` 的 `/api/reports/{task_id}/redline` 与 `/api/reports/export-zip` 均调用 `inject_word_comments`，默认开启底纹后两处出口自动同步获得该能力。
 
 ### 明确不做（边界守卫）
-- **暂不默认开启强制原文改写（Track Changes `<w:ins>/<w:del>`）**：若后续商务试用确有“直接产出红线修订改稿（带删除线/插入条文）”诉求，作为独立可选参数/导出按钮在后续版本追加，不在本卡擅自篡改原合同正文文字。
-- **不改 `INTERFACE.md` 锁定签名**：`inject_word_comments(src_docx_path, findings, out_docx_path=None, author='AI法务初审员') -> bytes` 原有位置参数与默认值严禁破坏。
+- **暂不默认改写原合同正文（Track Changes `<w:ins>/<w:del>`）**：若后续商务试用确有“直接生成带删除线/插入条文的修订改稿”诉求，另立独立可选导出项，不在本卡改动原合同文字。
+- **保持 `INTERFACE.md` 锁定签名兼容**：`inject_word_comments(src_docx_path, findings, out_docx_path=None, author='AI法务初审员') -> bytes` 原有位置参数与默认值不得破坏（若无需开关可保持 4 参数原签名不动；如确需追加，仅允许在末尾新增可选关键字参数 `highlight_risks: bool = True` 并同步登记 `INTERFACE.md`）。
 
 ---
 
 ## 3. 技术设计与改动明细
 
-### §3.1 `core/redline.py` 底纹高亮注入设计
-1. **配色策略（兼顾 Word 阅读对比度与等级区分）**：
-   - 优先使用 `<w:rPr>` 下的 `<w:shd w:val="clear" w:color="auto" w:fill="..."/>`（自由度高、淡雅不刺眼、在打印与精简修订下均稳定保留），避免深色 `w:highlight` 遮糊黑色汉字：
-     - `high`（高危）：浅红底纹 `#FCE4E4`（或淡玫瑰红，保证黑字清晰）
-     - `medium`（中危）：浅橙底纹 `#FFF0DB`
-     - `low`（低危）：浅黄底纹 `#FFFBE0`
-   - *备选兼容性*：Word 中 `w:shd` 与 `w:highlight` 共存时 `w:highlight` 优先级更高；若原文档已自带 `w:shd`，记录权重仅升级不降级，或当原句已有强调底纹时叠加处理不报错。
-2. **注入时机（复用现有切分链 `_try_attach_quote_in_paragraph`）**：
-   - 在 `core/redline.py` 的 `_try_attach_quote_in_paragraph`（第 168-243 行）完成首尾 `<w:r>` 切分后，遍历从 `start_r_el` 到 `end_r_el`（含跨 Run 切分后的全部正文 `<w:r>` 节点，跳过 `CommentReference` 空运行节点）：
-     - 为每个目标 `<w:r>` 调用辅助函数 `_apply_run_shading(r_el, severity)`，在其 `<w:rPr>` 中插入/更新 `<w:shd>`；
-     - 为防止低级别风险覆盖同句的高级别底纹，在节点属性或内存集合中按 `SEVERITY_ORDER = {'high': 0, 'medium': 1, 'low': 2}` 比较（先按高→中→低排序注入，或跳过已着色更高危级别的 Run）。
-3. **全局/全篇缺失类风险处理**：
-   - `_is_global_finding` 或未命中片段走 `_attach_to_first_paragraph` 挂载在标题首段时，**不给整篇标题强行铺底纹**（或仅对具体匹配原文的条款加底纹），防止全篇缺失 3 条就把合同标题染花，保持页面整洁。
-4. **Word 兼容性补强**：
-   - 确保切分 Run 克隆 `_clone_run_with_text` 保留原始 `<w:rPr>` 后，新增 `<w:shd>` 遵循 OOXML `<w:rPr>` 子元素标准顺序（若存在 `<w:rFonts>`/`<w:b>`/`<w:sz>`/`<w:color>` 等，`w:shd` 置于合法 schema 顺序末尾或 `w:highlight` 之前，确保 Word / LibreOffice / WPS 零“文档需要修复”弹窗）。
-   - 如需要为商务试用提供按需开关，可在 `inject_word_comments` 末尾增加可选关键字参数 `highlight_risks: bool = True`（默认开启，所有历史不传该参数的调用自动获得底纹高亮；`INTERFACE.md` 同步补记兼容尾参说明），以及预留后端 `/api/reports/{task_id}/redline` 可选查询参数。
+### §3.1 `core/redline.py` 字符级底纹注入设计
+1. **配色与优先级常量**：
+   - 采用 `<w:rPr>` 下的 `<w:shd w:val="clear" w:color="auto" w:fill="..."/>`（淡雅不遮糊黑色汉字，打印与精简修订视图下均稳定显示）：
+     - `high`（高危）：`FCE4E4`（浅玫瑰红）
+     - `medium`（中危）：`FFF0DB`（浅暖橙）
+     - `low`（低危）：`FFFBE0`（浅米黄）
+   - 定义等级优先级映射 `SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}` 与反查表 `SHADING_FILL_RANK = {'FCE4E4': 0, 'FFF0DB': 1, 'FFFBE0': 2}`。
+2. **精准遍历区间（避免误触批注标记节点）**：
+   - 在 `_try_attach_quote_in_paragraph` 完成首尾 `<w:r>` 切分后，**直接遍历已过滤的 `text_runs[start_run_idx : end_run_idx + 1]`**（该列表天然只包含携带 `<w:t>` 的正文 Run，跳过之前插入的 `<w:commentRangeStart>` / `<w:commentRangeEnd>` / `CommentReference` 节点），对每个 Run 调用 `_apply_run_shading(r_el, severity)`。
+   - **重叠命中处理**：若某 Run 已被前序风险着色（如中危 `FFF0DB`），后续高危风险命中其中一部分并触发 `_clone_run_with_text` 切分时，未重叠部分会自然保留原中危底纹，重叠部分经 `_apply_run_shading` 比较 `SHADING_FILL_RANK` 后升级为高危 `FCE4E4`；若后来的风险级别更低或相同，则跳过不降级。
+   - **原文档样式兼容**：若原合同某 Run 已自带非空 `<w:highlight>`，不强制删除原高亮节点；若已有 `<w:shd>` 且 `w:fill` 属于我方三色则按优先级升级，若为 `auto`/`FFFFFF`/空则写入对应风险色，若为原合同自带的其他自定义底纹色（如重点灰底）则保留原底纹不覆盖。
+3. **严格遵守 OOXML `<w:rPr>` Schema 子元素顺序**：
+   - WordprocessingML 的 `CT_RPr` 对子元素顺序敏感，直接 `rPr.append(shd)` 在包含 `w:lang`/`w:eastAsianLayout`/`w:vertAlign`/`w:rtl`/`w:cs` 等属性的真实商业合同中可能触发 Word 弹窗提示“发现无法读取的内容”。
+   - 在 `_apply_run_shading` 中按标准 Schema 位置插入 `<w:shd>`：若 `<w:rPr>` 内已存在 `w:shd` 则就地更新属性；否则查找首个属于后置元素集合 `{w:fitText, w:vertAlign, w:rtl, w:cs, w:em, w:lang, w:eastAsianLayout, w:specVanish, w:oMath, w:rPrChange}` 的子节点并在其之前插入（均不存在时追加至末尾）。
+4. **全篇缺失与未命中兜底不染花标题**：
+   - `_is_global_finding` 或未命中片段走 `_attach_to_first_paragraph` 挂载在文档首段时，**不调用 `_apply_run_shading`**，保持合同标题干净整洁。
 
 ### §3.2 扫描件 PDF Redline 回归确认
-- 确认 `inject_pdf_highlights` 保持原有红/橙/黄高亮矩形 + 弹窗批注零退化；本卡只增强 `.docx` 侧。
+- `inject_pdf_highlights` 保持原有红/橙/黄高亮矩形 + 弹窗批注零退化；本卡只增强 `.docx` 侧。
 
 ---
 
 ## 4. 工程红线与兼容约束
 
 1. **源文件逐字节只读**：`src_docx_path` 绝不就地覆盖，所有操作在内存 `BytesIO` 完成。
-2. **禁止新增第三方库**：仅使用已白名单依赖 `python-docx`、`lxml`、`zipfile`。
-3. **OOXML `<w:rPr>` 规范顺序**：插入 `<w:shd>` 时遵守 WordprocessingML Schema（置于 `w:color` / `w:sz` / `w:szCs` 之后、`w:u` 或末尾规范位，避免 Word 2016+/WPS 报格式修复）。
-4. **表格单元格兼容**：合同中报价表/违约表内的 `<w:tc>` 段落 Run 同样经过 `_try_attach_quote_in_paragraph`，底纹注入需同步兼容表格内段落，且保持不破坏原有单元格底色表头（仅给匹配句子的 `<w:r>` 加字符级 `w:shd`，不改 `<w:tcPr>` 整格填充）。
+2. **零新增第三方依赖**：仅使用白名单内的 `python-docx`、`lxml`、`zipfile`。
+3. **表格单元格兼容**：报价表/违约表内的 `<w:tc>` 段落已由 `_iter_all_paragraphs` 纳入匹配，本卡仅对命中的 `<w:r>` 写入字符级 `<w:shd>`，严禁改动 `<w:tcPr>` 整格底色。
 
 ---
 
 ## 5. 文件白名单
 
 - **修改文件**：
-  - `core/redline.py`（新增字符级底纹辅助函数并在切分包裹区间注入；保持原签名向后兼容）
-  - `INTERFACE.md`（若末尾新增可选默认参数 `highlight_risks: bool = True`，同步登记兼容说明）
-  - `tests/test_redline_t17.py`（或对应 Redline 测试文件：新增字符级底纹 XML 校验、高低危覆盖优先级校验、表格内命中校验、全篇缺失首段不染花校验）
-- **文档同步**：`HANDOVER_V2.md`、`docs/cards/T77-...md`
+  - `core/redline.py`（新增底纹常量、`_apply_run_shading` 及 `_try_attach_quote_in_paragraph` 注入调用）
+  - `tests/test_redline.py`（新增高/中/低底纹 XML 校验、重叠命中高危不降级校验、`<w:rPr>` 含 `w:lang`/`w:eastAsianLayout`/`w:rPrChange` 时的元素顺序校验、原合同自带非三色底纹保留校验、表格内段落底纹校验、全篇缺失首段不加底纹校验）
+  - `INTERFACE.md`（仅当末尾新增可选参数 `highlight_risks: bool = True` 时同步补记兼容说明）
+- **文档同步**：`HANDOVER.md`
 
 ---
 
 ## 6. 验收标准
 
 1. **自动化测试**：
-   - 新增单测覆盖：解析输出 `.docx` 的 `word/document.xml`，断言高/中/低危命中文本对应的 `<w:r>/<w:rPr>/<w:shd w:fill="...">` 正确存在（高 `#FCE4E4`、中 `#FFF0DB`、低 `#FFFBE0`）；
-   - 同一句同时命中高危和低危时，高危底纹不被低危覆盖；
-   - 表格单元格内匹配文本加字符级底纹而不破坏整表表头样式；
+   - `tests/test_redline.py` 解析输出 `.docx` 的 `word/document.xml`，断言高/中/低危对应 `<w:r>/<w:rPr>/<w:shd w:fill="...">` 为 `FCE4E4` / `FFF0DB` / `FFFBE0`；
+   - 同句先后命中低危与高危（及高危与低危两种顺序），最终均保留高危 `FCE4E4`；
+   - 包含 `w:eastAsianLayout`/`w:lang`/`w:rPrChange` 的 Run 注入后 `<w:shd>` 位于这些节点之前；原文档自带非三色自定义底纹（如 `D9D9D9`）时保持原底纹不被覆盖；
+   - 表格单元格内匹配句子正确着色且 `<w:tcPr>` 原表头底色不受影响；全篇缺失挂载首段无新增 `<w:shd>`；
    - 全量后端测试 `.venv\Scripts\python -m pytest tests/ -q` 零回归通过。
-2. **真实 Office / WPS 实机打开验收**：
-   - 用真实合同导出的 Redline `.docx` 在 Microsoft Word / WPS 中打开，分别切换「简单标记（精简修订）」「所有标记（全文修订）」「无标记」三种视图：确认零报错弹窗、批注气泡完整、所有命中段落底纹清晰醒目。
+2. **Office / WPS 实机验收**：
+   - 用真实合同导出的 Redline `.docx` 在 Word 与 WPS 中打开，切换「简单标记（精简修订）」「所有标记（全文修订）」「无标记」三种视图：无“文档需要修复”弹窗、右侧批注气泡完整、命中风险正文底纹清晰可读。
+
+---
+
+## 7. 验收记录（2026-12-09 · 自动化测试已过，待实机复验）
+
+- **改动文件**：`core/redline.py`、`tests/test_redline.py`（`inject_word_comments` 保持 4 参数原签名，`INTERFACE.md` 零改动）。
+- **定向单测**：`.venv\Scripts\python -m pytest tests/test_redline.py -v` → **19 passed**（原 15 项零退化 + T77 新增 4 项底纹/优先级/Schema 顺序/自定义底纹/表格与首段保护用例全部通过）。
+- **前端构建**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）→ **1866 模块零错误**。
+- **全量后端回归**：`.venv\Scripts\python -m pytest tests/ -q` → **392 passed** + 5 项既有缺 `PRIVATE_API_KEY` 环境配置项（较 `v2.0.38` 388 passed + 5 基线净增 4 项）。
+- **待闭环项**：§6.2 Office / WPS 实机打开真实合同 Redline `.docx` 验证三视图与无报错弹窗（待实机确认后再定版本号与 commit）。
