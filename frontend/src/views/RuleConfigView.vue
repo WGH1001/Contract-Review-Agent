@@ -11,7 +11,7 @@ import type {
   RuleMetaItem,
   SeverityLevel,
 } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 
 type NumericExtractTemplate = 'percent' | 'amount' | 'days' | 'custom'
 type NumericOperator = 'gt' | 'lt' | 'gte' | 'lte'
@@ -144,8 +144,8 @@ const SEVERITY_LABEL: Record<SeverityLevel, string> = {
 }
 
 const selectedTenantName = computed<string>(() => {
-  const found = TENANT_OPTIONS.find((t) => t.id === selectedTenantId.value)
-  return found ? found.label : `部门 #${selectedTenantId.value}`
+  const found = authStore.tenantsList.find((t) => t.id === selectedTenantId.value)
+  return found ? found.label : authStore.getTenantName(selectedTenantId.value)
 })
 
 function buildSnapshot(cfg: RuleConfigOut): string {
@@ -226,7 +226,7 @@ function isRuleEnabled(ruleId: string): boolean {
 }
 
 function toggleRuleEnabled(ruleId: string, enabled: boolean): void {
-  if (!authStore.isAdmin) return
+  if (!authStore.isRuleEditor) return
   const set = new Set(form.value.disabled_rule_ids || [])
   if (enabled) {
     set.delete(ruleId)
@@ -259,7 +259,7 @@ function getOperatorSymbol(op?: string): string {
 
 // ── T48 / T61 自定义红线规则增删改查逻辑 ────────────────────────────
 function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
-  if (!authStore.isAdmin) return
+  if (!authStore.isRuleEditor) return
   editingIndex.value = null
   draftKeywordsInput.value = ''
   const defaultPctPattern =
@@ -287,7 +287,7 @@ function openAddCustomRuleModal(defaultMode: CustomRuleMode = 'keyword'): void {
 }
 
 function openEditCustomRuleModal(idx: number): void {
-  if (!authStore.isAdmin) return
+  if (!authStore.isRuleEditor) return
   const target = customRulesList.value[idx]
   if (!target) return
   editingIndex.value = idx
@@ -409,7 +409,7 @@ function handleConfirmCustomRuleDialog(): void {
 }
 
 function removeCustomRule(idx: number): void {
-  if (!authStore.isAdmin) return
+  if (!authStore.isRuleEditor) return
   const next = [...customRulesList.value]
   next.splice(idx, 1)
   form.value.custom_rules = next
@@ -449,8 +449,9 @@ async function fetchRulesConfig(tid: number): Promise<void> {
 }
 
 async function handleTenantChange(nextTenantId: number): Promise<void> {
+  if (!authStore.isAdmin) return
   if (nextTenantId === selectedTenantId.value) return
-  if (isDirty.value && authStore.isAdmin) {
+  if (isDirty.value && authStore.isRuleEditor) {
     try {
       await ElMessageBox.confirm(
         '当前部门的红线配置有未保存的修改，切换部门将丢失未保存更改，是否继续切换？',
@@ -471,7 +472,7 @@ async function handleTenantChange(nextTenantId: number): Promise<void> {
 }
 
 function handleRestoreDefaults(): void {
-  if (!authStore.isAdmin) return
+  if (!authStore.isRuleEditor) return
   form.value.penalty_max_pct = BENCHMARK_DEFAULTS.penalty_max_pct
   form.value.deposit_max_pct = BENCHMARK_DEFAULTS.deposit_max_pct
   form.value.payment_max_days = BENCHMARK_DEFAULTS.payment_max_days
@@ -484,7 +485,7 @@ function handleRestoreDefaults(): void {
 }
 
 async function handleSaveConfig(): Promise<void> {
-  if (!authStore.isAdmin || saving.value) return
+  if (!authStore.isRuleEditor || saving.value) return
   saving.value = true
   try {
     const payload: RuleConfigOut = {
@@ -531,7 +532,7 @@ watch(
 
 // 未保存离开页面路由拦截
 onBeforeRouteLeave(async () => {
-  if (isDirty.value && authStore.isAdmin) {
+  if (isDirty.value && authStore.isRuleEditor) {
     try {
       await ElMessageBox.confirm(
         '您对当前部门红线规则的修改尚未保存，离开页面将丢失更改，是否确认离开？',
@@ -571,20 +572,24 @@ onMounted(() => {
         <div class="dept-picker">
           <span class="picker-label">配置目标部门：</span>
           <el-select
+            v-if="authStore.isAdmin"
             :model-value="selectedTenantId"
             style="width: 220px"
             @change="handleTenantChange"
           >
             <el-option
-              v-for="item in TENANT_OPTIONS"
+              v-for="item in authStore.tenantsList"
               :key="item.id"
               :label="item.label"
               :value="item.id"
             />
           </el-select>
+          <span v-else class="dept-locked-badge">
+            {{ selectedTenantName }}（本部门锁定）
+          </span>
         </div>
 
-        <template v-if="authStore.isAdmin">
+        <template v-if="authStore.isRuleEditor">
           <el-button :disabled="loading || saving" @click="handleRestoreDefaults">
             恢复默认基准
           </el-button>
@@ -600,9 +605,11 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 法务专员只读权限提示横幅 -->
-    <div v-if="!authStore.isAdmin" class="readonly-banner">
-      <span><b>只读模式提示：</b>红线配置修改仅限系统管理员（admin），当前为只读视图。</span>
+    <!-- 业务专员只读权限提示横幅 -->
+    <div v-if="!authStore.isRuleEditor" class="readonly-banner">
+      <span>
+        <b>只读模式提示：</b>红线配置修改仅限本部门规则管理员（dept_admin）或系统管理员（admin），当前业务专员账号为只读视图。
+      </span>
     </div>
 
     <!-- 未保存变更提示条 -->
@@ -655,7 +662,7 @@ onMounted(() => {
                 :min="5"
                 :max="100"
                 :step="5"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
             </div>
             <div class="rv">{{ form.penalty_max_pct }}%</div>
@@ -681,7 +688,7 @@ onMounted(() => {
                 :min="5"
                 :max="50"
                 :step="5"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
             </div>
             <div class="rv">{{ form.deposit_max_pct }}%</div>
@@ -707,7 +714,7 @@ onMounted(() => {
                 :min="0"
                 :max="180"
                 :step="5"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
             </div>
             <div class="rv">{{ form.payment_max_days }} 天</div>
@@ -733,7 +740,7 @@ onMounted(() => {
                 :min="1"
                 :max="20"
                 :step="0.5"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
             </div>
             <div class="rv">万分之 {{ form.overdue_max_wanfen }}</div>
@@ -755,9 +762,9 @@ onMounted(() => {
               <el-input
                 v-model="form.our_side"
                 placeholder="请输入我方主体身份，如：乙方 或 我方为采购方（甲方）"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
-              <div v-if="authStore.isAdmin" class="quick-presets">
+              <div v-if="authStore.isRuleEditor" class="quick-presets">
                 <span>快捷填入：</span>
                 <span class="preset-chip" @click="form.our_side = '乙方'">乙方</span>
                 <span class="preset-chip" @click="form.our_side = '甲方'">甲方</span>
@@ -779,7 +786,7 @@ onMounted(() => {
               <el-input
                 v-model="form.our_company"
                 placeholder="例如：北京并行科技股份有限公司（留空则按单次立场或部门默认）"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
                 clearable
               />
             </div>
@@ -792,9 +799,9 @@ onMounted(() => {
               <el-input
                 v-model="form.our_city"
                 placeholder="请输入我方所在城市，如：北京市"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
               />
-              <div v-if="authStore.isAdmin" class="quick-presets">
+              <div v-if="authStore.isRuleEditor" class="quick-presets">
                 <span>快捷填入：</span>
                 <span class="preset-chip" @click="form.our_city = '北京市'">北京市</span>
                 <span class="preset-chip" @click="form.our_city = '上海市'">上海市</span>
@@ -833,7 +840,7 @@ onMounted(() => {
               已配 {{ customRulesList.length }} 条（全部模式不限条数 · 其中 AI 语义红线
               {{ nlCustomRulesCount }} 条）
             </span>
-            <template v-if="authStore.isAdmin">
+            <template v-if="authStore.isRuleEditor">
               <el-button
                 size="small"
                 type="primary"
@@ -933,12 +940,12 @@ onMounted(() => {
             <div class="cr-actions">
               <el-switch
                 v-model="cRule.enabled"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
                 active-text="启用"
                 inactive-text="停用"
                 inline-prompt
               />
-              <template v-if="authStore.isAdmin">
+              <template v-if="authStore.isRuleEditor">
                 <el-button size="small" link type="primary" @click="openEditCustomRuleModal(idx)">
                   编辑
                 </el-button>
@@ -990,7 +997,7 @@ onMounted(() => {
 
               <el-switch
                 :model-value="isRuleEnabled(rule.id)"
-                :disabled="!authStore.isAdmin"
+                :disabled="!authStore.isRuleEditor"
                 active-text="启用"
                 inactive-text="停用"
                 inline-prompt
@@ -1010,7 +1017,7 @@ onMounted(() => {
           </span>
 
           <el-button
-            v-if="authStore.isAdmin"
+            v-if="authStore.isRuleEditor"
             type="primary"
             :loading="saving"
             @click="handleSaveConfig"
@@ -1196,6 +1203,18 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.dept-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .picker-label {

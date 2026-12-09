@@ -7,7 +7,7 @@ import { modelConfigApi, qaApi, tasksApi } from '@/api'
 import { streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
 import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useQaChatStore } from '@/stores/qaChat'
 import QaMessageList from '@/components/QaMessageList.vue'
@@ -238,8 +238,7 @@ const selectedTask = computed<TaskOut | null>(() => {
 })
 
 function getTenantShortName(tid: number): string {
-  const matched = TENANT_OPTIONS.find((t) => t.id === tid)
-  return matched ? matched.name : `部门#${tid}`
+  return authStore.getTenantName(tid)
 }
 
 function buildWelcomeMessage(task: TaskOut): QaMessage {
@@ -292,7 +291,7 @@ async function fetchDoneTasks(preferQueryTaskId?: number | null): Promise<void> 
       targetQueryId &&
       !Number.isNaN(targetQueryId) &&
       !list.some((t) => t.id === targetQueryId) &&
-      scopeMode.value === 'current'
+      scopeMode.value === 'current' && authStore.isAdmin
     ) {
       const allRes = await tasksApi.list({
         status: 'done',
@@ -691,7 +690,7 @@ onUnmounted(() => {
       </div>
 
       <div class="context-selector-bar">
-        <el-radio-group v-model="scopeMode" size="small" @change="fetchDoneTasks(null)">
+        <el-radio-group v-if="authStore.isAdmin" v-model="scopeMode" size="small" @change="fetchDoneTasks(null)">
           <el-radio-button value="current">当前部门 ({{ authStore.tenantName }})</el-radio-button>
           <el-radio-button value="all">全部部门</el-radio-button>
         </el-radio-group>

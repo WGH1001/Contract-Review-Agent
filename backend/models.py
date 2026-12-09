@@ -27,7 +27,10 @@ class Tenant(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     code = Column(String(64), nullable=False, unique=True)   # 'dept_procurement'/'dept_sales'/'dept_legal'
     name = Column(String(128), nullable=False)               # 显示名，如 '采购部'
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
 
     users = relationship('User', back_populates='tenant')
     tasks = relationship('ReviewTask', back_populates='tenant')
@@ -35,16 +38,22 @@ class Tenant(Base):
 
 
 class User(Base):
-    """用户表：双角色（法务专员/管理员），归属一个租户。"""
+    """用户表：三角色（specialist/dept_admin/admin），归属一个租户。"""
     __tablename__ = 'users'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(64), nullable=False, unique=True)
     display_name = Column(String(128), nullable=False)
-    role = Column(String(16), nullable=False)                # 'specialist' | 'admin'
+    role = Column(String(16), nullable=False)                # 'specialist' | 'dept_admin' | 'admin'
     tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=False)
     # T42 生产级密码哈希列（可空：空值代表演示兼容模式，非空时走 bcrypt 校验）
     password_hash = Column(String(128), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    token_version = Column(Integer, nullable=False, default=1)
+    last_login_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
 
     tenant = relationship('Tenant', back_populates='users')
     tasks = relationship('ReviewTask', back_populates='creator')

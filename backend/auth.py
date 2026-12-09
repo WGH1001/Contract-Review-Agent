@@ -23,7 +23,7 @@ from typing import Optional
 import warnings
 
 import bcrypt
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
 logger = logging.getLogger(__name__)
 
@@ -121,11 +121,13 @@ def _sign(payload_b64: str) -> str:
 
 
 def create_token(username: str, role: str, tenant_id: int = None,
-                 expires_hours: int = None) -> str:
+                 expires_hours: int = None, user_id: int = None,
+                 token_version: int = None) -> str:
     """签发身份 token：base64url(payload).hmac_hex。
 
-    payload = {'sub': username, 'role': 'specialist'|'admin',
-               'tenant_id': int|None, 'exp': unix 时间戳}
+    payload = {'sub': username, 'role': 'specialist'|'dept_admin'|'admin',
+               'tenant_id': int|None, 'exp': unix 时间戳,
+               可选 'uid': int, 'tv': int}
     expires_hours 缺省 12 小时（_TOKEN_TTL_SECONDS）。
     """
     ttl = int(expires_hours * 3600) if expires_hours else _TOKEN_TTL_SECONDS
@@ -135,6 +137,10 @@ def create_token(username: str, role: str, tenant_id: int = None,
         'tenant_id': int(tenant_id) if tenant_id is not None else None,
         'exp': int(time.time()) + ttl,
     }
+    if user_id is not None:
+        payload['uid'] = int(user_id)
+    if token_version is not None:
+        payload['tv'] = int(token_version)
     payload_b64 = _b64url_encode(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
     return f"{payload_b64}.{_sign(payload_b64)}"
 
@@ -161,9 +167,15 @@ def verify_token(token: str) -> Optional[dict]:
     return payload
 
 
-def get_optional_user(authorization: Optional[str] = Header(None)) -> Optional[dict]:
-    """FastAPI 依赖（宽松模式）：从 Authorization: Bearer <token> 解析身份。
-    无/坏 token → None（不拒绝）；REQUIRE_AUTH=1 时坏 token 401。"""
+def get_optional_user(request: Request,
+                      authorization: Optional[str] = Header(None)) -> Optional[dict]:
+    """FastAPI 依赖（宽松模式 + 状态/版本号校验）：从 Authorization: Bearer <token> 解析身份。
+
+    - 无/坏/过期 token：REQUIRE_AUTH=1 时抛 401，否则返回 None；
+    - 验签通过且 app.state.session_factory 可用时，若库中存在该用户则校验账号/部门启停
+      与 token_version（被停用/换部门/改角色/重置密码后立即 401），并刷新最新角色与归属部门；
+    - 库中查无此用户名（如老单测虚拟 token）时保留兼容放行。
+    """
     if not authorization or not authorization.lower().startswith('bearer '):
         if os.environ.get('REQUIRE_AUTH') == '1':
             raise HTTPException(status_code=401, detail='缺少身份凭据（Authorization: Bearer <token>）')
@@ -173,7 +185,59 @@ def get_optional_user(authorization: Optional[str] = Header(None)) -> Optional[d
         if os.environ.get('REQUIRE_AUTH') == '1':
             raise HTTPException(status_code=401, detail='身份凭据无效或已过期，请重新登录')
         return None
-    return payload
+
+    app_state = getattr(getattr(request, 'app', None), 'state', None)
+    session_factory = getattr(app_state, 'session_factory', None)
+    if session_factory is None:
+        return payload
+
+    username = str(payload.get('sub') or '').strip()
+    if not username:
+        return payload
+
+    session = session_factory()
+    try:
+        from backend.models import Tenant, User
+
+        user = session.query(User).filter_by(username=username).first()
+        if user is None:
+            return payload
+
+        if not bool(getattr(user, 'is_active', True)):
+            raise HTTPException(status_code=401, detail='该账号已被停用，请联系管理员')
+
+        tenant = session.query(Tenant).filter_by(id=user.tenant_id).first()
+        if tenant is not None and not bool(getattr(tenant, 'is_active', True)):
+            raise HTTPException(status_code=401, detail='所属部门已被停用，请联系管理员')
+
+        db_tv = int(getattr(user, 'token_version', 1) or 1)
+        tok_tv = payload.get('tv')
+        if tok_tv is not None:
+            try:
+                if int(tok_tv) != db_tv:
+                    raise HTTPException(status_code=401, detail='登录凭据已失效，请重新登录')
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=401, detail='登录凭据格式无效，请重新登录') from exc
+        elif db_tv > 1:
+            raise HTTPException(status_code=401, detail='登录凭据已失效，请重新登录')
+
+        refreshed = dict(payload)
+        refreshed['uid'] = user.id
+        refreshed['role'] = user.role
+        refreshed['tenant_id'] = user.tenant_id
+        refreshed['display_name'] = user.display_name or user.username
+        refreshed['tenant_name'] = tenant.name if tenant is not None else ''
+        refreshed['tv'] = db_tv
+        return refreshed
+    finally:
+        session.close()
+
+
+def require_user(user_payload: Optional[dict]) -> dict:
+    """登录用户守卫：payload 缺失 401，否则返回 payload。"""
+    if user_payload is None:
+        raise HTTPException(status_code=401, detail='需要登录后访问（Authorization: Bearer <token>）')
+    return user_payload
 
 
 def require_admin(user_payload: Optional[dict]) -> dict:
@@ -183,6 +247,72 @@ def require_admin(user_payload: Optional[dict]) -> dict:
     if user_payload.get('role') != 'admin':
         raise HTTPException(status_code=403, detail='该操作仅管理员可执行')
     return user_payload
+
+
+def require_rule_editor(
+    target_tenant_id: int,
+    user_payload: Optional[dict],
+    session_factory,
+    *,
+    write: bool = True,
+) -> Optional[dict]:
+    """T79 部门级规则读写权限守卫（在查部门 404 前拦截，防跨部门枚举与越权修改）：
+
+    - 未携带 Token（None）：保持历史无鉴权单测兼容性放行（REQUIRE_AUTH=1 已在 get_optional_user 拦 401）；
+    - admin：放行全部门读写；
+    - dept_admin：仅可读写自身所属 tenant_id；跨部门 403 并独立记审计；
+    - specialist：仅可读自身所属 tenant_id；跨部门读或任何写操作均 403 并独立记审计。
+    """
+    if user_payload is None:
+        return None
+
+    role = str(user_payload.get('role') or '')
+    user_tid = user_payload.get('tenant_id')
+    uname = str(user_payload.get('sub') or 'anonymous')
+
+    if role == 'admin':
+        return user_payload
+
+    if write:
+        if role != 'dept_admin':
+            record_audit(
+                session_factory,
+                user_name=uname,
+                role=role,
+                tenant_id=user_tid,
+                action='rule_scope_violation',
+                target=f'tenant:{target_tenant_id}',
+                detail=f'role={role} 越权尝试修改部门红线配置',
+            )
+            raise HTTPException(status_code=403, detail='仅部门规则管理员或系统管理员可修改红线配置')
+        if user_tid is None or int(user_tid) != int(target_tenant_id):
+            record_audit(
+                session_factory,
+                user_name=uname,
+                role=role,
+                tenant_id=user_tid,
+                action='rule_scope_violation',
+                target=f'tenant:{target_tenant_id}',
+                detail=f'跨部门越权修改规则：所属部门={user_tid}，目标部门={target_tenant_id}',
+            )
+            raise HTTPException(status_code=403, detail='无权修改其他业务部门的红线配置')
+        return user_payload
+
+    if role in ('specialist', 'dept_admin'):
+        if user_tid is None or int(user_tid) != int(target_tenant_id):
+            record_audit(
+                session_factory,
+                user_name=uname,
+                role=role,
+                tenant_id=user_tid,
+                action='rule_scope_violation',
+                target=f'tenant:{target_tenant_id}',
+                detail=f'跨部门越权读取规则：所属部门={user_tid}，目标部门={target_tenant_id}',
+            )
+            raise HTTPException(status_code=403, detail='无权查看其他业务部门的红线配置')
+        return user_payload
+
+    raise HTTPException(status_code=403, detail='当前角色无权访问红线配置')
 
 
 def record_audit(session_factory, user_name: str, role: str, tenant_id,

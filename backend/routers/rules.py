@@ -10,10 +10,12 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
+from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 import yaml
 
+from backend import auth as auth_mod
 from backend.database import get_session_factory
 from backend.models import AuditLog, RuleConfig, Tenant
 from backend.schemas import (
@@ -248,10 +250,14 @@ def create_rules_router(session_factory) -> APIRouter:
         )
 
     @router.get('', response_model=RulesResponse)
-    def get_rules(tenant_id: int):
+    def get_rules(
+        tenant_id: int,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
         """读取指定租户的红线配置 + 可用规则清单：
-        tenant 不存在 404；RuleConfig 行不存在时**自动以 rules.yaml meta
-        默认值建一行**（首次访问自愈，避免前端拿到空配置）。"""
+        先执行角色与部门归属校验（防跨部门枚举），再校验部门存在性；
+        RuleConfig 行不存在时自动以 rules.yaml meta 默认值建一行自愈。"""
+        auth_mod.require_rule_editor(tenant_id, user_payload, session_factory, write=False)
         available_rules = _load_available_rules()
         default_meta = _load_default_meta()
 
@@ -296,8 +302,12 @@ def create_rules_router(session_factory) -> APIRouter:
             session.close()
 
     @router.put('', response_model=RulesResponse)
-    def update_rules(req: RuleConfigUpdateRequest):
-        """全量更新指定租户的红线配置（含 T48 / T61 可选 custom_rules 透传与上限校验）。"""
+    def update_rules(
+        req: RuleConfigUpdateRequest,
+        user_payload: Optional[dict] = Depends(auth_mod.get_optional_user),
+    ):
+        """全量更新指定租户的红线配置（含 T48 / T61 可选 custom_rules 透传与 T79 部门权限隔离）。"""
+        auth_mod.require_rule_editor(req.tenant_id, user_payload, session_factory, write=True)
         available_rules = _load_available_rules()
         valid_rule_ids = {item.id for item in available_rules}
 
@@ -376,9 +386,11 @@ def create_rules_router(session_factory) -> APIRouter:
                 },
                 ensure_ascii=False,
             )
+            audit_user = str((user_payload or {}).get('sub') or 'admin')
+            audit_role = str((user_payload or {}).get('role') or 'admin')
             audit_row = AuditLog(
-                user_name='admin',
-                role='admin',
+                user_name=audit_user,
+                role=audit_role,
                 tenant_id=req.tenant_id,
                 action='update_rules',
                 target=f"tenant:{req.tenant_id}",
@@ -401,8 +413,8 @@ def create_rules_router(session_factory) -> APIRouter:
                 )
                 session.add(
                     AuditLog(
-                        user_name='admin',
-                        role='admin',
+                        user_name=audit_user,
+                        role=audit_role,
                         tenant_id=req.tenant_id,
                         action='update_custom_rules',
                         target=f"tenant:{req.tenant_id}",

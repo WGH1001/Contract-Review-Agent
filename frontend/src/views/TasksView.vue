@@ -13,7 +13,7 @@ import type {
   TaskOut,
   TaskStatus,
 } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useTaskNotificationsStore } from '@/stores/taskNotifications'
 import { BUSINESS_SCENE_OPTIONS, formatBusinessSceneLabel } from '@/utils/domainClassifier'
@@ -113,8 +113,7 @@ const hasActiveTasks = computed<boolean>(() => {
 })
 
 function getTenantName(tid: number): string {
-  const found = TENANT_OPTIONS.find((t) => t.id === tid)
-  return found ? found.name : `部门#${tid}`
+  return authStore.getTenantName(tid)
 }
 
 function getStatusTagType(status: TaskStatus): 'info' | 'primary' | 'success' | 'danger' | 'warning' {
@@ -549,7 +548,7 @@ onUnmounted(() => {
 
     <!-- 筛选与搜索工具条 -->
     <div class="cra-card filter-toolbar">
-      <el-radio-group v-model="scopeMode" size="default">
+      <el-radio-group v-if="authStore.isAdmin" v-model="scopeMode" size="default">
         <el-radio-button value="current">当前部门 ({{ authStore.tenantName }})</el-radio-button>
         <el-radio-button value="all">全部部门</el-radio-button>
       </el-radio-group>

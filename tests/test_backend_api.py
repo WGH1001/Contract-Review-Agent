@@ -359,30 +359,32 @@ def test_11_dashboard_stats_with_seeded_data(e2e_env):
 
 
 def test_12_rules_get_and_put_with_specialist_token(e2e_env):
-    """⑪ 规则路由：携带 specialist token 获取 23 条 available_rules 并更新部门阈值。"""
+    """⑪ 规则路由（T79 权限收紧）：specialist 读本部门 200 / 写 403；admin 写本部门 200 并更新阈值。"""
     client = e2e_env["client"]
     spec_token = _login_and_get_token(client, "specialist")
+    admin_token = _login_and_get_token(client, "admin")
     tenant_id = e2e_env["legal_tenant_id"]
-    headers = {"Authorization": f"Bearer {spec_token}"}
+    spec_headers = {"Authorization": f"Bearer {spec_token}"}
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
-    r_get = client.get("/api/rules", params={"tenant_id": tenant_id}, headers=headers)
+    r_get = client.get("/api/rules", params={"tenant_id": tenant_id}, headers=spec_headers)
     assert r_get.status_code == 200
     assert len(r_get.json()["available_rules"]) == 23
 
-    r_put = client.put(
-        "/api/rules",
-        json={
-            "tenant_id": tenant_id,
-            "penalty_max_pct": 18.0,
-            "deposit_max_pct": 20.0,
-            "payment_max_days": 60,
-            "overdue_max_wanfen": 5.0,
-            "our_side": "乙方",
-            "our_city": "北京市",
-            "disabled_rule_ids": ["blank_unfilled"],
-        },
-        headers=headers,
-    )
+    payload = {
+        "tenant_id": tenant_id,
+        "penalty_max_pct": 18.0,
+        "deposit_max_pct": 20.0,
+        "payment_max_days": 60,
+        "overdue_max_wanfen": 5.0,
+        "our_side": "乙方",
+        "our_city": "北京市",
+        "disabled_rule_ids": ["blank_unfilled"],
+    }
+    r_spec_put = client.put("/api/rules", json=payload, headers=spec_headers)
+    assert r_spec_put.status_code == 403
+
+    r_put = client.put("/api/rules", json=payload, headers=admin_headers)
     assert r_put.status_code == 200
     assert r_put.json()["config"]["penalty_max_pct"] == pytest.approx(18.0)
 
@@ -541,19 +543,26 @@ def test_21_t42_set_password_endpoint_and_bcrypt_verification(e2e_env):
 
 
 def test_22_t42_change_password_requires_old_password_when_hash_exists(e2e_env):
-    """㉒ T42：已有 password_hash 的账号再次调用 POST /api/auth/password 必须校验 old_password；
-    未登录或原密码错误返 401，过短新密码返 422。"""
+    """㉒ T42 / T79（方案一升级）：已有 password_hash 后改密必须校验 old_password；
+    改密后返回新 token 供后续操作，旧 token 因 token_version 递增立即返回 401。"""
     client = e2e_env["client"]
-    token = _login_and_get_token(client, "specialist")
-    headers = {"Authorization": f"Bearer {token}"}
+    old_token = _login_and_get_token(client, "specialist")
+    old_headers = {"Authorization": f"Bearer {old_token}"}
 
     # 未登录访问改密接口 -> 401
     assert client.post("/api/auth/password", json={"new_password": "ValidPass123"}).status_code == 401
     # 密码过短 -> 422
-    assert client.post("/api/auth/password", json={"new_password": "123"}, headers=headers).status_code == 422
+    assert client.post("/api/auth/password", json={"new_password": "123"}, headers=old_headers).status_code == 422
 
-    # 首次设置密码
-    assert client.post("/api/auth/password", json={"new_password": "FirstPass#1"}, headers=headers).status_code == 200
+    # 首次设置密码 -> 成功并返回新 token，旧 token 立即失效
+    r_first = client.post("/api/auth/password", json={"new_password": "FirstPass#1"}, headers=old_headers)
+    assert r_first.status_code == 200
+    new_token = r_first.json().get("token")
+    assert isinstance(new_token, str) and new_token and new_token != old_token
+    assert client.get("/api/auth/me", headers=old_headers).status_code == 401
+
+    headers = {"Authorization": f"Bearer {new_token}"}
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
 
     # 已有哈希时：不传 old_password 或传错 old_password -> 401
     r_missing_old = client.post("/api/auth/password", json={"new_password": "SecondPass#2"}, headers=headers)
@@ -566,13 +575,14 @@ def test_22_t42_change_password_requires_old_password_when_hash_exists(e2e_env):
     )
     assert r_wrong_old.status_code == 401
 
-    # 传正确 old_password -> 200 更新成功
+    # 传正确 old_password -> 200 更新成功并再签发新 token
     r_change_ok = client.post(
         "/api/auth/password",
         json={"old_password": "FirstPass#1", "new_password": "SecondPass#2"},
         headers=headers,
     )
     assert r_change_ok.status_code == 200
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
 
     assert client.post("/api/auth/login", json={"username": "specialist", "password": "FirstPass#1"}).status_code == 401
     assert client.post("/api/auth/login", json={"username": "specialist", "password": "SecondPass#2"}).status_code == 200

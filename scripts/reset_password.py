@@ -57,6 +57,7 @@ def reset_user_password(
         if user is None:
             raise ValueError(f"用户不存在: {clean_user}")
         user.password_hash = target_hash
+        user.token_version = int(getattr(user, 'token_version', 1) or 1) + 1
         u_role = user.role
         u_tenant_id = user.tenant_id
         session.commit()

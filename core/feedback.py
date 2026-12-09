@@ -76,8 +76,9 @@ def init_db(db_path=None) -> str:
     return str(actual_path)
 
 
-def add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default') -> int:
-    """写入一条反馈，返回自增 id；参数非法抛 ValueError。"""
+def add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default',
+                 dedup_threshold=0.95) -> int:
+    """写入一条反馈（T79 同部门同条款幂等去重 + 反向动作覆盖），返回记录 id；参数非法抛 ValueError。"""
     if action not in VALID_ACTIONS:
         raise ValueError(f"Invalid action: {action}")
     if not rule_id or not clause_text:
@@ -86,9 +87,44 @@ def add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default'
     eff_tenant = tenant_id if (isinstance(tenant_id, str) and tenant_id.strip()) else 'default'
     actual_path = init_db(db_path)
     created_at = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    norm_new = normalize_zh(clause_text)
 
     with sqlite3.connect(actual_path) as conn:
+        conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, clause_text, action FROM feedback "
+            "WHERE tenant_id = ? AND rule_id = ? ORDER BY id DESC",
+            (eff_tenant, rule_id),
+        )
+        matched_ids = []
+        primary_row = None
+        for row in cursor.fetchall():
+            norm_old = normalize_zh(row['clause_text'])
+            if norm_old == norm_new or (
+                norm_old and norm_new
+                and SequenceMatcher(None, norm_old, norm_new).ratio() >= dedup_threshold
+            ):
+                matched_ids.append(row['id'])
+                if primary_row is None:
+                    primary_row = dict(row)
+
+        if primary_row is not None:
+            keep_id = primary_row['id']
+            cursor.execute(
+                "UPDATE feedback SET action = ?, created_at = ? WHERE id = ?",
+                (action, created_at, keep_id),
+            )
+            extra_ids = [mid for mid in matched_ids if mid != keep_id]
+            if extra_ids:
+                placeholders = ','.join('?' for _ in extra_ids)
+                cursor.execute(
+                    f"DELETE FROM feedback WHERE id IN ({placeholders})",
+                    extra_ids,
+                )
+            conn.commit()
+            return keep_id
+
         cursor.execute(
             "INSERT INTO feedback (rule_id, clause_text, action, created_at, tenant_id) "
             "VALUES (?, ?, ?, ?, ?)",
@@ -96,6 +132,42 @@ def add_feedback(rule_id, clause_text, action, db_path=None, tenant_id='default'
         )
         conn.commit()
         return cursor.lastrowid
+
+
+def remove_feedback(rule_id, clause_text, db_path=None, tenant_id='default',
+                    threshold=0.95) -> int:
+    """T79：按部门+规则+文本清除历史反馈记忆（用于 reset 恢复有效显示时同步解除误报抑制）。"""
+    if not rule_id or not clause_text:
+        return 0
+    actual_path = _get_db_path(db_path)
+    if not actual_path.exists():
+        return 0
+
+    eff_tenant = tenant_id if (isinstance(tenant_id, str) and tenant_id.strip()) else 'default'
+    init_db(actual_path)
+    norm_target = normalize_zh(clause_text)
+
+    with sqlite3.connect(str(actual_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, clause_text FROM feedback WHERE tenant_id = ? AND rule_id = ?",
+            (eff_tenant, rule_id),
+        )
+        del_ids = []
+        for row in cursor.fetchall():
+            norm_old = normalize_zh(row['clause_text'])
+            if norm_old == norm_target or (
+                norm_old and norm_target
+                and SequenceMatcher(None, norm_old, norm_target).ratio() >= threshold
+            ):
+                del_ids.append(row['id'])
+        if not del_ids:
+            return 0
+        placeholders = ','.join('?' for _ in del_ids)
+        cursor.execute(f"DELETE FROM feedback WHERE id IN ({placeholders})", del_ids)
+        conn.commit()
+        return len(del_ids)
 
 
 def load_feedback(db_path=None, tenant_id='default') -> list:

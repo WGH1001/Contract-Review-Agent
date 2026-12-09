@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { reportsApi, tasksApi } from '@/api'
 import type { TaskOut } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -47,8 +47,7 @@ const involvedTenantsCount = computed<number>(() => {
 })
 
 function getTenantName(tid: number): string {
-  const found = TENANT_OPTIONS.find((t) => t.id === tid)
-  return found ? found.name : `部门#${tid}`
+  return authStore.getTenantName(tid)
 }
 
 async function fetchDoneTasks(): Promise<void> {
@@ -182,7 +181,7 @@ onUnmounted(() => {
 
     <!-- 筛选工具条 -->
     <div class="cra-card filter-toolbar">
-      <el-radio-group v-model="scopeMode" size="default">
+      <el-radio-group v-if="authStore.isAdmin" v-model="scopeMode" size="default">
         <el-radio-button value="current">当前部门 ({{ authStore.tenantName }})</el-radio-button>
         <el-radio-button value="all">全部部门汇总</el-radio-button>
       </el-radio-group>

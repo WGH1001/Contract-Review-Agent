@@ -131,11 +131,17 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
     const updated = await findingsApi.feedback(props.taskId, finding.id, action)
     emit('finding-updated', updated)
     if (action === 'false_positive') {
-      ElMessage.success(`已将「${finding.rule_name}」标记为误报并写入当前部门记忆库`)
+      ElMessage.success(
+        `已将「${finding.rule_name}」标记为误报，作用于当前部门规则记忆库，对同部门成员生效`,
+      )
     } else if (action === 'confirmed') {
-      ElMessage.success(`已人工确认「${finding.rule_name}」风险`)
+      ElMessage.success(
+        `已人工确认「${finding.rule_name}」风险，作用于当前部门规则记忆库，对同部门成员生效`,
+      )
     } else {
-      ElMessage.info(`已将「${finding.rule_name}」恢复为有效显示状态`)
+      ElMessage.info(
+        `已将「${finding.rule_name}」恢复为有效显示状态，并同步清理当前部门记忆库对应标记`,
+      )
     }
   } catch (err: unknown) {
     const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
@@ -329,6 +335,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               size="small"
               type="danger"
               plain
+              title="作用于当前部门规则记忆库，对同部门成员生效"
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'false_positive')"
             >
@@ -338,6 +345,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
               size="small"
               type="success"
               plain
+              title="作用于当前部门规则记忆库，对同部门成员生效"
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'confirmed')"
             >
@@ -348,6 +356,7 @@ async function handleFeedback(finding: FindingOut, action: FeedbackAction): Prom
           <template v-else>
             <el-button
               size="small"
+              title="恢复有效显示并清除当前部门记忆库标记，对同部门成员生效"
               :loading="Boolean(loadingMap[f.id])"
               @click="handleFeedback(f, 'reset')"
             >

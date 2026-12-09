@@ -411,6 +411,10 @@ def _run_lightweight_migrations(engine) -> None:
     每条迁移幂等——列已存在时 ALTER 报错被静默吞掉。新库由 create_all
     直接带全列，此处等于空操作。"""
     from sqlalchemy import text
+    is_pg = getattr(engine.dialect, 'name', '') == 'postgresql'
+    bool_true = 'TRUE' if is_pg else '1'
+    dt_type = 'TIMESTAMP' if is_pg else 'DATETIME'
+
     statements = [
         # v2.0.8：qa_sessions 会话标题自定义标记（重命名保护）
         "ALTER TABLE qa_sessions ADD COLUMN title_custom BOOLEAN DEFAULT 0",
@@ -425,6 +429,14 @@ def _run_lightweight_migrations(engine) -> None:
         "ALTER TABLE rule_configs ADD COLUMN our_company VARCHAR(128)",
         "ALTER TABLE review_tasks ADD COLUMN stance_input TEXT",
         "ALTER TABLE review_tasks ADD COLUMN stance_parsed JSON",
+        # T79：部门启停与账号治理列（兼容 SQLite 与 PostgreSQL）
+        f"ALTER TABLE tenants ADD COLUMN is_active BOOLEAN DEFAULT {bool_true}",
+        f"ALTER TABLE tenants ADD COLUMN updated_at {dt_type}",
+        f"ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT {bool_true}",
+        "ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 1",
+        f"ALTER TABLE users ADD COLUMN last_login_at {dt_type}",
+        f"ALTER TABLE users ADD COLUMN created_at {dt_type}",
+        f"ALTER TABLE users ADD COLUMN updated_at {dt_type}",
     ]
     for stmt in statements:
         try:
@@ -433,6 +445,22 @@ def _run_lightweight_migrations(engine) -> None:
                 conn.commit()
         except Exception:
             # 列已存在（或方言差异）→ 静默跳过，迁移幂等
+            continue
+
+    backfill_statements = [
+        f"UPDATE tenants SET is_active = {bool_true} WHERE is_active IS NULL",
+        "UPDATE tenants SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL",
+        f"UPDATE users SET is_active = {bool_true} WHERE is_active IS NULL",
+        "UPDATE users SET token_version = 1 WHERE token_version IS NULL",
+        "UPDATE users SET created_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE created_at IS NULL",
+        "UPDATE users SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL",
+    ]
+    for stmt in backfill_statements:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text(stmt))
+                conn.commit()
+        except Exception:
             continue
 
 

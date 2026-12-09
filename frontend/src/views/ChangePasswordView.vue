@@ -55,7 +55,10 @@ async function handleSubmit(): Promise<void> {
       payload.old_password = oldPassword.value
     }
 
-    await authApi.changePassword(payload)
+    const res = await authApi.changePassword(payload)
+    if (res?.token) {
+      authStore.updateToken(res.token)
+    }
     syncStorePasswordChanged()
     handleResetForm()
     ElMessage.success('密码已更新')

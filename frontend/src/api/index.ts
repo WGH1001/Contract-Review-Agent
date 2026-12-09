@@ -1,6 +1,10 @@
-import http, { del, get, post, put } from './http'
+import http, { del, get, patch, post, put } from './http'
 import { downloadBlob, extractBlobErrorDetail, parseContentDisposition } from './download'
 import type {
+  AdminUserCreatePayload,
+  AdminUserOut,
+  AdminUserResetPasswordPayload,
+  AdminUserUpdatePayload,
   AuditLogListResponse,
   DashboardStats,
   FeedbackAction,
@@ -31,6 +35,10 @@ import type {
   TaskDetailResponse,
   TaskListResponse,
   TaskOut,
+  TenantCreatePayload,
+  TenantOption,
+  TenantOut,
+  TenantUpdatePayload,
   TemplateDetailResponse,
   TemplatesListResponse,
   TemplateUploadResponse,
@@ -54,6 +62,39 @@ export const authApi = {
   // T47：设置或修改当前登录用户密码（首次设置不要求 old_password）
   async changePassword(payload: ChangePasswordRequest): Promise<ChangePasswordResponse> {
     return post<ChangePasswordResponse>('/auth/password', payload)
+  },
+  // T79：动态部门列表与部门/账号管理
+  getTenantOptions(): Promise<TenantOption[]> {
+    return get<TenantOption[]>('/auth/tenants/options')
+  },
+  listTenants(): Promise<TenantOut[]> {
+    return get<TenantOut[]>('/auth/tenants')
+  },
+  createTenant(payload: TenantCreatePayload): Promise<TenantOut> {
+    return post<TenantOut>('/auth/tenants', payload)
+  },
+  updateTenant(tenantId: number, payload: TenantUpdatePayload): Promise<TenantOut> {
+    return patch<TenantOut>(`/auth/tenants/${tenantId}`, payload)
+  },
+  listUsers(params?: {
+    tenant_id?: number
+    role?: string
+    include_inactive?: boolean
+    keyword?: string
+  }): Promise<AdminUserOut[]> {
+    return get<AdminUserOut[]>('/auth/users', { params })
+  },
+  createUser(payload: AdminUserCreatePayload): Promise<AdminUserOut> {
+    return post<AdminUserOut>('/auth/users', payload)
+  },
+  updateUser(userId: number, payload: AdminUserUpdatePayload): Promise<AdminUserOut> {
+    return patch<AdminUserOut>(`/auth/users/${userId}`, payload)
+  },
+  resetUserPassword(
+    userId: number,
+    payload: AdminUserResetPasswordPayload,
+  ): Promise<{ ok: boolean; message: string }> {
+    return post<{ ok: boolean; message: string }>(`/auth/users/${userId}/reset-password`, payload)
   },
 }
 

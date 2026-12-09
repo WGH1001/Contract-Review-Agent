@@ -17,10 +17,11 @@ import {
   Setting,
   Switch,
   User,
+  UserFilled,
   View,
 } from '@element-plus/icons-vue'
 import { modelConfigApi } from '@/api'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import {
   useTaskNotificationsStore,
@@ -346,14 +347,20 @@ async function handleDeleteModelConfig(): Promise<void> {
 }
 
 function handleTenantCommand(tid: number): void {
+  if (!authStore.isAdmin) return
   authStore.setTenant(tid)
-  const found = TENANT_OPTIONS.find((t) => t.id === tid)
-  ElMessage.success(`已切换当前业务部门至：${found?.name || '法务部'}（数据与误报记忆实时隔离）`)
+  ElMessage.success(
+    `已切换当前业务部门至：${authStore.getTenantName(tid)}（数据与误报记忆实时隔离）`,
+  )
 }
 
 function handleUserCommand(cmd: string): void {
   if (cmd === 'model-config') {
     void openModelConfigDialog()
+    return
+  }
+  if (cmd === 'users') {
+    router.push('/users')
     return
   }
   if (cmd === 'audit') {
@@ -381,8 +388,22 @@ watch(
   },
 )
 
+watch(
+  () => authStore.isAuthenticated,
+  (authed) => {
+    if (authed) {
+      void authStore.refreshMe()
+      void authStore.fetchTenants()
+    }
+  },
+)
+
 onMounted(() => {
   void appStore.fetchUiConfig()
+  if (authStore.isAuthenticated) {
+    void authStore.refreshMe()
+    void authStore.fetchTenants()
+  }
 })
 </script>
 
@@ -507,8 +528,8 @@ onMounted(() => {
         </div>
       </el-popover>
 
-      <!-- 多租户部门切换下拉 -->
-      <el-dropdown trigger="click" @command="handleTenantCommand">
+      <!-- 多租户部门切换（仅系统管理员可切换；业务专员与部门规则管理员只读展示） -->
+      <el-dropdown v-if="authStore.isAdmin" trigger="click" @command="handleTenantCommand">
         <div class="tenant-dropdown-trigger" title="切换部门租户（数据与红线配置隔离）">
           <el-icon class="trigger-icon"><OfficeBuilding /></el-icon>
           <span class="tenant-text">当前部门：<b>{{ authStore.tenantName }}</b></span>
@@ -517,7 +538,7 @@ onMounted(() => {
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item
-              v-for="item in TENANT_OPTIONS"
+              v-for="item in authStore.tenantsList"
               :key="item.id"
               :command="item.id"
               :disabled="item.id === authStore.tenantId"
@@ -527,14 +548,25 @@ onMounted(() => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <div
+        v-else
+        class="tenant-readonly-badge"
+        title="当前账号所属业务部门已锁定（仅本部门数据与规则可见）"
+      >
+        <el-icon class="trigger-icon"><OfficeBuilding /></el-icon>
+        <span class="tenant-text">所属部门：<b>{{ authStore.tenantName }}</b></span>
+      </div>
 
       <!-- 当前登录用户下拉（T50：embed 内嵌模式下收起顶栏用户菜单；T59/T60：模型配置、审计日志、修改密码统一收纳至此） -->
       <el-dropdown v-if="!isEmbedMode" trigger="click" @command="handleUserCommand">
         <div class="user-dropdown-trigger">
           <el-icon class="trigger-icon"><User /></el-icon>
           <span class="user-name">{{ authStore.user?.display_name || authStore.user?.username }}</span>
-          <span class="role-tag" :class="authStore.isAdmin ? 'admin' : 'spec'">
-            {{ authStore.isAdmin ? '管理员' : '法务专员' }}
+          <span
+            class="role-tag"
+            :class="authStore.isAdmin ? 'admin' : authStore.isDeptAdmin ? 'dept-admin' : 'spec'"
+          >
+            {{ authStore.roleLabel }}
           </span>
           <span class="caret">▾</span>
         </div>
@@ -546,6 +578,10 @@ onMounted(() => {
             <el-dropdown-item divided command="model-config">
               <el-icon><Setting /></el-icon>
               <span>模型配置</span>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="authStore.isAdmin" command="users">
+              <el-icon><UserFilled /></el-icon>
+              <span>部门与账号管理</span>
             </el-dropdown-item>
             <el-dropdown-item v-if="authStore.isAdmin" command="audit">
               <el-icon><Search /></el-icon>
@@ -606,6 +642,10 @@ onMounted(() => {
           <el-menu-item index="/reports">
             <el-icon><FolderOpened /></el-icon>
             <span>报告中心</span>
+          </el-menu-item>
+          <el-menu-item v-if="authStore.isAdmin" index="/users">
+            <el-icon><UserFilled /></el-icon>
+            <span>部门与账号管理</span>
           </el-menu-item>
 
           <template v-if="appStore.uiFlags.show_roadmap">
@@ -864,6 +904,7 @@ onMounted(() => {
 }
 
 .tenant-dropdown-trigger,
+.tenant-readonly-badge,
 .user-dropdown-trigger {
   display: inline-flex;
   align-items: center;
@@ -876,6 +917,10 @@ onMounted(() => {
   font-size: 12.5px;
   cursor: pointer;
   transition: all 0.15s;
+}
+
+.tenant-readonly-badge {
+  cursor: default;
 }
 
 .trigger-icon {
@@ -905,6 +950,12 @@ onMounted(() => {
   background: #f1f5f9;
   color: #334155;
   border: 1px solid #cbd5e1;
+}
+
+.role-tag.dept-admin {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
 }
 
 .role-tag.spec {

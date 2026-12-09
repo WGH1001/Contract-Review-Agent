@@ -45,7 +45,7 @@ from backend import cache as cache_mod
 from backend.utils.user_llm import resolve_user_llm_client
 from backend.worker import TaskWorker
 from core.domain_classifier import classify_finding_domain
-from core.feedback import add_feedback as fb_add_feedback
+from core.feedback import add_feedback as fb_add_feedback, remove_feedback as fb_remove_feedback
 from core.parser import parse_document
 from core.stance_resolver import VALID_ROLES, resolve_stance
 
@@ -677,6 +677,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 )
                 finding.status = 'confirmed'
             elif action == 'reset':
+                fb_remove_feedback(
+                    rule_id=finding.rule_id,
+                    clause_text=clause_text_for_fb,
+                    tenant_id=tenant_code,
+                )
                 finding.status = 'active'
 
             session.flush()

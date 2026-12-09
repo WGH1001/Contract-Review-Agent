@@ -3,7 +3,7 @@
  * 对齐 backend/schemas.py 与 backend/routers/dashboard.py
  */
 
-export type UserRole = 'specialist' | 'admin'
+export type UserRole = 'specialist' | 'dept_admin' | 'admin'
 export type TaskStatus = 'pending' | 'running' | 'confirming' | 'done' | 'failed'
 export type CurrentStep =
   | 'PREPROCESS'
@@ -43,10 +43,12 @@ export interface ResolveStanceResponse {
 }
 
 export interface UserInfo {
+  id?: number
   username: string
   display_name: string
   role: UserRole
   tenant_id: number
+  tenant_name?: string
   /** T42 / T47 首次登录未设置密码标记（true 表示数据库 password_hash 为空） */
   must_change_password?: boolean
 }
@@ -59,9 +61,12 @@ export interface LoginResponse {
 }
 
 export interface MeResponse {
+  id?: number | null
   username: string
+  display_name?: string
   role: UserRole
   tenant_id: number | null
+  tenant_name?: string
 }
 
 /** T42 / T47 POST /api/auth/password 请求体 */
@@ -75,6 +80,65 @@ export interface ChangePasswordResponse {
   status: string
   username: string
   must_change_password: boolean
+  token?: string
+}
+
+export interface TenantOption {
+  id: number
+  code: string
+  name: string
+  label: string
+}
+
+export interface TenantOut {
+  id: number
+  code: string
+  name: string
+  is_active: boolean
+  user_count: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface TenantCreatePayload {
+  name: string
+  code?: string
+}
+
+export interface TenantUpdatePayload {
+  name?: string
+  is_active?: boolean
+}
+
+export interface AdminUserOut {
+  id: number
+  username: string
+  display_name: string
+  role: UserRole
+  tenant_id: number
+  tenant_name: string
+  is_active: boolean
+  last_login_at?: string | null
+  created_at?: string | null
+}
+
+export interface AdminUserCreatePayload {
+  username: string
+  display_name: string
+  password: string
+  role: UserRole
+  tenant_id: number
+}
+
+export interface AdminUserUpdatePayload {
+  display_name?: string
+  role?: UserRole
+  tenant_id?: number
+  is_active?: boolean
+}
+
+export interface AdminUserResetPasswordPayload {
+  new_password: string
 }
 
 export interface TaskProgressMessage {

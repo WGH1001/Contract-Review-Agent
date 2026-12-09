@@ -14,6 +14,7 @@ import AuditLogView from '@/views/AuditLogView.vue'
 import ChangePasswordView from '@/views/ChangePasswordView.vue'
 import KnowledgeView from '@/views/KnowledgeView.vue'
 import ContractDiffView from '@/views/ContractDiffView.vue'
+import UsersManageView from '@/views/UsersManageView.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -79,6 +80,12 @@ const routes: RouteRecordRaw[] = [
     name: 'audit',
     component: AuditLogView,
     meta: { title: '安全审计日志', requiresAdmin: true },
+  },
+  {
+    path: '/users',
+    name: 'users-manage',
+    component: UsersManageView,
+    meta: { title: '部门与账号管理', requiresAdmin: true },
   },
   {
     path: '/knowledge',

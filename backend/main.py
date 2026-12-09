@@ -105,6 +105,7 @@ def create_app(session_factory=None, worker: TaskWorker = None,
             'docs_url': None, 'redoc_url': None, 'openapi_url': None,
         }),
     )
+    app.state.session_factory = session_factory
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
@@ -151,7 +152,7 @@ def create_app(session_factory=None, worker: TaskWorker = None,
     async def audit_write_operations(request: Request, call_next):
         response = await call_next(request)
         try:
-            if request.method in ('POST', 'PUT', 'DELETE') and \
+            if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and \
                     request.url.path.startswith('/api/') and \
                     not request.url.path.startswith(('/api/auth/login', '/api/auth/sso')):
                 payload = auth_mod.verify_token(

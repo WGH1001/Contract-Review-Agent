@@ -9,7 +9,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 
 import { dashboardApi, reportsApi, tasksApi } from '@/api'
 import type { DashboardStats, TaskOut } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 
 echarts.use([
@@ -44,7 +44,8 @@ const effectiveTenantId = computed<number | undefined>(() => {
 
 const scopeLabel = computed<string>(() => {
   if (scopeMode.value === 'all') {
-    return '全部业务部门汇总（采购部 / 销售部 / 法务部）'
+    const names = authStore.tenantsList.map((t) => t.name).join(' / ')
+    return names ? `全部业务部门汇总（${names}）` : '全部业务部门汇总'
   }
   return authStore.tenantName
 })
@@ -55,8 +56,7 @@ const savedHoursText = computed<string>(() => {
 })
 
 function getTenantNameById(tid: number): string {
-  const matched = TENANT_OPTIONS.find((t) => t.id === tid)
-  return matched ? matched.name : `部门#${tid}`
+  return authStore.getTenantName(tid)
 }
 
 async function fetchDashboardData(): Promise<void> {
@@ -285,7 +285,7 @@ onUnmounted(() => {
       </div>
 
       <div class="hd-actions">
-        <el-radio-group v-model="scopeMode" size="default">
+        <el-radio-group v-if="authStore.isAdmin" v-model="scopeMode" size="default">
           <el-radio-button value="current">
             当前部门 ({{ authStore.tenantName }})
           </el-radio-button>

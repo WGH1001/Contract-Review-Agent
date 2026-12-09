@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Document } from '@element-plus/icons-vue'
 // ElMessage 由 AutoImport 深路径自动注入（T28 规范：禁止根 barrel 导入）
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 import { type DemoAccountItem, useAppStore } from '@/stores/app'
 
 const router = useRouter()
@@ -14,7 +14,6 @@ const appStore = useAppStore()
 // T29 生产级表单：用户名 + 密码 + 部门 + 登录按钮；演示快捷填入卡片
 const username = ref<string>('')
 const password = ref<string>('')
-const selectedTenantId = ref<number>(3) // 默认法务部 (id=3)
 const loading = ref<boolean>(false)
 // T47 首次使用改密提示状态（与登录后顶部 el-alert 联动）
 const showFirstUseAlert = ref<boolean>(false)
@@ -47,7 +46,7 @@ async function handleLogin(): Promise<void> {
   try {
     const userInfo = await authStore.login(
       username.value.trim(),
-      selectedTenantId.value,
+      undefined,
       password.value,
     )
     const mustChange = Boolean(
@@ -61,7 +60,10 @@ async function handleLogin(): Promise<void> {
       `欢迎回来，${userInfo.display_name}（当前部门：${authStore.tenantName}）`,
     )
     const redirectPath = (route.query.redirect as string) || '/dashboard'
-    if (redirectPath === '/audit' && userInfo.role !== 'admin') {
+    if (
+      (redirectPath === '/audit' || redirectPath === '/knowledge' || redirectPath === '/users') &&
+      userInfo.role !== 'admin'
+    ) {
       await router.push('/dashboard')
     } else if (redirectPath === '/roadmap' && !appStore.uiFlags.show_roadmap) {
       await router.push('/dashboard')
@@ -112,7 +114,7 @@ onMounted(() => {
       <h1>合同风险审查系统</h1>
       <div class="ver-pill">V2.0 企业级合同合规与智能审查平台</div>
 
-      <div class="sec-label">1. 登录凭证</div>
+      <div class="sec-label">登录凭证</div>
       <el-input
         v-model="username"
         class="form-input"
@@ -131,15 +133,6 @@ onMounted(() => {
         @keyup.enter="handleLogin"
       />
 
-      <div class="sec-label">2. 所属业务部门</div>
-      <el-select v-model="selectedTenantId" class="dept-select" size="large">
-        <el-option
-          v-for="item in TENANT_OPTIONS"
-          :key="item.id"
-          :label="item.label"
-          :value="item.id"
-        />
-      </el-select>
 
       <button
         class="enter-btn"

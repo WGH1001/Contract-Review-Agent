@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { auditApi } from '@/api'
 import type { AuditLogOut } from '@/api/types'
-import { TENANT_OPTIONS, useAuthStore } from '@/stores/auth'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -34,9 +34,7 @@ interface TaskQARecord {
 }
 
 function getTenantName(tid?: number | null): string {
-  if (tid == null) return '全局/系统'
-  const found = TENANT_OPTIONS.find((t) => t.id === tid)
-  return found ? found.name : `部门#${tid}`
+  return authStore.getTenantName(tid)
 }
 
 function formatIsoTime(iso?: string | null): string {
@@ -186,7 +184,7 @@ onMounted(() => {
           style="width: 180px"
         >
           <el-option
-            v-for="item in TENANT_OPTIONS"
+            v-for="item in authStore.tenantsList"
             :key="item.id"
             :label="item.label"
             :value="item.id"
