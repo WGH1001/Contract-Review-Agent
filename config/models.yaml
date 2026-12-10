@@ -29,6 +29,6 @@ envs:
       flash: DeepSeek-V4.1-Flash-1017
     chat_options:
       reasoning_effort: low
-    pricing:                           # 计价单位：网关积分 D（非人民币）——输入 0.8 D / 输出 2.8 D 每百万
-      currency: D                       # 仅口径标注，引擎按模型名取价忽略此键
-      GLM-5.3-Flash:  {prompt: 0.0008, completion: 0.0028}
+    pricing:                           # 计价单位：人民币元——输入 2 元 / 输出 8 元每百万
+      currency: CNY                     # 仅口径标注，引擎按模型名取价忽略此键
+      DeepSeek-V4.1-Flash-1017:  {prompt: 0.002, completion: 0.008}
