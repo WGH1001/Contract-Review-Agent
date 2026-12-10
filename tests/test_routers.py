@@ -784,8 +784,8 @@ def test_delete_task_cleans_qa_sessions_fk(api_env):
         assert session.query(QaSession).filter_by(task_id=tid).count() == 0
 
 
-def test_recheck_done_task_creates_new_copy(api_env):
-    """T76：done 任务重新审查 → 新建任务行并重新入队，原任务结果保留；
+def test_recheck_done_task_in_place(api_env):
+    """v2.0.39（方案 A）：done 任务原地重审 → 复用原 task_id、清空旧发现与统计、清去重后重新入队并生成新结果；
     pending/running 任务重新审查 422。"""
     client = api_env["client"]
     worker = api_env["worker"]
@@ -793,28 +793,46 @@ def test_recheck_done_task_creates_new_copy(api_env):
     files = [("files", ("重新审查合同.txt", SAMPLE_CONTRACT_TEXT.encode("utf-8"), "text/plain"))]
     resp = client.post("/api/tasks", data={"mode": "rules", "tenant_id": str(api_env["t1_id"])},
                        files=files)
-    old_id = resp.json()[0]["id"]
+    task_id = resp.json()[0]["id"]
     assert worker.wait_all(timeout=60) is True
-    old_detail = client.get(f"/api/tasks/{old_id}").json()
+    assert task_id in worker._completed_ids
+    old_detail = client.get(f"/api/tasks/{task_id}").json()
     old_finding_count = len(old_detail["findings"])
+    assert old_finding_count >= 5
 
-    recheck = client.post(f"/api/tasks/{old_id}/recheck")
-    assert recheck.status_code == 200
-    new_task = recheck.json()
-    assert new_task["id"] != old_id
-    assert new_task["status"] == "pending"
-    assert new_task["file_name"] == "重新审查合同.txt"
-    assert new_task["mode"] == "rules"
+    # 预先写入一段虚假旧发现与耗时/成本，验证 recheck 原地重审会彻底重置且不翻倍
+    with SessionLocal() as session:
+        t_row = session.query(ReviewTask).filter_by(id=task_id).first()
+        t_row.cost = 1.23
+        t_row.elapsed_sec = 9.9
+        session.add(ReviewFinding(
+            task_id=task_id, rule_id="stale_rule", rule_name="旧残留风险",
+            severity="high", quote="x", message="待清理旧记录", status="active",
+        ))
+        session.commit()
+
+    recheck = client.post(f"/api/tasks/{task_id}/recheck")
+    assert recheck.status_code == 200, recheck.text
+    reset_task = recheck.json()
+    assert reset_task["id"] == task_id
+    assert reset_task["status"] == "pending"
+    assert reset_task["current_step"] is None
+    assert reset_task["error_msg"] is None
+    assert reset_task["elapsed_sec"] is None
+    assert reset_task["cost"] == 0.0
+    assert reset_task["high_count"] == 0
+    assert reset_task["medium_count"] == 0
+    assert reset_task["low_count"] == 0
+    assert reset_task["version_no"] == 1
+    assert reset_task["file_name"] == "重新审查合同.txt"
 
     assert worker.wait_all(timeout=60) is True
-    old_after = client.get(f"/api/tasks/{old_id}").json()["task"]
-    new_after = client.get(f"/api/tasks/{new_task['id']}").json()
-    assert old_after["status"] == "done"
-    assert len(old_detail["findings"]) == old_finding_count  # 原结果保留
-    assert new_after["task"]["status"] == "done"
-    assert len(new_after["findings"]) >= 5
+    after_detail = client.get(f"/api/tasks/{task_id}").json()
+    assert after_detail["task"]["status"] == "done"
+    assert len(after_detail["findings"]) == old_finding_count
+    assert all(f["rule_id"] != "stale_rule" for f in after_detail["findings"])
 
-    # 运行中任务不允许重新审查（新建任务行会与在途线程竞争）
+    # 运行中任务不允许重新审查
     with SessionLocal() as session:
         running = ReviewTask(
             title="运行中任务", file_name="a.txt", file_path="E:/x/a.txt",

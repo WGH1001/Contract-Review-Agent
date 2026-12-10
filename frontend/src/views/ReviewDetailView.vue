@@ -791,28 +791,33 @@ async function handleCancelFromDetail(): Promise<void> {
   }
 }
 
-/** T76：基于原文件与当前规则配置创建新任务，原审查结果保留。 */
+/** v2.0.39（方案 A）：针对当前版本原地重审，覆盖原有结果、不跳版本号并刷新实时进度流。 */
 async function handleRecheckFromDetail(): Promise<void> {
   if (!task.value) return
   try {
     await ElMessageBox.confirm(
-      `将基于原文件「${task.value.file_name}」和当前规则配置创建一条新的审查任务，原任务 #${task.value.id} 的结果会保留。`,
+      '将按当前规则/模型原地重审本版本并覆盖原有结果，版本号不变；如存在按勾选风险生成的分享链接将同步失效',
       '重新审查',
-      { confirmButtonText: '开始重新审查', cancelButtonText: '取消', type: 'info' },
+      { confirmButtonText: '开始原地重审', cancelButtonText: '取消', type: 'warning' },
     )
   } catch {
     return
   }
   rechecking.value = true
   try {
-    const created = await tasksApi.recheck(task.value.id)
-    notificationStore.registerTrackedTask({ taskId: created.id, title: created.title })
-    ElMessage.success(`已创建重新审查任务 #${created.id}`)
-    await router.push(`/tasks/${created.id}`)
+    const updated = await tasksApi.recheck(task.value.id)
+    notificationStore.registerTrackedTask({
+      taskId: updated.id,
+      title: updated.title,
+      status: 'pending',
+    })
+    ElMessage.success('已启动当前版本原地重审，正在实时更新进度')
+    await loadTaskDetail(false)
+    flowKey.value++
   } catch (err: unknown) {
     const detail =
       (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-      (err instanceof Error ? err.message : '重新审查任务创建失败')
+      (err instanceof Error ? err.message : '原地重审发起失败')
     ElMessage.error(detail)
   } finally {
     rechecking.value = false

@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
 
-from backend import worker as worker_mod
+from backend import auth as auth_mod, cache as cache_mod, worker as worker_mod
 from backend.auth import get_optional_user
 from backend.database import get_session_factory
 from backend.models import (
@@ -51,7 +51,6 @@ from backend.schemas import (
     TaskOut,
     TaskProgressMessage,
 )
-from backend import cache as cache_mod
 from backend.utils.user_llm import resolve_user_llm_client
 from backend.worker import TaskWorker
 from core.domain_classifier import classify_finding_domain
@@ -1040,46 +1039,73 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         task_id: int,
         current_user: Optional[dict] = Depends(get_optional_user),
     ):
-        """T76 / T80：基于原文件与当前规则配置创建一条新的审查任务（原任务结果保留）。
+        """v2.0.39（方案 A）：针对当前 task_id 原地重审（保留版本号、版本标签与最终生效版指向）。
 
-        与 retry 的区别：
-            - retry 只针对 failed，复用原任务行并覆盖旧结果；
-            - recheck 针对 done/failed，新建任务行，原任务与历史 findings 原样保留，
-              继承原 project_id，version_no 递增且标签标记“规则重审”，
-              适合“改了规则后想再跑一遍”或“留档对比两次审查结果”。
+        规格：
+            1. 仅 done / failed 任务可原地重审，pending / running 返回 422；
+            2. 校验租户权限（携 Token 时跨部门 403）与原文件可读性；
+            3. 不新建 ReviewTask、不递增 version_no、不修改 version_label，保持 project.final_task_id 不变；
+            4. 清空旧 ReviewFinding 并重置 status='pending'/current_step=None/error_msg=None/
+               elapsed_sec=None/cost=0.0/high_count=0/medium_count=0/low_count=0；
+            5. 对该任务下带勾选子集（selected_finding_ids 非 None）的未撤销 ReportShare 统一置 revoked=True
+               （保留原数组绝不改空列表 []），并更新 ContractProject.updated_at；
+            6. commit() 后先调用 worker.discard_task_records(task_id) 清去重/进度与旧终态帧，再入队并写审计。
         """
         session = session_factory()
         try:
-            original = session.query(ReviewTask).filter_by(id=task_id).first()
-            if original is None:
+            task = session.query(ReviewTask).filter_by(id=task_id).first()
+            if task is None:
                 raise HTTPException(
                     status_code=404,
                     detail=f"审查任务不存在（id={task_id}）",
                 )
             _assert_tenant_access(
-                original.tenant_id,
+                task.tenant_id,
                 current_user,
                 '无权重新审查其他业务部门的审查任务',
             )
-            if original.status not in ('done', 'failed'):
+            if task.status not in ('done', 'failed'):
                 raise HTTPException(
                     status_code=422,
-                    detail=f"仅已完成/失败任务可重新审查，当前状态为 {original.status}",
+                    detail=f"仅已完成/失败任务可重新审查，当前状态为 {task.status}",
                 )
-            resolved = resolve_task_file_path(original.file_path)
+            resolved = resolve_task_file_path(task.file_path)
             if not resolved.is_file():
                 raise HTTPException(
                     status_code=422,
-                    detail=(f"源文件已不存在（{original.file_path}），无法重新审查；"
+                    detail=(f"源文件已不存在（{task.file_path}），无法重新审查；"
                             "请删除该记录后重新上传"),
                 )
-            file_path = original.file_path
-            if not Path(file_path).is_file():
-                file_path = str(resolved)
+            if not Path(task.file_path).is_file():
+                task.file_path = str(resolved)
 
-            tenant = session.query(Tenant).filter_by(id=original.tenant_id).first()
+            # 清理旧发现并重置任务运行/统计字段（不改 version_no / version_label / project_id）
+            session.query(ReviewFinding).filter_by(task_id=task.id).delete()
+            # 仅撤销勾选子集类分享链接，保留 selected_finding_ids 原数组（绝不置 [] 防误显 0 风险）
+            for sh in session.query(ReportShare).filter_by(task_id=task.id, revoked=False).all():
+                if sh.selected_finding_ids is not None:
+                    sh.revoked = True
+
+            task.status = 'pending'
+            task.current_step = None
+            task.error_msg = None
+            task.elapsed_sec = None
+            task.cost = 0.0
+            task.high_count = 0
+            task.medium_count = 0
+            task.low_count = 0
+
+            proj = (
+                session.query(ContractProject).filter_by(id=task.project_id).first()
+                if getattr(task, 'project_id', None) is not None
+                else None
+            )
+            if proj is not None:
+                proj.updated_at = datetime.now()
+
+            tenant = session.query(Tenant).filter_by(id=task.tenant_id).first()
             tenant_code = (tenant.code or 'default') if tenant else 'default'
-            rule_cfg = session.query(RuleConfig).filter_by(tenant_id=original.tenant_id).first()
+            rule_cfg = session.query(RuleConfig).filter_by(tenant_id=task.tenant_id).first()
             disabled_rule_ids = (
                 list(rule_cfg.disabled_rule_ids)
                 if (rule_cfg is not None and rule_cfg.disabled_rule_ids)
@@ -1090,82 +1116,48 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                 if (rule_cfg is not None and rule_cfg.custom_rules)
                 else None
             )
-            raw_sp = getattr(original, 'stance_parsed', None)
+            raw_sp = getattr(task, 'stance_parsed', None)
             stance_ctx = raw_sp if isinstance(raw_sp, dict) and raw_sp else None
 
-            orig_project_id = getattr(original, 'project_id', None)
-            proj = (
-                session.query(ContractProject).filter_by(id=orig_project_id).first()
-                if orig_project_id is not None
-                else None
-            )
-            orig_ver_no = int(getattr(original, 'version_no', None) or 1)
-            if orig_project_id is not None:
-                max_ver = (
-                    session.query(func.max(ReviewTask.version_no))
-                    .filter(ReviewTask.project_id == orig_project_id)
-                    .scalar()
-                )
-                next_ver_no = int(max_ver or orig_ver_no) + 1
-            else:
-                next_ver_no = orig_ver_no + 1
-
-            raw_orig_lbl = (getattr(original, 'version_label', None) or '').strip()
-            base_lbl = (
-                raw_orig_lbl.split('· 规则重审')[0].strip()
-                if raw_orig_lbl
-                else f"V{orig_ver_no}"
-            ) or f"V{orig_ver_no}"
-            recheck_label = f"{base_lbl} · 规则重审"[:64]
-
-            new_task = ReviewTask(
-                project_id=orig_project_id,
-                version_no=next_ver_no,
-                version_label=recheck_label,
-                version_note=f"基于 #{original.id} 同文件按当前规则重新审查",
-                title=original.title,
-                file_name=original.file_name,
-                file_path=file_path,
-                contract_type=original.contract_type,
-                our_side=getattr(original, 'our_side', None),
-                business_scene=getattr(original, 'business_scene', None) or 'general',
-                stance_input=getattr(original, 'stance_input', None),
-                stance_parsed=raw_sp if isinstance(raw_sp, dict) else None,
-                mode=original.mode or 'rules',
-                status='pending',
-                tenant_id=original.tenant_id,
-                creator_id=original.creator_id,
-            )
-            session.add(new_task)
-            if proj is not None:
-                proj.updated_at = datetime.now()
-            session.flush()
             enqueue = {
-                'task_id': new_task.id,
-                'file_path': file_path,
-                'mode': new_task.mode,
-                'tenant_db_id': new_task.tenant_id,
+                'task_id': task.id,
+                'file_path': task.file_path,
+                'mode': task.mode or 'rules',
+                'tenant_db_id': task.tenant_id,
                 'tenant_code': tenant_code,
                 'disabled_rule_ids': disabled_rule_ids,
                 'custom_rules': custom_rules,
-                'our_side': getattr(new_task, 'our_side', None),
-                'business_scene': getattr(new_task, 'business_scene', None) or 'general',
+                'our_side': getattr(task, 'our_side', None),
+                'business_scene': getattr(task, 'business_scene', None) or 'general',
                 'meta_overrides': _build_meta_overrides(rule_cfg),
                 'stance_context': stance_ctx,
             }
-            out = _task_to_out(new_task, proj)
+            out = _task_to_out(task, proj)
             session.commit()
         except HTTPException:
             session.rollback()
             raise
         except Exception as e:
             session.rollback()
-            raise HTTPException(status_code=500, detail=f"重新审查任务创建失败：{e}") from e
+            raise HTTPException(status_code=500, detail=f"重新审查任务发起失败：{e}") from e
         finally:
             session.close()
 
+        worker.discard_task_records(task_id)
         worker.submit_task(**enqueue)
         cache_mod.invalidate_dashboard()
+        audit_user = str((current_user or {}).get('sub') or 'anonymous')
+        audit_role = str((current_user or {}).get('role') or 'anonymous')
+        audit_tid = (current_user or {}).get('tenant_id', enqueue['tenant_db_id'])
+        auth_mod.record_audit(
+            session_factory,
+            user_name=audit_user,
+            role=audit_role,
+            tenant_id=audit_tid,
+            action='recheck_task',
+            target=f'task:{task_id}',
+            detail=f"in_place=True, version={out.version_label or 'V1'}",
+        )
         return out
 
     @router.post('/{task_id}/retry', response_model=TaskOut)
@@ -1176,12 +1168,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
 
         规格:
             1. 仅 status='failed' 的任务可重试，其余状态 422（人话）；
-            2. 可选 Form 字段 mode：切换审查模式（rules↔llm），缺省沿用原模式；
-            3. 源文件已不存在 → 422（"请删除该记录后重新上传"）；
-            4. 重置 status='pending' / current_step=None / error_msg=None；
-               旧 findings 由 worker 执行时自动清理防翻倍（T20 机制）；
-            5. T29 后 core/parser 对扫描件 PDF 自动 OCR，故无需 enable_ocr
-               参数——重试即自动走 OCR 兜底。
+            2. 携 Token 时校验跨部门 403（无 Token 保兼容）；
+            3. 可选 Form 字段 mode：切换审查模式（rules↔llm），缺省沿用原模式；
+            4. 源文件已不存在 → 422（"请删除该记录后重新上传"）；
+            5. 重置 status='pending' / current_step=None / error_msg=None；
+               commit() 后先调用 worker.discard_task_records(task_id) 再入队。
         """
         if mode is not None and mode not in TASK_MODES:
             raise HTTPException(
@@ -1197,6 +1188,11 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
                     status_code=404,
                     detail=f"审查任务不存在（id={task_id}）",
                 )
+            _assert_tenant_access(
+                task.tenant_id,
+                current_user,
+                '无权重试其他业务部门的审查任务',
+            )
             if task.status != 'failed':
                 raise HTTPException(
                     status_code=422,
@@ -1266,6 +1262,7 @@ def create_tasks_router(session_factory, worker: TaskWorker) -> APIRouter:
         finally:
             session.close()
 
+        worker.discard_task_records(task_id)
         worker.submit_task(**enqueue)
         cache_mod.invalidate_dashboard()
         return out

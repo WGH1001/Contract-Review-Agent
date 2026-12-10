@@ -576,23 +576,29 @@ async function handleCancelTask(row: Pick<TaskOut, 'id' | 'title'>): Promise<voi
 async function handleRecheck(row: Pick<TaskOut, 'id' | 'title' | 'file_name'>): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `将基于原文件「${row.file_name}」和当前规则配置创建一条新的规则重审节点（保留原版本结果）。`,
-      '同文件重新审查',
-      { confirmButtonText: '开始重新审查', cancelButtonText: '取消', type: 'info' },
+      '将按当前规则/模型原地重审本版本并覆盖原有结果，版本号不变；如存在按勾选风险生成的分享链接将同步失效',
+      '重新审查',
+      { confirmButtonText: '开始原地重审', cancelButtonText: '取消', type: 'warning' },
     )
   } catch {
     return
   }
   recheckLoadingId.value = row.id
   try {
-    const created = await tasksApi.recheck(row.id)
-    notificationStore.registerTrackedTask({ taskId: created.id, title: created.title })
-    ElMessage.success(`已创建规则重审节点「${created.version_label || `#${created.id}`}」，原版本结果保留`)
+    const updated = await tasksApi.recheck(row.id)
+    notificationStore.registerTrackedTask({
+      taskId: updated.id,
+      title: updated.title,
+      status: 'pending',
+    })
+    ElMessage.success(
+      `已启动「${updated.version_label || `#${updated.id}`}」原地重审，原版本号不变`,
+    )
     await fetchCurrentView(true)
   } catch (err: unknown) {
     const detail =
       (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-      (err instanceof Error ? err.message : '重新审查任务创建失败')
+      (err instanceof Error ? err.message : '原地重审发起失败')
     ElMessage.error(detail)
   } finally {
     recheckLoadingId.value = null
@@ -1165,7 +1171,7 @@ onUnmounted(() => {
                         :loading="recheckLoadingId === ver.id"
                         @click="handleRecheck(ver)"
                       >
-                        规则重审
+                        重新审查
                       </el-button>
                       <el-button
                         v-if="ver.status === 'done' || ver.status === 'failed'"

@@ -299,8 +299,9 @@ def test_02_multi_version_iteration_final_mark_search_and_biz_status(t80_env):
         assert "update_project" in actions
 
 
-def test_03_recheck_shared_file_protection_and_ocr_json_cleanup(t80_env):
-    """T76 recheck 归回原主任务且带重审标签；共用 file_path 删单版本绝不误删仍在用原文件，引用归零才清原文件+.ocr.txt+.ocr.json。"""
+def test_03_recheck_in_place_and_shared_file_protection(t80_env):
+    """原地重审（方案 A）：不占版本号、不改 version_label/final_task_id、后续真 V2 不跳号、
+    不被 worker 去重跳过、带勾选子集分享置 revoked=True（不改 []）；并验证共用 file_path 删单版防误删。"""
     client = t80_env["client"]
     worker = t80_env["worker"]
 
@@ -321,24 +322,110 @@ def test_03_recheck_shared_file_protection_and_ocr_json_cleanup(t80_env):
     ocr_txt.write_text("ocr text", encoding="utf-8", newline="\n")
     ocr_json.write_text('{"pages":[]}', encoding="utf-8", newline="\n")
     assert worker.wait_all(timeout=60) is True
+    assert t1["id"] in worker._completed_ids
+    assert worker.broadcaster.latest(t1["id"]).status == "done"
 
-    # 触发 recheck → 归属同一 project_id，version_no 递增且标签带“规则重审”
-    rc = client.post(f"/api/tasks/{t1['id']}/recheck", headers=t80_env["legal_headers"])
-    assert rc.status_code == 200, rc.text
-    t2 = rc.json()
-    assert t2["project_id"] == proj_id
-    assert t2["version_no"] == 2
-    assert "规则重审" in (t2["version_label"] or "")
-    assert worker.wait_all(timeout=60) is True
-
-    # 标记 t1 为最终版后删掉 t1：
-    # 1) project.final_task_id 必须自动清空；
-    # 2) 因 t2 仍共用同一 file_path，原文件及 .ocr.txt/.ocr.json 必须保留！
+    # 标定 t1 为最终版，并分别创建 1 条“勾选子集分享”和 1 条“全量有效分享”
     client.post(
         f"/api/projects/{proj_id}/final-version",
         json={"task_id": t1["id"]},
         headers=t80_env["legal_headers"],
     )
+    detail_before = client.get(f"/api/tasks/{t1['id']}", headers=t80_env["legal_headers"]).json()
+    first_fid = detail_before["findings"][0]["id"]
+    sh_subset = client.post(
+        f"/api/tasks/{t1['id']}/shares",
+        json={"finding_ids": [first_fid], "title": "勾选子集分享"},
+        headers=t80_env["legal_headers"],
+    )
+    assert sh_subset.status_code == 200
+    sh_full = client.post(
+        f"/api/tasks/{t1['id']}/shares",
+        json={"finding_ids": None, "title": "全量有效分享"},
+        headers=t80_env["legal_headers"],
+    )
+    assert sh_full.status_code == 200
+
+    with t80_env["SessionLocal"]() as session:
+        proj_before = session.query(ContractProject).filter_by(id=proj_id).first()
+        old_updated_at = proj_before.updated_at
+
+    # 触发原地 recheck → 同一 task_id、版本号与标签不变、final_task_id 保持、勾选子集分享失效
+    rc = client.post(f"/api/tasks/{t1['id']}/recheck", headers=t80_env["legal_headers"])
+    assert rc.status_code == 200, rc.text
+    re_out = rc.json()
+    assert re_out["id"] == t1["id"]
+    assert re_out["project_id"] == proj_id
+    assert re_out["version_no"] == 1
+    assert re_out["version_label"] == "V1"
+    assert re_out["is_final"] is True
+    assert re_out["status"] == "pending"
+    assert re_out["current_step"] is None
+    assert re_out["error_msg"] is None
+    assert re_out["elapsed_sec"] is None
+    assert re_out["cost"] == 0.0
+    assert re_out["high_count"] == 0
+    assert re_out["medium_count"] == 0
+    assert re_out["low_count"] == 0
+
+    with t80_env["SessionLocal"]() as session:
+        sub_row = session.query(ReportShare).filter_by(id=sh_subset.json()["id"]).first()
+        full_row = session.query(ReportShare).filter_by(id=sh_full.json()["id"]).first()
+        assert sub_row.revoked is True
+        assert sub_row.selected_finding_ids == [first_fid]  # 绝不置 []
+        assert full_row.revoked is False
+        proj_mid = session.query(ContractProject).filter_by(id=proj_id).first()
+        assert proj_mid.final_task_id == t1["id"]
+        assert proj_mid.updated_at >= old_updated_at
+        assert session.query(ReviewTask).filter_by(project_id=proj_id).count() == 1
+        assert session.query(AuditLog).filter_by(action="recheck_task", target=f"task:{t1['id']}").count() >= 1
+
+    # 公开访问已失效的勾选子集分享应返回 410
+    pub_sub = client.get(f"/api/shares/{sh_subset.json()['token']}")
+    assert pub_sub.status_code == 410
+
+    # 已完成任务原地重审不能被 worker._completed_ids 跳过，必须再次进入 done
+    assert worker.wait_all(timeout=60) is True
+    detail_after = client.get(f"/api/tasks/{t1['id']}", headers=t80_env["legal_headers"]).json()
+    assert detail_after["task"]["status"] == "done"
+    assert len(detail_after["findings"]) >= 1
+
+    # 后续上传真 V2 修订版：版本号必须顺承为 V2（不跳到 V3）
+    r_v2 = client.post(
+        f"/api/projects/{proj_id}/versions",
+        data={"mode": "rules"},
+        files={"file": ("共享原件测试_v2.txt", SAMPLE_CONTRACT_V2.encode("utf-8"), "text/plain")},
+        headers=t80_env["legal_headers"],
+    )
+    assert r_v2.status_code == 200, r_v2.text
+    v2 = r_v2.json()
+    assert v2["version_no"] == 2
+    assert v2["version_label"] == "V2"
+    assert worker.wait_all(timeout=60) is True
+
+    # 删掉 V2 后，再构造同一 file_path 的共用任务测试 _cleanup_unreferenced_upload_files 防误删
+    del_v2 = client.delete(f"/api/tasks/{v2['id']}", headers=t80_env["legal_headers"])
+    assert del_v2.status_code == 200
+
+    with t80_env["SessionLocal"]() as session:
+        shared_twin = ReviewTask(
+            project_id=proj_id,
+            version_no=3,
+            version_label="V3",
+            title="同文件引用测试",
+            file_name="共享原件测试.txt",
+            file_path=str(src_file),
+            mode="rules",
+            status="done",
+            tenant_id=t80_env["legal_id"],
+        )
+        session.add(shared_twin)
+        session.commit()
+        twin_id = shared_twin.id
+
+    # 删掉 final 版本 t1：
+    # 1) project.final_task_id 必须自动清空；
+    # 2) 因 shared_twin 仍共用同一 file_path，原文件及 .ocr.txt/.ocr.json 必须保留！
     del1 = client.delete(f"/api/tasks/{t1['id']}", headers=t80_env["legal_headers"])
     assert del1.status_code == 200
     assert del1.json()["removed_files"] == []
@@ -350,8 +437,8 @@ def test_03_recheck_shared_file_protection_and_ocr_json_cleanup(t80_env):
     assert proj_after_del1["final_task_id"] is None
     assert proj_after_del1["version_count"] == 1
 
-    # 再删最后一条引用 t2 → 引用归零，原文件 + .ocr.txt + .ocr.json 全部清理，且空项目不崩溃
-    del2 = client.delete(f"/api/tasks/{t2['id']}", headers=t80_env["legal_headers"])
+    # 再删最后一条引用 shared_twin → 引用归零，原文件 + .ocr.txt + .ocr.json 全部清理，且空项目不崩溃
+    del2 = client.delete(f"/api/tasks/{twin_id}", headers=t80_env["legal_headers"])
     assert del2.status_code == 200
     removed = del2.json()["removed_files"]
     assert src_file.name in removed
@@ -498,6 +585,7 @@ def test_05_tenant_isolation_and_admin_cross_tenant_export_zip(t80_env):
     ).status_code == 403
     assert client.delete(f"/api/projects/{leg_proj_id}", headers=t80_env["sales_headers"]).status_code == 403
     assert client.post(f"/api/tasks/{leg_t1['id']}/recheck", headers=t80_env["sales_headers"]).status_code == 403
+    assert client.post(f"/api/tasks/{leg_t1['id']}/retry", headers=t80_env["sales_headers"]).status_code == 403
     assert client.delete(f"/api/tasks/{leg_t1['id']}", headers=t80_env["sales_headers"]).status_code == 403
     assert client.post(
         "/api/tasks",

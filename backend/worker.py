@@ -117,6 +117,11 @@ class ProgressBroadcaster:
         with self._lock:
             return self._latest.get(int(task_id))
 
+    def clear(self, task_id: int) -> None:
+        """清理该任务缓存的最近一帧（原地重审/重试/删行前清空旧终态帧）。"""
+        with self._lock:
+            self._latest.pop(int(task_id), None)
+
 
 class TaskWorker:
     """后台任务队列 + 并发调度器 + 状态持久化 + SSE 广播。"""
@@ -240,12 +245,14 @@ class TaskWorker:
             return False
 
     def discard_task_records(self, task_id: int) -> None:
-        """T35：任务行被删除时由路由层调用，同步清理内存去重/进度集合。
+        """T35 / v2.0.39：删行或原地重审/重试时清理去重集合、进度缓存与旧终态广播帧。
 
-        背景：SQLite rowid 删除后可复用，若不清理内存中的"已完成"记忆，
-        复用同 id 的新任务会被 submit_task 幂等静默跳过、永远 pending。
+        背景：SQLite rowid 复用以及原地 recheck/retry 时，必须同时清掉
+        _completed_ids / Redis 去重集 / _max_progress 与 broadcaster._latest 旧终态帧，
+        防止 submit_task 幂等跳过或详情页重连 SSE 立即收到旧 done/failed 帧而秒断。
         """
         tid = int(task_id)
+        self.broadcaster.clear(tid)
         with self._lock:
             self._completed_ids.discard(tid)
             if self._redis is not None:
