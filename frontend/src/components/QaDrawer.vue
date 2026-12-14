@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { qaApi } from '@/api'
-import { streamQaAsk } from '@/api/qaStream'
+import { buildQaHistory, streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
 import type { QaMessage } from '@/api/types'
 import QaMessageList from './QaMessageList.vue'
@@ -124,6 +124,8 @@ async function handleSendQuestion(question: string): Promise<void> {
   if (!clean || sending.value) return
 
   const list = ensureTaskSession(props.taskId, props.contractTitle)
+  // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
+  const historyPayload = buildQaHistory(list)
   list.push({
     id: `u-${Date.now()}`,
     role: 'user',
@@ -155,6 +157,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: props.taskId,
         question: clean,
         reasoning_effort: effortMode.value,
+        history: historyPayload.length > 0 ? historyPayload : undefined,
       },
       {
         signal: controller.signal,
@@ -234,6 +237,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: props.taskId,
         question: clean,
         reasoning_effort: effortMode.value,
+        history: historyPayload.length > 0 ? historyPayload : undefined,
       })
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()

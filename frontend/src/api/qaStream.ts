@@ -1,5 +1,25 @@
-import type { QARequest, ReActStepItem } from './types'
+import type { QAHistoryMessage, QaMessage, QARequest, ReActStepItem } from './types'
 import { useAuthStore } from '@/stores/auth'
+
+/**
+ * T82：从前端会话消息列表中提取干净的多轮历史上下文（必须在 push 当前提问与占位气泡前调用）。
+ * 规则：仅保留 role='user'|'assistant'、映射 QaMessage.text -> content、过滤 welcome-* /
+ * isError / loading / streaming 与空白文本，并切片保留最近 maxMessages 条（默认 6 轮 = 12 条）。
+ */
+export function buildQaHistory(list: QaMessage[], maxMessages = 12): QAHistoryMessage[] {
+  const cleaned: QAHistoryMessage[] = []
+  for (const msg of list) {
+    if (!msg) continue
+    if (msg.role !== 'user' && msg.role !== 'assistant') continue
+    const idStr = String(msg.id ?? '')
+    if (idStr.startsWith('welcome-')) continue
+    if (msg.isError || msg.loading || msg.streaming) continue
+    const content = (msg.text || '').trim()
+    if (!content) continue
+    cleaned.push({ role: msg.role, content })
+  }
+  return maxMessages > 0 ? cleaned.slice(-maxMessages) : cleaned
+}
 
 export type StepEvent = ReActStepItem
 

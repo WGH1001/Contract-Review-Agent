@@ -341,6 +341,12 @@ def create_qa_router(session_factory) -> APIRouter:
         user_client, supports_effort = _resolve_user_custom_client(session_factory, user)
         effective_effort = req.reasoning_effort if supports_effort else 'low'
 
+        raw_history = getattr(req, 'history', None)
+        history_payload = (
+            [{'role': m.role, 'content': m.content} for m in raw_history]
+            if raw_history
+            else None
+        )
         try:
             active_client = user_client if user_client is not None else _resolve_default_qa_client()
             qa_resp = run_legal_qa(
@@ -351,6 +357,7 @@ def create_qa_router(session_factory) -> APIRouter:
                 max_steps=req.max_steps,
                 tenant_id=tenant_code,
                 reasoning_effort=effective_effort,
+                history=history_payload,
             )
         except (ValueError, TypeError) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
@@ -382,6 +389,13 @@ def create_qa_router(session_factory) -> APIRouter:
         user_client, supports_effort = _resolve_user_custom_client(session_factory, user)
         effective_effort = body.reasoning_effort if supports_effort else 'low'
 
+        raw_history = getattr(body, 'history', None)
+        history_payload = (
+            [{'role': m.role, 'content': m.content} for m in raw_history]
+            if raw_history
+            else None
+        )
+
         def _event_generator():
             try:
                 active_client = user_client if user_client is not None else _resolve_default_qa_client()
@@ -393,6 +407,7 @@ def create_qa_router(session_factory) -> APIRouter:
                     max_steps=body.max_steps,
                     tenant_id=tenant_code,
                     reasoning_effort=effective_effort,
+                    history=history_payload,
                 ):
                     payload_str = json.dumps(frame, ensure_ascii=False)
                     yield f"data: {payload_str}\n\n"

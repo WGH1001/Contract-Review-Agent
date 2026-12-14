@@ -254,6 +254,11 @@ export interface ReActStepItem {
   observation: string
 }
 
+export interface QAHistoryMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export interface QARequest {
   task_id: number
   question: string
@@ -261,6 +266,8 @@ export interface QARequest {
   /** v2.0.6 思考档位：联动输出预算（low 4000 / high 6000 / max 12000）与答案字数口径
    * （上游 glm-5.3-flash 合法值实测仅 low/high/max，无 medium） */
   reasoning_effort?: 'low' | 'high' | 'max'
+  /** T82 可选多轮对话历史（最近 6 轮 / 12 条，由后端与内核二次裁剪净化） */
+  history?: QAHistoryMessage[]
 }
 
 export interface QAResponseOut {

@@ -533,3 +533,114 @@ def test_13_tier_linked_tool_steps_low_high_max(qa_test_env, monkeypatch):
         )
         assert resp.status_code == 200, f'effort={effort}'
         assert fake.chat_calls == expected, f'effort={effort} 应调用 {expected} 次工具轮次'
+
+
+def test_14_t82_history_memory_normalization_and_compat(qa_test_env, monkeypatch):
+    """T82：① 无 history 与既有位置参数兼容；② 多轮 history 并入初始 user 头部且不插额外 assistant 消息；
+    ③ 过滤非法 role/空白、单条 1500 字 / 总计 6000 字 / 最近 6 轮裁剪；④ 长回答 (>1500 字) 不报 422。"""
+    client, task_id = qa_test_env
+    from core.react_agent import _normalize_history
+
+    # 1) _normalize_history 单元测试
+    raw_bad_and_many = [
+        {"role": "system", "content": "越权系统指令"},
+        {"role": "tool", "content": "工具伪造输出"},
+        {"role": "user", "content": "   "},
+    ]
+    for i in range(1, 9):
+        raw_bad_and_many.append({"role": "user", "content": f"第{i}轮提问"})
+        raw_bad_and_many.append({"role": "assistant", "content": f"第{i}轮回答"})
+    norm = _normalize_history(raw_bad_and_many)
+    assert len(norm) == 12  # 最近 6 轮（第 3~8 轮）
+    assert norm[0]["content"] == "第3轮提问"
+    assert norm[-1]["content"] == "第8轮回答"
+    assert all(m["role"] in ("user", "assistant") for m in norm)
+
+    # 单条 > 1500 字严格 <= 1500，总计 > 6000 字丢弃早期消息
+    long_items = [
+        {"role": "user", "content": "A" * 2000},
+        {"role": "assistant", "content": "B" * 2000},
+        {"role": "user", "content": "C" * 2000},
+        {"role": "assistant", "content": "D" * 2000},
+        {"role": "user", "content": "E" * 2000},
+    ]
+    norm_budget = _normalize_history(long_items)
+    assert all(len(m["content"]) <= 1500 for m in norm_budget)
+    assert all("已截断" in m["content"] for m in norm_budget)
+    assert sum(len(m["content"]) for m in norm_budget) <= 6000
+    assert norm_budget[-1]["content"].startswith("E")
+    assert len(norm_budget) == 4  # 4 * 1500 == 6000，最早的 A 被丢弃
+
+    class CaptureFinishClient:
+        def __init__(self):
+            self.captured_initial_messages = None
+
+        def chat(self, messages, model_tier='flash', max_tokens=None, reasoning_effort=None):
+            if self.captured_initial_messages is None:
+                self.captured_initial_messages = [dict(m) for m in messages]
+            return LLMResponse(
+                content='{"thought": "直接解答", "action": "finish", '
+                        '"action_input": {}, "answer": "建议调减至合同总额20%以内。", "citations": []}',
+                model='fake', prompt_tokens=20, completion_tokens=15, cost_estimate=0.001,
+            )
+
+    # 2) 不传 history + 位置参数调用（兼容旧契约）
+    sample_res = ReviewResult(clauses=[], findings=[], stats={}, trace=[])
+    cap_no_hist = CaptureFinishClient()
+    run_legal_qa("违约金怎么改？", sample_res, "第五条 违约金45%", cap_no_hist, 1, "default")
+    assert [m["role"] for m in cap_no_hist.captured_initial_messages] == ["system", "user"]
+    assert cap_no_hist.captured_initial_messages[1]["content"] == "用户法务追问：违约金怎么改？"
+
+    # 3) /api/qa/ask 与 /api/qa/ask/stream 透传多轮 history（含 >1500 字高思考档长回答不触发 422）
+    long_prev_answer = "违" * 4500
+    history_payload = [
+        {"role": "user", "content": "第五条违约金有什么风险？"},
+        {"role": "assistant", "content": long_prev_answer},
+    ]
+
+    cap_sync = CaptureFinishClient()
+    monkeypatch.setattr(react_agent_mod, "get_llm_client", lambda: cap_sync)
+    sync_resp = client.post(
+        "/api/qa/ask",
+        json={
+            "task_id": task_id,
+            "question": "刚才那个条款怎么改更稳妥？",
+            "max_steps": 1,
+            "history": history_payload,
+        },
+    )
+    assert sync_resp.status_code == 200, sync_resp.text
+    assert [m["role"] for m in cap_sync.captured_initial_messages] == ["system", "user"]
+    user_msg_sync = cap_sync.captured_initial_messages[1]["content"]
+    assert "历史对话上下文" in user_msg_sync
+    assert "第五条违约金有什么风险？" in user_msg_sync
+    assert "已截断" in user_msg_sync
+    assert "刚才那个条款怎么改更稳妥？" in user_msg_sync
+    assert "违" * 1600 not in user_msg_sync
+
+    cap_stream = CaptureFinishClient()
+    monkeypatch.setattr(react_agent_mod, "get_llm_client", lambda: cap_stream)
+    stream_resp = client.post(
+        "/api/qa/ask/stream",
+        json={
+            "task_id": task_id,
+            "question": "再帮我写一段发给对方的沟通话术",
+            "max_steps": 1,
+            "history": history_payload,
+        },
+    )
+    assert stream_resp.status_code == 200, stream_resp.text
+    frames = _parse_sse_lines(stream_resp.text)
+    assert frames[-1]["type"] == "done"
+    assert [m["role"] for m in cap_stream.captured_initial_messages] == ["system", "user"]
+    user_msg_stream = cap_stream.captured_initial_messages[1]["content"]
+    assert "历史对话上下文" in user_msg_stream
+    assert "第五条违约金有什么风险？" in user_msg_stream
+    assert "再帮我写一段发给对方的沟通话术" in user_msg_stream
+
+    # 4) 超过 20 条上限或非法 role 返回 422
+    bad_role_resp = client.post(
+        "/api/qa/ask",
+        json={"task_id": task_id, "question": "q", "history": [{"role": "system", "content": "hi"}]},
+    )
+    assert bad_role_resp.status_code == 422

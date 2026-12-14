@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 
 import { modelConfigApi, qaApi, tasksApi } from '@/api'
-import { streamQaAsk } from '@/api/qaStream'
+import { buildQaHistory, streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
 import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
@@ -365,6 +365,8 @@ async function handleSendQuestion(question: string): Promise<void> {
   const activeTask = selectedTask.value
   const list = ensureSession(activeTask)
   const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
+  // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
+  const historyPayload = buildQaHistory(list)
 
   list.push({
     id: `u-${Date.now()}`,
@@ -428,6 +430,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: activeTask.id,
         question: clean,
         reasoning_effort: effectiveEffort,
+        history: historyPayload.length > 0 ? historyPayload : undefined,
       },
       {
         signal: controller.signal,
@@ -517,6 +520,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         task_id: activeTask.id,
         question: clean,
         reasoning_effort: effectiveEffort,
+        history: historyPayload.length > 0 ? historyPayload : undefined,
       })
 
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))

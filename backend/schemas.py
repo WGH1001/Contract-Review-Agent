@@ -207,6 +207,12 @@ class RulesResponse(BaseModel):
     available_rules: list[RuleMetaItem]
 
 
+class QAHistoryMessage(BaseModel):
+    """T82 法务问答多轮历史单条消息（content 放宽至 20000 字避免高思考档长回答触发下轮 422）。"""
+    role: Literal['user', 'assistant']
+    content: str = Field(min_length=1, max_length=20000)
+
+
 class QARequest(BaseModel):
     """POST /api/qa/ask 请求体。"""
     question: str = Field(min_length=1)
@@ -216,6 +222,8 @@ class QARequest(BaseModel):
     # v2.0.6 思考档位：联动输出预算（low 4000 / high 6000 / max 12000）与提示词字数口径
     # （上游合法值实测仅 low/high/max，无 medium）
     reasoning_effort: Literal['low', 'high', 'max'] = 'low'
+    # T82：可选多轮对话历史（内核按最近 6 轮 / 单条 1500 字 / 总计 6000 字裁剪并净化）
+    history: Optional[list[QAHistoryMessage]] = Field(default=None, max_length=20)
 
 
 class QAResponseOut(BaseModel):
