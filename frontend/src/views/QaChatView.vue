@@ -419,44 +419,54 @@ function handleTaskSelectChange(newId: number): void {
   }
 }
 
+const INTERRUPTED_SUFFIX = '（已中断生成）'
+const INTERRUPTED_EMPTY_TEXT = '（已中断当前流式生成）'
+const sentAttachmentsByUserMsgId = new Map<string, QaAttachmentExtractOut[]>()
+let activeStopTypewriter: (() => void) | null = null
+
+function isCancelError(err: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true
+  if (err && typeof err === 'object') {
+    const e = err as { name?: string; code?: string }
+    if (e.name === 'AbortError' || e.name === 'CanceledError' || e.code === 'ERR_CANCELED') {
+      return true
+    }
+  }
+  return false
+}
+
+function handleStopGeneration(): void {
+  activeStopTypewriter?.()
+  activeStopTypewriter = null
+  abortActiveStream()
+}
+
 function handleClearCurrentSession(): void {
   if (!selectedTask.value || sending.value) return
   clearPendingAttachments()
+  sentAttachmentsByUserMsgId.clear()
   sessionMap.value[selectedTask.value.id] = [buildWelcomeMessage(selectedTask.value)]
   ElMessage.info('已重置当前合同的问答会话上下文')
 }
 
-async function handleSendQuestion(question: string): Promise<void> {
-  const clean = question.trim()
-  if (!clean || sending.value || !selectedTask.value) return
-
-  const activeTask = selectedTask.value
-  const list = ensureSession(activeTask)
-  const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
-  // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
-  const historyPayload = buildQaHistory(list)
-  // T85：快照本轮补充附件载荷与轻量元信息（qa_sessions 仅持久化元信息，不存原文）
-  const { payload: attachPayload, metas: attachMetas } = buildQaAttachmentPayload(
-    pendingAttachments.value,
-  )
-  clearPendingAttachments()
-
-  list.push({
-    id: `u-${Date.now()}`,
-    role: 'user',
-    text: clean,
-    attachments: attachMetas.length > 0 ? attachMetas : undefined,
-  })
-
-  const placeholderId = `a-${Date.now()}`
-  list.push({
-    id: placeholderId,
-    role: 'assistant',
-    text: '',
-    steps: [],
-    loading: true,
-    streaming: true,
-  })
+async function executeQaTurn(params: {
+  activeTask: TaskOut
+  list: QaMessage[]
+  placeholderId: string
+  question: string
+  historyPayload: ReturnType<typeof buildQaHistory>
+  attachPayload: QaAttachmentExtractOut[]
+  effectiveEffort: 'low' | 'high' | 'max'
+}): Promise<void> {
+  const {
+    activeTask,
+    list,
+    placeholderId,
+    question: clean,
+    historyPayload,
+    attachPayload,
+    effectiveEffort,
+  } = params
 
   sending.value = true
   const startMs = performance.now()
@@ -478,7 +488,11 @@ async function handleSendQuestion(question: string): Promise<void> {
       clearInterval(twTimer)
       twTimer = null
     }
+    if (activeStopTypewriter === stopTypewriter) {
+      activeStopTypewriter = null
+    }
   }
+  activeStopTypewriter = stopTypewriter
   const startTypewriter = () => {
     if (twTimer !== null) return
     twTimer = setInterval(() => {
@@ -496,6 +510,25 @@ async function handleSendQuestion(question: string): Promise<void> {
       target.text += take
       if (!twQueue && !target.streaming) stopTypewriter()
     }, 25)
+  }
+
+  const settleInterrupted = (target: QaMessage | undefined): void => {
+    stopTypewriter()
+    twQueue = ''
+    if (!target) return
+    target.loading = false
+    target.streaming = false
+    const partial = (target.text || '').trim()
+    if (partial) {
+      target.isError = false
+      if (!partial.endsWith(INTERRUPTED_SUFFIX)) {
+        target.text = `${partial}\n\n${INTERRUPTED_SUFFIX}`
+      }
+      void persistSessionFor(activeTask.id, target.text)
+    } else {
+      target.isError = true
+      target.text = INTERRUPTED_EMPTY_TEXT
+    }
   }
 
   try {
@@ -561,17 +594,8 @@ async function handleSendQuestion(question: string): Promise<void> {
       },
     )
   } catch (streamErr: unknown) {
-    if (controller.signal.aborted || (streamErr instanceof Error && streamErr.name === 'AbortError')) {
-      stopTypewriter()
-      twQueue = ''
-      const target = getTarget()
-      if (target) {
-        target.loading = false
-        target.streaming = false
-        if (!target.text) {
-          target.text = '（已中断当前流式生成）'
-        }
-      }
+    if (isCancelError(streamErr, controller.signal)) {
+      settleInterrupted(getTarget())
       return
     }
 
@@ -591,13 +615,16 @@ async function handleSendQuestion(question: string): Promise<void> {
     }
 
     try {
-      const res = await qaApi.ask({
-        task_id: activeTask.id,
-        question: clean,
-        reasoning_effort: effectiveEffort,
-        history: historyPayload.length > 0 ? historyPayload : undefined,
-        attachments: attachPayload.length > 0 ? attachPayload : undefined,
-      })
+      const res = await qaApi.ask(
+        {
+          task_id: activeTask.id,
+          question: clean,
+          reasoning_effort: effectiveEffort,
+          history: historyPayload.length > 0 ? historyPayload : undefined,
+          attachments: attachPayload.length > 0 ? attachPayload : undefined,
+        },
+        controller.signal,
+      )
 
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()
@@ -616,11 +643,13 @@ async function handleSendQuestion(question: string): Promise<void> {
         fallbackTarget.promptTokens = res.prompt_tokens
         fallbackTarget.completionTokens = res.completion_tokens
       }
-      // T44：兼容模式答案同样持久化
-      if (selectedTaskId.value != null) {
-        void persistSessionFor(selectedTaskId.value, res.answer || '')
-      }
+      // T44：兼容模式答案同样持久化（绑定当前轮 activeTask.id）
+      void persistSessionFor(activeTask.id, res.answer || '')
     } catch (err: unknown) {
+      if (isCancelError(err, controller.signal)) {
+        settleInterrupted(getTarget())
+        return
+      }
       const axiosErr = err as {
         response?: { status?: number; data?: { detail?: string } }
         message?: string
@@ -646,6 +675,100 @@ async function handleSendQuestion(question: string): Promise<void> {
     }
     sending.value = false
   }
+}
+
+async function handleSendQuestion(question: string): Promise<void> {
+  const clean = question.trim()
+  if (!clean || sending.value || !selectedTask.value) return
+
+  const activeTask = selectedTask.value
+  const list = ensureSession(activeTask)
+  const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
+  // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
+  const historyPayload = buildQaHistory(list)
+  // T85：快照本轮补充附件载荷与轻量元信息（qa_sessions 仅持久化元信息，不存原文）
+  const { payload: attachPayload, metas: attachMetas } = buildQaAttachmentPayload(
+    pendingAttachments.value,
+  )
+  clearPendingAttachments()
+
+  const userMsgId = `u-${Date.now()}`
+  if (attachPayload.length > 0) {
+    sentAttachmentsByUserMsgId.set(userMsgId, attachPayload)
+  }
+  list.push({
+    id: userMsgId,
+    role: 'user',
+    text: clean,
+    attachments: attachMetas.length > 0 ? attachMetas : undefined,
+  })
+
+  const placeholderId = `a-${Date.now()}`
+  list.push({
+    id: placeholderId,
+    role: 'assistant',
+    text: '',
+    steps: [],
+    loading: true,
+    streaming: true,
+  })
+
+  await executeQaTurn({
+    activeTask,
+    list,
+    placeholderId,
+    question: clean,
+    historyPayload,
+    attachPayload,
+    effectiveEffort,
+  })
+}
+
+async function handleRegenerateLast(): Promise<void> {
+  if (sending.value || !selectedTask.value) return
+  const activeTask = selectedTask.value
+  const list = ensureSession(activeTask)
+  if (list.length < 2) return
+  const lastIdx = list.length - 1
+  const lastAi = list[lastIdx]
+  if (lastAi.role !== 'assistant' || String(lastAi.id ?? '').startsWith('welcome-')) return
+  const prevUserIdx = lastIdx - 1
+  const prevUser = list[prevUserIdx]
+  if (!prevUser || prevUser.role !== 'user') return
+  const questionText = (prevUser.text || '').trim()
+  if (!questionText) return
+
+  const historyPayload = buildQaHistory(list.slice(0, prevUserIdx))
+  const cachedAtts = sentAttachmentsByUserMsgId.get(String(prevUser.id ?? '')) || []
+  if (cachedAtts.length === 0 && prevUser.attachments && prevUser.attachments.length > 0) {
+    ElMessage.info('历史会话未保存附件原文，本次仅按问题与上下文重新生成')
+  }
+
+  // 原地清空并复用最后一条 AI 气泡（全部旧元信息彻底重置，防上一轮残留）
+  const placeholderId = String(lastAi.id || `a-${Date.now()}`)
+  lastAi.id = placeholderId
+  lastAi.text = ''
+  lastAi.steps = []
+  lastAi.citations = []
+  lastAi.suggestions = []
+  lastAi.cost = undefined
+  lastAi.elapsedSec = undefined
+  lastAi.promptTokens = undefined
+  lastAi.completionTokens = undefined
+  lastAi.isError = false
+  lastAi.loading = true
+  lastAi.streaming = true
+
+  const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
+  await executeQaTurn({
+    activeTask,
+    list,
+    placeholderId,
+    question: questionText,
+    historyPayload,
+    attachPayload: cachedAtts,
+    effectiveEffort,
+  })
 }
 
 watch(
@@ -915,6 +1038,8 @@ onUnmounted(() => {
               @update:effort="(val) => (effortMode = val)"
               @upload-attachment="handleUploadAttachment"
               @remove-attachment="handleRemoveAttachment"
+              @stop="handleStopGeneration"
+              @regenerate="handleRegenerateLast"
               @send="handleSendQuestion"
             />
           </div>

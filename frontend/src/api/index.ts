@@ -263,8 +263,8 @@ export const reportsApi = {
 }
 
 export const qaApi = {
-  ask(payload: QARequest): Promise<QAResponseOut> {
-    return post<QAResponseOut>('/qa/ask', payload)
+  ask(payload: QARequest, signal?: AbortSignal): Promise<QAResponseOut> {
+    return post<QAResponseOut>('/qa/ask', payload, signal ? { signal } : undefined)
   },
   /** T85 POST /api/qa/attachments/extract：临时提取补充附件纯文本（不落盘 data/uploads） */
   extractAttachment(file: File): Promise<QaAttachmentExtractOut> {

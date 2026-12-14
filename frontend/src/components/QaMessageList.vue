@@ -35,10 +35,21 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'send', text: string): void
+  (e: 'stop'): void
+  (e: 'regenerate'): void
   (e: 'update:effort', value: 'low' | 'high' | 'max'): void
   (e: 'upload-attachment', file: File): void
   (e: 'remove-attachment', index: number): void
 }>()
+
+function isLastRegeneratableAssistant(msg: QaMessage, idx: number): boolean {
+  if (props.sending) return false
+  if (idx !== props.messages.length - 1) return false
+  if (msg.role !== 'assistant') return false
+  if (msg.loading || msg.streaming) return false
+  if (String(msg.id ?? '').startsWith('welcome-')) return false
+  return true
+}
 
 const inputText = ref<string>('')
 const scrollBoxRef = ref<HTMLElement | null>(null)
@@ -202,6 +213,18 @@ defineExpose({
                 {{ sug }}
               </span>
             </div>
+
+            <!-- v2.0.40：仅最后一条非 welcome-* 的 AI 气泡（含报错/已中断）露出「重新生成」 -->
+            <div v-if="isLastRegeneratableAssistant(msg, idx)" class="agent-actions-bar">
+              <button
+                type="button"
+                class="regen-btn"
+                title="基于上一轮问题与上下文重新生成回答"
+                @click="emit('regenerate')"
+              >
+                ↻ 重新生成
+              </button>
+            </div>
           </template>
         </div>
       </div>
@@ -303,9 +326,18 @@ defineExpose({
           @keydown="handleKeydown"
         ></textarea>
         <el-button
+          v-if="sending"
+          type="danger"
+          plain
+          class="send-btn stop-btn"
+          @click="emit('stop')"
+        >
+          ■ 停止生成
+        </el-button>
+        <el-button
+          v-else
           type="primary"
           class="send-btn"
-          :loading="sending"
           @click="handleSend"
         >
           发送 ↑
@@ -703,5 +735,35 @@ defineExpose({
   padding: 0 18px;
   border-radius: 10px;
   font-weight: 700;
+}
+
+.stop-btn {
+  flex-shrink: 0;
+}
+
+.agent-actions-bar {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2e8f0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.regen-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.regen-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
 }
 </style>
