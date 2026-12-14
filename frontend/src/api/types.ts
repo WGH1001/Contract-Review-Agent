@@ -259,6 +259,20 @@ export interface QAHistoryMessage {
   content: string
 }
 
+/** T85 存入会话历史（qa_sessions）的附件轻量元信息（不含原文 text，防会话 JSON 膨胀） */
+export interface QaAttachmentMeta {
+  file_name: string
+  char_count: number
+  original_char_count?: number
+  truncated?: boolean
+}
+
+/** T85 POST /api/qa/attachments/extract 返回结果及 QARequest 携带项 */
+export interface QaAttachmentExtractOut extends QaAttachmentMeta {
+  text: string
+  truncated: boolean
+}
+
 export interface QARequest {
   task_id: number
   question: string
@@ -268,6 +282,8 @@ export interface QARequest {
   reasoning_effort?: 'low' | 'high' | 'max'
   /** T82 可选多轮对话历史（最近 6 轮 / 12 条，由后端与内核二次裁剪净化） */
   history?: QAHistoryMessage[]
+  /** T85 可选补充参考附件（最多 2 件，单件 <=4000 字，总计 <=6000 字） */
+  attachments?: QaAttachmentExtractOut[]
 }
 
 export interface QAResponseOut {
@@ -291,6 +307,8 @@ export interface QaMessage {
   steps?: ReActStepItem[]
   /** T45 AI 追问推荐（最多 3 条、每条 <= 20 字，随会话一并存档） */
   suggestions?: string[]
+  /** T85 随该轮提问附带的补充附件元信息（仅元信息，不存原文） */
+  attachments?: QaAttachmentMeta[]
   cost?: number
   elapsedSec?: number
   promptTokens?: number

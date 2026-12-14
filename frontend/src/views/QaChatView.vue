@@ -4,9 +4,15 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 
 import { modelConfigApi, qaApi, tasksApi } from '@/api'
-import { buildQaHistory, streamQaAsk } from '@/api/qaStream'
+import { buildQaAttachmentPayload, buildQaHistory, streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
-import type { FindingOut, QaMessage, QaSessionMeta, TaskOut } from '@/api/types'
+import type {
+  FindingOut,
+  QaAttachmentExtractOut,
+  QaMessage,
+  QaSessionMeta,
+  TaskOut,
+} from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useQaChatStore } from '@/stores/qaChat'
@@ -91,9 +97,69 @@ async function refreshSessions(): Promise<void> {
   }
 }
 
+const pendingAttachments = ref<QaAttachmentExtractOut[]>([])
+const uploadingAttachment = ref<boolean>(false)
+
+function clearPendingAttachments(): void {
+  pendingAttachments.value = []
+}
+
+async function handleUploadAttachment(file: File): Promise<void> {
+  if (sending.value || uploadingAttachment.value || selectedTaskId.value == null) return
+  if (pendingAttachments.value.length >= 2) {
+    ElMessage.warning('单次提问最多附带 2 个补充附件')
+    return
+  }
+  const lowerName = (file.name || '').toLowerCase()
+  if (!lowerName.endsWith('.docx') && !lowerName.endsWith('.pdf') && !lowerName.endsWith('.txt')) {
+    ElMessage.warning('仅支持 .docx / .pdf / .txt 格式的补充附件')
+    return
+  }
+  if (file.size <= 0) {
+    ElMessage.warning('不能上传空文件')
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('单个补充附件不能超过 5MB')
+    return
+  }
+  const tidAtStart = selectedTaskId.value
+  uploadingAttachment.value = true
+  try {
+    const res = await qaApi.extractAttachment(file)
+    // 防止解析过程中切换合同造成跨合同串发
+    if (selectedTaskId.value !== tidAtStart) return
+    pendingAttachments.value = [...pendingAttachments.value, res]
+    const totalChars = pendingAttachments.value.reduce((acc, a) => acc + (a.char_count || 0), 0)
+    if (res.truncated) {
+      ElMessage.warning(
+        `附件「${res.file_name}」内容较长（原 ${res.original_char_count} 字），已截断取前 ${res.char_count} 字`,
+      )
+    } else if (totalChars > 6000) {
+      ElMessage.warning(
+        `当前补充附件合计 ${totalChars} 字，超过 6000 字预算，发送时将自动裁剪`,
+      )
+    } else {
+      ElMessage.success(`已读取附件「${res.file_name}」（${res.char_count} 字）`)
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || '附件文本提取失败',
+    )
+  } finally {
+    uploadingAttachment.value = false
+  }
+}
+
+function handleRemoveAttachment(index: number): void {
+  pendingAttachments.value = pendingAttachments.value.filter((_, idx) => idx !== index)
+}
+
 async function handleNewConversation(): Promise<void> {
   if (selectedTaskId.value == null || sending.value) return
   abortActiveStream()
+  clearPendingAttachments()
   const tid = selectedTaskId.value
   const rest = { ...activeSessionIds.value }
   delete rest[tid]
@@ -116,6 +182,7 @@ async function openSession(meta: QaSessionMeta): Promise<void> {
       return
     }
     abortActiveStream()
+    clearPendingAttachments()
     sessionMap.value = { ...sessionMap.value, [meta.task_id]: msgs }
     activeSessionIds.value = { ...activeSessionIds.value, [meta.task_id]: meta.id }
     // T66：打开哪个会话就记住哪个，刷新后回到这里
@@ -354,6 +421,7 @@ function handleTaskSelectChange(newId: number): void {
 
 function handleClearCurrentSession(): void {
   if (!selectedTask.value || sending.value) return
+  clearPendingAttachments()
   sessionMap.value[selectedTask.value.id] = [buildWelcomeMessage(selectedTask.value)]
   ElMessage.info('已重置当前合同的问答会话上下文')
 }
@@ -367,11 +435,17 @@ async function handleSendQuestion(question: string): Promise<void> {
   const effectiveEffort = supportsReasoningEffort.value ? effortMode.value : 'low'
   // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
   const historyPayload = buildQaHistory(list)
+  // T85：快照本轮补充附件载荷与轻量元信息（qa_sessions 仅持久化元信息，不存原文）
+  const { payload: attachPayload, metas: attachMetas } = buildQaAttachmentPayload(
+    pendingAttachments.value,
+  )
+  clearPendingAttachments()
 
   list.push({
     id: `u-${Date.now()}`,
     role: 'user',
     text: clean,
+    attachments: attachMetas.length > 0 ? attachMetas : undefined,
   })
 
   const placeholderId = `a-${Date.now()}`
@@ -431,6 +505,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         question: clean,
         reasoning_effort: effectiveEffort,
         history: historyPayload.length > 0 ? historyPayload : undefined,
+        attachments: attachPayload.length > 0 ? attachPayload : undefined,
       },
       {
         signal: controller.signal,
@@ -521,6 +596,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         question: clean,
         reasoning_effort: effectiveEffort,
         history: historyPayload.length > 0 ? historyPayload : undefined,
+        attachments: attachPayload.length > 0 ? attachPayload : undefined,
       })
 
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
@@ -655,8 +731,9 @@ onActivated(() => {
   void refreshSessions()
 })
 
-// T44：切换任务或历史范围时刷新历史会话列表
+// T44：切换任务或历史范围时刷新历史会话列表；T85：切换合同自动清空未发送附件托盘
 watch(selectedTaskId, () => {
+  clearPendingAttachments()
   if (sessionsScope.value === 'current') void refreshSessions()
 })
 watch(sessionsScope, () => {
@@ -832,7 +909,12 @@ onUnmounted(() => {
               :preset-chips="smartChips"
               :sending="sending"
               :effort="supportsReasoningEffort ? effortMode : undefined"
+              :attachments="pendingAttachments"
+              :uploading-attachment="uploadingAttachment"
+              :enable-attachments="true"
               @update:effort="(val) => (effortMode = val)"
+              @upload-attachment="handleUploadAttachment"
+              @remove-attachment="handleRemoveAttachment"
               @send="handleSendQuestion"
             />
           </div>

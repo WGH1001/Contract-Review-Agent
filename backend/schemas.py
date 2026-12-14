@@ -213,6 +213,24 @@ class QAHistoryMessage(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
 
 
+class QAAttachmentItem(BaseModel):
+    """T85 法务问答补充附件上下文项（内核二次执行 <=2 件、单件 4000 字、总计 6000 字裁剪）。"""
+    file_name: str = Field(min_length=1, max_length=256)
+    text: str = Field(min_length=1, max_length=20000)
+    char_count: int = Field(default=0, ge=0)
+    original_char_count: int = Field(default=0, ge=0)
+    truncated: bool = False
+
+
+class QAAttachmentExtractOut(BaseModel):
+    """POST /api/qa/attachments/extract 响应契约（临时解析即用即毁，不落盘 data/uploads）。"""
+    file_name: str
+    text: str
+    char_count: int
+    original_char_count: int
+    truncated: bool = False
+
+
 class QARequest(BaseModel):
     """POST /api/qa/ask 请求体。"""
     question: str = Field(min_length=1)
@@ -224,6 +242,8 @@ class QARequest(BaseModel):
     reasoning_effort: Literal['low', 'high', 'max'] = 'low'
     # T82：可选多轮对话历史（内核按最近 6 轮 / 单条 1500 字 / 总计 6000 字裁剪并净化）
     history: Optional[list[QAHistoryMessage]] = Field(default=None, max_length=20)
+    # T85：可选补充参考附件（最多 2 件，内核按单件 4000 字 / 总计 6000 字裁剪）
+    attachments: Optional[list[QAAttachmentItem]] = Field(default=None, max_length=2)
 
 
 class QAResponseOut(BaseModel):

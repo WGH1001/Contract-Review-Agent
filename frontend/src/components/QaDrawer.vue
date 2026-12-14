@@ -2,9 +2,9 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { qaApi } from '@/api'
-import { buildQaHistory, streamQaAsk } from '@/api/qaStream'
+import { buildQaAttachmentPayload, buildQaHistory, streamQaAsk } from '@/api/qaStream'
 import { qaSessionsApi } from '@/api/qaSessions'
-import type { QaMessage } from '@/api/types'
+import type { QaAttachmentExtractOut, QaMessage } from '@/api/types'
 import QaMessageList from './QaMessageList.vue'
 
 const props = defineProps<{
@@ -21,7 +21,64 @@ const router = useRouter()
 const sending = ref<boolean>(false)
 // v2.0.6 推理深度三档（与 QaChatView 同款联动）：合法值 low/high/max
 const effortMode = ref<'low' | 'high' | 'max'>('low')
+const pendingAttachments = ref<QaAttachmentExtractOut[]>([])
+const uploadingAttachment = ref<boolean>(false)
 let activeAbortController: AbortController | null = null
+
+function clearPendingAttachments(): void {
+  pendingAttachments.value = []
+}
+
+async function handleUploadAttachment(file: File): Promise<void> {
+  if (sending.value || uploadingAttachment.value) return
+  if (pendingAttachments.value.length >= 2) {
+    ElMessage.warning('单次提问最多附带 2 个补充附件')
+    return
+  }
+  const lowerName = (file.name || '').toLowerCase()
+  if (!lowerName.endsWith('.docx') && !lowerName.endsWith('.pdf') && !lowerName.endsWith('.txt')) {
+    ElMessage.warning('仅支持 .docx / .pdf / .txt 格式的补充附件')
+    return
+  }
+  if (file.size <= 0) {
+    ElMessage.warning('不能上传空文件')
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('单个补充附件不能超过 5MB')
+    return
+  }
+  const tidAtStart = props.taskId
+  uploadingAttachment.value = true
+  try {
+    const res = await qaApi.extractAttachment(file)
+    if (props.taskId !== tidAtStart) return
+    pendingAttachments.value = [...pendingAttachments.value, res]
+    const totalChars = pendingAttachments.value.reduce((acc, a) => acc + (a.char_count || 0), 0)
+    if (res.truncated) {
+      ElMessage.warning(
+        `附件「${res.file_name}」内容较长（原 ${res.original_char_count} 字），已截断取前 ${res.char_count} 字`,
+      )
+    } else if (totalChars > 6000) {
+      ElMessage.warning(
+        `当前补充附件合计 ${totalChars} 字，超过 6000 字预算，发送时将自动裁剪`,
+      )
+    } else {
+      ElMessage.success(`已读取附件「${res.file_name}」（${res.char_count} 字）`)
+    }
+  } catch (err: unknown) {
+    const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+    ElMessage.error(
+      axiosErr?.response?.data?.detail || axiosErr?.message || '附件文本提取失败',
+    )
+  } finally {
+    uploadingAttachment.value = false
+  }
+}
+
+function handleRemoveAttachment(index: number): void {
+  pendingAttachments.value = pendingAttachments.value.filter((_, idx) => idx !== index)
+}
 
 // 按 taskId 缓存多轮会话状态（切换或关闭重开抽屉不丢失记录）
 const sessionMap = ref<Record<number, QaMessage[]>>({})
@@ -49,6 +106,7 @@ watch(
 
 function handleNewConversation(): void {
   abortActiveStream()
+  clearPendingAttachments()
   const tid = props.taskId
   const rest = { ...activeSessionIds.value }
   delete rest[tid]
@@ -126,10 +184,16 @@ async function handleSendQuestion(question: string): Promise<void> {
   const list = ensureTaskSession(props.taskId, props.contractTitle)
   // T82：必须在 push 当前提问与占位气泡前快照提取多轮历史上下文
   const historyPayload = buildQaHistory(list)
+  // T85：快照本轮补充附件载荷与轻量元信息（qa_sessions 仅持久化元信息，不存原文）
+  const { payload: attachPayload, metas: attachMetas } = buildQaAttachmentPayload(
+    pendingAttachments.value,
+  )
+  clearPendingAttachments()
   list.push({
     id: `u-${Date.now()}`,
     role: 'user',
     text: clean,
+    attachments: attachMetas.length > 0 ? attachMetas : undefined,
   })
 
   const placeholderId = `a-${Date.now()}`
@@ -158,6 +222,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         question: clean,
         reasoning_effort: effortMode.value,
         history: historyPayload.length > 0 ? historyPayload : undefined,
+        attachments: attachPayload.length > 0 ? attachPayload : undefined,
       },
       {
         signal: controller.signal,
@@ -238,6 +303,7 @@ async function handleSendQuestion(question: string): Promise<void> {
         question: clean,
         reasoning_effort: effortMode.value,
         history: historyPayload.length > 0 ? historyPayload : undefined,
+        attachments: attachPayload.length > 0 ? attachPayload : undefined,
       })
       const elapsedSec = Number(((performance.now() - startMs) / 1000).toFixed(2))
       const fallbackTarget = getTarget()
@@ -279,6 +345,13 @@ async function handleSendQuestion(question: string): Promise<void> {
     sending.value = false
   }
 }
+
+watch(
+  () => props.taskId,
+  () => {
+    clearPendingAttachments()
+  },
+)
 
 watch(
   () => [props.taskId, props.contractTitle],
@@ -343,6 +416,11 @@ defineExpose({
           :messages="currentMessages"
           :sending="sending"
           v-model:effort="effortMode"
+          :attachments="pendingAttachments"
+          :uploading-attachment="uploadingAttachment"
+          :enable-attachments="true"
+          @upload-attachment="handleUploadAttachment"
+          @remove-attachment="handleRemoveAttachment"
           @send="handleSendQuestion"
         />
       </div>

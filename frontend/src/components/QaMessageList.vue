@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import ReActSteps from './ReActSteps.vue'
-import type { QaMessage } from '@/api/types'
+import type { QaAttachmentExtractOut, QaMessage } from '@/api/types'
 
 const props = withDefaults(
   defineProps<{
@@ -11,6 +11,10 @@ const props = withDefaults(
     placeholder?: string
     /** v2.0.6 传入时在输入区上方显示推理深度三档选择器（双向绑定） */
     effort?: 'low' | 'high' | 'max'
+    /** T85 补充附件托盘（最多 2 件，参考标书智能体芯片排版） */
+    attachments?: QaAttachmentExtractOut[]
+    uploadingAttachment?: boolean
+    enableAttachments?: boolean
   }>(),
   {
     sending: false,
@@ -23,16 +27,35 @@ const props = withDefaults(
     ],
     placeholder: '输入您的法务追问（Enter 发送，Shift + Enter 换行）…',
     effort: undefined,
+    attachments: () => [],
+    uploadingAttachment: false,
+    enableAttachments: false,
   },
 )
 
 const emit = defineEmits<{
   (e: 'send', text: string): void
   (e: 'update:effort', value: 'low' | 'high' | 'max'): void
+  (e: 'upload-attachment', file: File): void
+  (e: 'remove-attachment', index: number): void
 }>()
 
 const inputText = ref<string>('')
 const scrollBoxRef = ref<HTMLElement | null>(null)
+const attachInputRef = ref<HTMLInputElement | null>(null)
+
+function triggerAttachPicker(): void {
+  if (props.sending || props.uploadingAttachment || (props.attachments?.length || 0) >= 2) return
+  attachInputRef.value?.click()
+}
+
+function onAttachFilePicked(e: Event): void {
+  const input = e.target as HTMLInputElement | null
+  const file = input?.files?.[0]
+  if (input) input.value = ''
+  if (!file) return
+  emit('upload-attachment', file)
+}
 
 function handleChipClick(chipText: string): void {
   if (props.sending) return
@@ -92,9 +115,20 @@ defineExpose({
         class="msg-row"
         :class="msg.role === 'user' ? 'user' : 'agent'"
       >
-        <!-- 用户右侧蓝底气泡 -->
+        <!-- 用户右侧蓝底气泡（T85：含补充附件元信息胶囊） -->
         <div v-if="msg.role === 'user'" class="msg-bubble user-bubble">
-          {{ msg.text }}
+          <div v-if="msg.attachments && msg.attachments.length > 0" class="u-att-pills">
+            <span
+              v-for="(att, aidx) in msg.attachments"
+              :key="`${att.file_name}_${aidx}`"
+              class="u-att-pill"
+              :title="att.truncated ? `已截断（原 ${att.original_char_count || att.char_count} 字，取前 ${att.char_count} 字）` : `共 ${att.char_count} 字`"
+            >
+              📎 {{ att.file_name }}
+              <em v-if="att.truncated" class="u-att-trunc">已截断</em>
+            </span>
+          </div>
+          <div>{{ msg.text }}</div>
         </div>
 
         <!-- Assistant 左侧白底气泡 -->
@@ -190,19 +224,75 @@ defineExpose({
         </span>
       </div>
 
-      <!-- v2.0.6 推理深度三档选择器：父组件传入 effort 时显示（对话框旁切换） -->
-      <div v-if="effort" class="chat-options-row" :class="{ 'is-disabled': sending }">
-        <span class="effort-label">推理深度：</span>
-        <el-radio-group
-          :model-value="effort"
-          size="small"
-          :disabled="sending"
-          @update:model-value="emit('update:effort', $event as 'low' | 'high' | 'max')"
+      <!-- T85 补充附件芯片托盘（参考标书智能体排版） -->
+      <div v-if="enableAttachments && attachments && attachments.length > 0" class="att-tray">
+        <span class="att-tray-lbl">本轮附带材料（{{ attachments.length }}/2）：</span>
+        <div
+          v-for="(att, aidx) in attachments"
+          :key="`${att.file_name}_${aidx}`"
+          class="att-pill"
+          :class="{ 'is-truncated': att.truncated }"
         >
-          <el-radio-button value="low">极速</el-radio-button>
-          <el-radio-button value="high">均衡</el-radio-button>
-          <el-radio-button value="max">深度</el-radio-button>
-        </el-radio-group>
+          <span class="att-name" :title="att.file_name">📎 {{ att.file_name }}</span>
+          <span class="att-meta">
+            {{ att.char_count }} 字<template v-if="att.truncated"> · 已截断</template>
+          </span>
+          <button
+            type="button"
+            class="att-del-btn"
+            title="移除该附件"
+            :disabled="sending"
+            @click.stop="emit('remove-attachment', aidx)"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      <!-- v2.0.6 推理深度三档选择器 + T85 上传附件按钮 -->
+      <div
+        v-if="effort || enableAttachments"
+        class="chat-options-row"
+        :class="{ 'is-disabled': sending }"
+      >
+        <template v-if="effort">
+          <span class="effort-label">推理深度：</span>
+          <el-radio-group
+            :model-value="effort"
+            size="small"
+            :disabled="sending"
+            @update:model-value="emit('update:effort', $event as 'low' | 'high' | 'max')"
+          >
+            <el-radio-button value="low">极速</el-radio-button>
+            <el-radio-button value="high">均衡</el-radio-button>
+            <el-radio-button value="max">深度</el-radio-button>
+          </el-radio-group>
+        </template>
+
+        <template v-if="enableAttachments">
+          <input
+            ref="attachInputRef"
+            type="file"
+            accept=".docx,.pdf,.txt"
+            style="display: none"
+            @change="onAttachFilePicked"
+          />
+          <button
+            type="button"
+            class="dock-tool-btn"
+            :disabled="sending || uploadingAttachment || (attachments?.length || 0) >= 2"
+            title="上传补充材料（.docx / .pdf / .txt，单文件 <= 5MB，最多 2 件，即用即毁不入库）"
+            @click="triggerAttachPicker"
+          >
+            {{
+              uploadingAttachment
+                ? '解析中…'
+                : (attachments?.length || 0) >= 2
+                  ? '已达 2 件上限'
+                  : '+ 上传补充附件'
+            }}
+          </button>
+        </template>
       </div>
 
       <div class="chat-input-area">
@@ -436,7 +526,119 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+.u-att-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.u-att-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+
+.u-att-trunc {
+  font-style: normal;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.35);
+  font-size: 10px;
+}
+
+.att-tray {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+}
+
+.att-tray-lbl {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.att-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.att-pill.is-truncated {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.att-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+
+.att-meta {
+  font-size: 10.5px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.att-del-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.dock-tool-btn {
+  margin-left: auto;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 6px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.dock-tool-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.dock-tool-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .chat-options-row.is-disabled {

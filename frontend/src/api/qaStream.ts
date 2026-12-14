@@ -1,5 +1,55 @@
-import type { QAHistoryMessage, QaMessage, QARequest, ReActStepItem } from './types'
+import type {
+  QaAttachmentExtractOut,
+  QaAttachmentMeta,
+  QAHistoryMessage,
+  QaMessage,
+  QARequest,
+  ReActStepItem,
+} from './types'
 import { useAuthStore } from '@/stores/auth'
+
+/**
+ * T85：按最多 2 件、单件 <=4000 字、总计 <=6000 字裁剪待发补充附件载荷，并同步产出元信息快照。
+ */
+export function buildQaAttachmentPayload(
+  list: QaAttachmentExtractOut[],
+  maxCount = 2,
+  maxItemChars = 4000,
+  maxTotalChars = 6000,
+): { payload: QaAttachmentExtractOut[]; metas: QaAttachmentMeta[]; anyTruncated: boolean } {
+  const payload: QaAttachmentExtractOut[] = []
+  const metas: QaAttachmentMeta[] = []
+  let used = 0
+  let anyTruncated = false
+
+  for (const att of list) {
+    if (payload.length >= maxCount) break
+    const rawText = (att.text || '').trim()
+    if (!rawText) continue
+    const remaining = maxTotalChars - used
+    if (remaining <= 0) break
+    const limit = Math.min(maxItemChars, remaining)
+    const cut = rawText.length > limit
+    const text = cut ? rawText.slice(0, limit) : rawText
+    const truncated = Boolean(att.truncated || cut)
+    if (truncated) anyTruncated = true
+    used += text.length
+    payload.push({
+      file_name: att.file_name,
+      text,
+      char_count: text.length,
+      original_char_count: att.original_char_count || rawText.length,
+      truncated,
+    })
+    metas.push({
+      file_name: att.file_name,
+      char_count: text.length,
+      original_char_count: att.original_char_count || rawText.length,
+      truncated,
+    })
+  }
+  return { payload, metas, anyTruncated }
+}
 
 /**
  * T82：从前端会话消息列表中提取干净的多轮历史上下文（必须在 push 当前提问与占位气泡前调用）。

@@ -18,6 +18,7 @@ import type {
   MeResponse,
   QARequest,
   QAResponseOut,
+  QaAttachmentExtractOut,
   ResolveStanceResponse,
   RuleConfigOut,
   RulesResponse,
@@ -264,6 +265,14 @@ export const reportsApi = {
 export const qaApi = {
   ask(payload: QARequest): Promise<QAResponseOut> {
     return post<QAResponseOut>('/qa/ask', payload)
+  },
+  /** T85 POST /api/qa/attachments/extract：临时提取补充附件纯文本（不落盘 data/uploads） */
+  extractAttachment(file: File): Promise<QaAttachmentExtractOut> {
+    const fd = new FormData()
+    fd.append('file', file)
+    return post<QaAttachmentExtractOut>('/qa/attachments/extract', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
   },
 }
 

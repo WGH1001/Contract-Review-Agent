@@ -15,9 +15,10 @@ T60 增量：
 import json
 from pathlib import Path
 import re
+import tempfile
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -25,7 +26,7 @@ from backend.auth import get_optional_user, record_audit
 from backend.database import get_session_factory
 from backend.models import ReviewFinding, ReviewTask, User, UserModelConfig
 from backend.pathing import resolve_task_file_path
-from backend.schemas import QARequest, QAResponseOut
+from backend.schemas import QAAttachmentExtractOut, QARequest, QAResponseOut
 from backend.utils.crypto import decrypt_api_key
 from core import parser
 from core.interfaces import Finding, ReviewResult
@@ -37,6 +38,28 @@ from core.react_agent import run_legal_qa, run_legal_qa_stream
 _ROUTER_ROOT = Path(__file__).resolve().parent.parent.parent
 _SEVERITY_RANK = {'high': 0, 'medium': 1, 'low': 2}
 _ORIG_GET_LLM_CLIENT = get_llm_client
+_ALLOWED_QA_ATTACH_EXTS = {'.docx', '.pdf', '.txt'}
+_MAX_QA_ATTACH_BYTES = 5 * 1024 * 1024
+_MAX_QA_ATTACH_ITEM_CHARS = 4000
+
+
+def _validate_qa_attachment_magic(ext: str, content: bytes) -> None:
+    """T85 扩展名与文件头魔数双重校验，拦截伪装二进制或格式不符的文件。"""
+    if ext == '.docx' and not content.startswith(b'PK'):
+        raise HTTPException(
+            status_code=422,
+            detail="文件头校验失败：该 .docx 文件不是有效的 Word（OOXML/ZIP）文档",
+        )
+    if ext == '.pdf' and b'%PDF-' not in content[:1024]:
+        raise HTTPException(
+            status_code=422,
+            detail="文件头校验失败：该 .pdf 文件缺少有效的 PDF 文件头",
+        )
+    if ext == '.txt' and b'\x00' in content[:8192]:
+        raise HTTPException(
+            status_code=422,
+            detail="文件内容包含二进制空字节，请上传有效的纯文本 .txt 文件",
+        )
 
 _REWRITE_CLAUSE_SYSTEM_PROMPT = (
     "你是资深合同法务起草人。请根据用户提供的「原条款」、「所属规则名」、「修改建议」"
@@ -337,6 +360,21 @@ def create_qa_router(session_factory) -> APIRouter:
             if raw_history
             else None
         )
+        raw_attachments = getattr(req, 'attachments', None)
+        attachments_payload = (
+            [
+                {
+                    'file_name': a.file_name,
+                    'text': a.text,
+                    'char_count': a.char_count,
+                    'original_char_count': a.original_char_count,
+                    'truncated': a.truncated,
+                }
+                for a in raw_attachments
+            ]
+            if raw_attachments
+            else None
+        )
         try:
             active_client = user_client if user_client is not None else _resolve_default_qa_client()
             qa_resp = run_legal_qa(
@@ -348,6 +386,7 @@ def create_qa_router(session_factory) -> APIRouter:
                 tenant_id=tenant_code,
                 reasoning_effort=effective_effort,
                 history=history_payload,
+                attachments=attachments_payload,
             )
         except (ValueError, TypeError) as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
@@ -385,6 +424,21 @@ def create_qa_router(session_factory) -> APIRouter:
             if raw_history
             else None
         )
+        raw_attachments = getattr(body, 'attachments', None)
+        attachments_payload = (
+            [
+                {
+                    'file_name': a.file_name,
+                    'text': a.text,
+                    'char_count': a.char_count,
+                    'original_char_count': a.original_char_count,
+                    'truncated': a.truncated,
+                }
+                for a in raw_attachments
+            ]
+            if raw_attachments
+            else None
+        )
 
         def _event_generator():
             try:
@@ -398,6 +452,7 @@ def create_qa_router(session_factory) -> APIRouter:
                     tenant_id=tenant_code,
                     reasoning_effort=effective_effort,
                     history=history_payload,
+                    attachments=attachments_payload,
                 ):
                     payload_str = json.dumps(frame, ensure_ascii=False)
                     yield f"data: {payload_str}\n\n"
@@ -419,6 +474,62 @@ def create_qa_router(session_factory) -> APIRouter:
             _event_generator(),
             media_type='text/event-stream',
             headers=headers,
+        )
+
+    @router.post('/attachments/extract', response_model=QAAttachmentExtractOut)
+    def extract_qa_attachment(
+        file: UploadFile = File(...),
+        user: Optional[dict] = Depends(get_optional_user),
+    ):
+        """T85：提取法务问答补充附件纯文本（仅临时目录解析即用即毁，绝不落盘 data/uploads）。"""
+        raw_name = Path(file.filename or '').name.strip()
+        if not raw_name:
+            raise HTTPException(status_code=422, detail="请选择有效的附件文件")
+        ext = Path(raw_name).suffix.lower()
+        if ext not in _ALLOWED_QA_ATTACH_EXTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"不支持的附件格式 {ext!r}，仅支持 .docx / .pdf / .txt",
+            )
+
+        content = file.file.read()
+        if not content:
+            raise HTTPException(status_code=422, detail="上传附件内容为空")
+        if len(content) > _MAX_QA_ATTACH_BYTES:
+            size_mb = len(content) / (1024 * 1024)
+            raise HTTPException(
+                status_code=422,
+                detail=f"附件大小（{size_mb:.1f}MB）超过 5MB 上限，请精简后重试",
+            )
+        _validate_qa_attachment_magic(ext, content)
+
+        with tempfile.TemporaryDirectory(prefix='qa_attach_') as tmp_dir:
+            safe_tmp_path = Path(tmp_dir) / f"attach{ext}"
+            safe_tmp_path.write_bytes(content)
+            try:
+                doc = parser.parse_document(str(safe_tmp_path))
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"解析附件失败：{exc}",
+                ) from exc
+
+        clean_text = (getattr(doc, 'text', '') or '').strip()
+        if not clean_text:
+            raise HTTPException(
+                status_code=422,
+                detail="未能从该附件中提取到有效文字内容（若为纯图片扫描件请先转文字后上传）",
+            )
+
+        original_len = len(clean_text)
+        truncated = original_len > _MAX_QA_ATTACH_ITEM_CHARS
+        final_text = clean_text[:_MAX_QA_ATTACH_ITEM_CHARS] if truncated else clean_text
+        return QAAttachmentExtractOut(
+            file_name=raw_name[:256],
+            text=final_text,
+            char_count=len(final_text),
+            original_char_count=original_len,
+            truncated=truncated,
         )
 
     @router.post('/rewrite-clause')
