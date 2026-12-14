@@ -430,7 +430,7 @@ onMounted(() => {
   <!-- 登录页与公开分享页全屏渲染 -->
   <router-view v-if="isStandalonePage" />
 
-  <!-- 主应用框架：白底顶栏 + 固定浅色系左侧导航栏 + 主内容区 -->
+  <!-- 主应用框架：白底顶栏 + 固定左侧导航栏（默认经典深海蓝，支持 4 套外观切换） + 主内容区 -->
   <div
     v-else
     class="app-shell"
@@ -622,7 +622,7 @@ onMounted(() => {
     </header>
 
     <div class="app-body">
-      <!-- 固定浅色侧栏（T81：sticky 固定 + 三套浅色系主题 + 模型配置快捷入口；T50 embed 模式下收起） -->
+      <!-- 固定侧栏（T81：sticky 固定 + 经典深海蓝/3 套浅色系主题 + 模型配置快捷入口；T50 embed 模式下收起） -->
       <aside v-if="!isEmbedMode" class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
@@ -686,7 +686,7 @@ onMounted(() => {
             title="打开个人模型配置"
             @click="openModelConfigDialog"
           >
-            <el-icon><Key /></el-icon>
+            <el-icon><Setting /></el-icon>
             <span>模型配置</span>
           </button>
 
@@ -899,7 +899,29 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  /* T81 默认浅色侧栏主题：工业浅岩灰（slate） */
+  /* T81 默认侧栏主题：经典深海蓝（navy） */
+  --sb-bg: #0f172a;
+  --sb-border: rgba(148, 163, 184, 0.16);
+  --sb-text: #cbd5e1;
+  --sb-group: #64748b;
+  --sb-hover-bg: #1e293b;
+  --sb-hover-text: #ffffff;
+  --sb-active-bg: var(--blue);
+  --sb-active-text: #ffffff;
+  --sb-active-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  --sb-card-bg: rgba(255, 255, 255, 0.05);
+  --sb-card-border: rgba(255, 255, 255, 0.1);
+  --sb-muted: #94a3b8;
+  --sb-strong: #e2e8f0;
+  --sb-action-hover-bg: rgba(255, 255, 255, 0.1);
+  --sb-action-hover-border: rgba(96, 165, 250, 0.45);
+  --sb-action-hover-text: #ffffff;
+  --sb-swatch-border: rgba(226, 232, 240, 0.45);
+  --sb-swatch-ring-gap: #172236;
+  --sb-swatch-ring-outer: #60a5fa;
+}
+
+.app-shell[data-sidebar-theme='slate'] {
   --sb-bg: #f1f5f9;
   --sb-border: #e2e8f0;
   --sb-text: #334155;
@@ -916,6 +938,9 @@ onMounted(() => {
   --sb-action-hover-bg: #ffffff;
   --sb-action-hover-border: #cbd5e1;
   --sb-action-hover-text: #1d4ed8;
+  --sb-swatch-border: rgba(15, 23, 42, 0.2);
+  --sb-swatch-ring-gap: #ffffff;
+  --sb-swatch-ring-outer: #1d4ed8;
 }
 
 .app-shell[data-sidebar-theme='oat'] {
@@ -935,6 +960,9 @@ onMounted(() => {
   --sb-action-hover-bg: #fffdf9;
   --sb-action-hover-border: #d6c8b4;
   --sb-action-hover-text: #9a3412;
+  --sb-swatch-border: rgba(68, 64, 60, 0.24);
+  --sb-swatch-ring-gap: #fffdf9;
+  --sb-swatch-ring-outer: #9a3412;
 }
 
 .app-shell[data-sidebar-theme='fjord'] {
@@ -954,6 +982,9 @@ onMounted(() => {
   --sb-action-hover-bg: #ffffff;
   --sb-action-hover-border: #b3cbde;
   --sb-action-hover-text: #1d4ed8;
+  --sb-swatch-border: rgba(30, 58, 95, 0.22);
+  --sb-swatch-ring-gap: #ffffff;
+  --sb-swatch-ring-outer: #1d4ed8;
 }
 
 .app-header {
@@ -1203,7 +1234,7 @@ onMounted(() => {
   width: 18px;
   height: 18px;
   border-radius: 999px;
-  border: 1px solid rgba(15, 23, 42, 0.2);
+  border: 1px solid var(--sb-swatch-border);
   padding: 0;
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -1214,8 +1245,8 @@ onMounted(() => {
 }
 
 .sb-theme-btn.active {
-  border-color: var(--sb-active-text);
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--sb-active-text);
+  border-color: var(--sb-swatch-ring-outer);
+  box-shadow: 0 0 0 2px var(--sb-swatch-ring-gap), 0 0 0 3.5px var(--sb-swatch-ring-outer);
 }
 
 .sidebar-footer {

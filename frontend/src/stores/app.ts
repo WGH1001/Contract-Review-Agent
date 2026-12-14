@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { get } from '@/api/http'
 
-export type SidebarThemeMode = 'slate' | 'oat' | 'fjord'
+export type SidebarThemeMode = 'navy' | 'slate' | 'oat' | 'fjord'
 
 export interface SidebarThemeOption {
   key: SidebarThemeMode
@@ -13,6 +13,7 @@ export interface SidebarThemeOption {
 const SIDEBAR_THEME_STORAGE_KEY = 'cra_sidebar_theme'
 
 export const SIDEBAR_THEMES: SidebarThemeOption[] = [
+  { key: 'navy', label: '经典深海蓝', swatch: '#0f172a' },
   { key: 'slate', label: '工业浅岩灰', swatch: '#e2e8f0' },
   { key: 'oat', label: '暖砂燕麦灰', swatch: '#ebe2d3' },
   { key: 'fjord', label: '晴岚雾蓝灰', swatch: '#d6e5f0' },
@@ -21,13 +22,13 @@ export const SIDEBAR_THEMES: SidebarThemeOption[] = [
 function loadSavedSidebarTheme(): SidebarThemeMode {
   try {
     const saved = localStorage.getItem(SIDEBAR_THEME_STORAGE_KEY)
-    if (saved === 'slate' || saved === 'oat' || saved === 'fjord') {
+    if (saved === 'navy' || saved === 'slate' || saved === 'oat' || saved === 'fjord') {
       return saved
     }
   } catch {
     // ignore storage errors in restricted contexts
   }
-  return 'slate'
+  return 'navy'
 }
 
 export interface TaskContextInfo {
