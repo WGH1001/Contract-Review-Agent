@@ -25,8 +25,8 @@ envs:
     base_url: http://10.0.2.81:3000/v1
     api_key_env: PRIVATE_API_KEY
     models:
-      flagship: GLM-5.2-Inner
-      flash: GLM-5.2-Inner
+      flagship: DeepSeek-V4.1-Flash-1017
+      flash: DeepSeek-V4.1-Flash-1017               #inner目前下架
     chat_options:
       reasoning_effort: low
     pricing:                           # 计价单位：人民币元——输入 2 元 / 输出 8 元每百万
