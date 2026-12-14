@@ -46,6 +46,8 @@ import type {
   ContractDiffResponse,
   DiffAssessRequest,
   DiffAssessResponse,
+  DiffRecordDetailOut,
+  DiffRecordListResponse,
   ShareCreateOut,
   ShareCreatePayload,
   ShareListItemOut,
@@ -420,6 +422,23 @@ export const diffApi = {
   /** POST /api/diff/assess：按需调用 LLM 评估变更条款利弊与回击话术 */
   assess(payload: DiffAssessRequest): Promise<DiffAssessResponse> {
     return post<DiffAssessResponse>('/diff/assess', payload)
+  },
+  /** T83 GET /api/diff/records：分页获取双版本比对历史记录 */
+  listRecords(params?: {
+    page?: number
+    page_size?: number
+    keyword?: string
+    tenant_id?: number
+  }): Promise<DiffRecordListResponse> {
+    return get<DiffRecordListResponse>('/diff/records', { params })
+  },
+  /** T83 GET /api/diff/records/{record_id}：回看单条比对历史详情（含 AI 评估回写） */
+  getRecord(recordId: number): Promise<DiffRecordDetailOut> {
+    return get<DiffRecordDetailOut>(`/diff/records/${recordId}`)
+  },
+  /** T83 DELETE /api/diff/records/{record_id}：删除单条比对历史记录 */
+  deleteRecord(recordId: number): Promise<{ ok: boolean; deleted_id: number }> {
+    return del<{ ok: boolean; deleted_id: number }>(`/diff/records/${recordId}`)
   },
 }
 

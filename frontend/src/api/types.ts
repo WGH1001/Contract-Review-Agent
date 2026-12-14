@@ -690,6 +690,8 @@ export interface ContractDiffResponse {
   summary: DiffSummaryOut
   items: ClauseDiffItem[]
   risk_delta: RiskDeltaOut | null
+  /** T83：自动落库的比对历史记录 ID */
+  record_id?: number | null
 }
 
 export interface DiffAssessItemInput {
@@ -706,6 +708,8 @@ export interface DiffAssessRequest {
   changed_items: DiffAssessItemInput[]
   contract_type?: string
   our_side?: string
+  /** T83：可选关联比对历史记录 ID，传入后按 item_id 合并回写 AI 评估结论 */
+  record_id?: number
 }
 
 export interface DiffAssessResultItem {
@@ -717,6 +721,40 @@ export interface DiffAssessResultItem {
 }
 
 export interface DiffAssessResponse {
+  assessments: DiffAssessResultItem[]
+}
+
+export interface DiffRecordSummaryOut {
+  id: number
+  title: string
+  base_label: string
+  target_label: string
+  base_task_id?: number | null
+  target_task_id?: number | null
+  tenant_id?: number | null
+  creator_name?: string | null
+  overall_similarity: number
+  modified_count: number
+  critical_change_count: number
+  renumbered_count: number
+  run_rule_check: boolean
+  assessed_count: number
+  assess_model_tier?: string | null
+  assess_cost?: number | null
+  assessed_at?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface DiffRecordListResponse {
+  total: number
+  page: number
+  page_size: number
+  items: DiffRecordSummaryOut[]
+}
+
+export interface DiffRecordDetailOut extends DiffRecordSummaryOut {
+  result: ContractDiffResponse
   assessments: DiffAssessResultItem[]
 }
 

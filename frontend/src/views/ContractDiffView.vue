@@ -3,6 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import 'element-plus/es/components/message/style/css'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import 'element-plus/es/components/message-box/style/css'
 
 import { diffApi, tasksApi } from '@/api'
 import { post } from '@/api/http'
@@ -10,6 +12,7 @@ import type {
   ClauseDiffItem,
   ContractDiffResponse,
   DiffAssessResultItem,
+  DiffRecordSummaryOut,
   RiskDeltaItemOut,
   TaskOut,
 } from '@/api/types'
@@ -210,10 +213,13 @@ async function handleCompare() {
 
   comparing.value = true
   assessMap.value = {}
+  currentRecordId.value = null
   try {
     const res = await diffApi.compare(fd)
     diffResult.value = res
+    currentRecordId.value = res.record_id ?? null
     activeFilter.value = 'all_changed'
+    void fetchDiffHistory()
     ElMessage.success(
       `比对完成：检出修改 ${res.summary.modified_count} 处、暗改预警 ${res.summary.critical_change_count} 处、仅顺延 ${res.summary.renumbered_count} 处`,
     )
@@ -224,6 +230,97 @@ async function handleCompare() {
     comparing.value = false
   }
 }
+
+// ---------------------------------------------------------------------------
+// T83 双版本比对历史记录留存与回看
+// ---------------------------------------------------------------------------
+const currentRecordId = ref<number | null>(null)
+const historyDrawerVisible = ref(false)
+const historyLoading = ref(false)
+const historyKeyword = ref('')
+const historyRecords = ref<DiffRecordSummaryOut[]>([])
+const historyTotal = ref(0)
+const historyOpeningId = ref<number | null>(null)
+const historyDeletingId = ref<number | null>(null)
+
+async function fetchDiffHistory(): Promise<void> {
+  if (!authStore.isAuthenticated) return
+  historyLoading.value = true
+  try {
+    const res = await diffApi.listRecords({
+      page: 1,
+      page_size: 50,
+      keyword: historyKeyword.value.trim() || undefined,
+    })
+    historyRecords.value = res.items || []
+    historyTotal.value = res.total || 0
+  } catch {
+    // 历史拉取失败不阻塞主比对流程
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+function openHistoryDrawer(): void {
+  historyDrawerVisible.value = true
+  void fetchDiffHistory()
+}
+
+async function handleOpenHistoryRecord(rec: DiffRecordSummaryOut): Promise<void> {
+  historyOpeningId.value = rec.id
+  try {
+    const detail = await diffApi.getRecord(rec.id)
+    diffResult.value = detail.result
+    currentRecordId.value = detail.id
+    const nextAssess: Record<number, DiffAssessResultItem> = {}
+    for (const a of detail.assessments || []) {
+      nextAssess[a.item_id] = a
+    }
+    assessMap.value = nextAssess
+    activeFilter.value = 'all_changed'
+    historyDrawerVisible.value = false
+    ElMessage.success(
+      detail.assessments?.length
+        ? `已还原比对记录 #${detail.id}（含 ${detail.assessments.length} 条已保存 AI 评估）`
+        : `已还原比对记录 #${detail.id}`,
+    )
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '加载比对历史详情失败'
+    ElMessage.error(msg)
+  } finally {
+    historyOpeningId.value = null
+  }
+}
+
+async function handleDeleteHistoryRecord(rec: DiffRecordSummaryOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除比对历史记录 #${rec.id}「${rec.title}」吗？删除后无法恢复。`,
+      '删除比对历史',
+      { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  historyDeletingId.value = rec.id
+  try {
+    await diffApi.deleteRecord(rec.id)
+    if (currentRecordId.value === rec.id) {
+      currentRecordId.value = null
+    }
+    ElMessage.success(`已删除比对历史记录 #${rec.id}`)
+    await fetchDiffHistory()
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '删除比对历史失败'
+    ElMessage.error(msg)
+  } finally {
+    historyDeletingId.value = null
+  }
+}
+
+onMounted(() => {
+  void fetchDiffHistory()
+})
 
 // ---------------------------------------------------------------------------
 // 过滤胶囊与统计计算
@@ -369,6 +466,7 @@ async function handleAssessSingle(item: ClauseDiffItem) {
       ],
       contract_type: contractTypeHint.value || undefined,
       our_side: ourSideHint.value || undefined,
+      record_id: currentRecordId.value ?? undefined,
     })
     for (const a of res.assessments) {
       assessMap.value[a.item_id] = a
@@ -376,6 +474,9 @@ async function handleAssessSingle(item: ClauseDiffItem) {
     const firstAssess = res.assessments[0]
     if (firstAssess && !assessMap.value[item.item_id]) {
       assessMap.value[item.item_id] = firstAssess
+    }
+    if (currentRecordId.value != null) {
+      void fetchDiffHistory()
     }
     ElMessage.success('AI 变更利弊评估完成')
   } catch (err: unknown) {
@@ -412,9 +513,13 @@ async function handleBatchAssess() {
       })),
       contract_type: contractTypeHint.value || undefined,
       our_side: ourSideHint.value || undefined,
+      record_id: currentRecordId.value ?? undefined,
     })
     for (const a of res.assessments) {
       assessMap.value[a.item_id] = a
+    }
+    if (currentRecordId.value != null) {
+      void fetchDiffHistory()
     }
     ElMessage.success(`已完成 ${res.assessments.length} 处变更条款的 AI 利弊评估`)
   } catch (err: unknown) {
@@ -572,6 +677,14 @@ function handleExportCsv() {
           四阶段确定性条款对齐（自动消解增删条款导致的全文编号顺延） · 5 类关键要素暗改检测 ·
           红线风险增量消长对比
         </p>
+      </div>
+      <div class="page-header-actions">
+        <el-tag v-if="currentRecordId !== null" type="info" effect="plain">
+          当前历史记录 #{{ currentRecordId }}
+        </el-tag>
+        <el-button plain @click="openHistoryDrawer">
+          比对历史<span v-if="historyTotal > 0">（{{ historyTotal }}）</span>
+        </el-button>
       </div>
     </div>
 
@@ -1194,6 +1307,85 @@ function handleExportCsv() {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- T83：双版本比对历史抽屉 -->
+    <el-drawer
+      v-model="historyDrawerVisible"
+      title="双版本比对历史记录"
+      size="460px"
+      append-to-body
+    >
+      <div class="diff-history-toolbar">
+        <el-input
+          v-model="historyKeyword"
+          placeholder="搜索合同标题或文件名..."
+          clearable
+          @keyup.enter="fetchDiffHistory"
+          @clear="fetchDiffHistory"
+        />
+        <el-button :loading="historyLoading" @click="fetchDiffHistory">查询</el-button>
+      </div>
+
+      <div v-loading="historyLoading" class="diff-history-list">
+        <div v-if="!historyLoading && !historyRecords.length" class="diff-history-empty">
+          暂无历史比对记录，完成一次双版本比对后将自动留档。
+        </div>
+
+        <div
+          v-for="rec in historyRecords"
+          :key="rec.id"
+          class="diff-history-card"
+          :class="{ 'is-current': currentRecordId === rec.id }"
+        >
+          <div class="dh-card-top">
+            <span class="dh-card-title">#{{ rec.id }} {{ rec.title }}</span>
+            <el-tag
+              v-if="rec.assessed_count > 0"
+              type="success"
+              size="small"
+              effect="light"
+            >
+              已评估 {{ rec.assessed_count }} 处
+            </el-tag>
+            <el-tag v-else type="info" size="small" effect="plain">
+              仅确定性比对
+            </el-tag>
+          </div>
+          <div class="dh-card-meta">
+            <span>相似度 {{ (rec.overall_similarity * 100).toFixed(1) }}%</span>
+            <span>修改 {{ rec.modified_count }}</span>
+            <span>暗改 {{ rec.critical_change_count }}</span>
+            <span>顺延 {{ rec.renumbered_count }}</span>
+            <span v-if="rec.assess_cost != null && rec.assess_cost > 0">
+              AI 费用 ¥{{ rec.assess_cost.toFixed(4) }}
+            </span>
+          </div>
+          <div class="dh-card-sub">
+            <span>{{ rec.creator_name || '未知用户' }}</span>
+            <span>{{ rec.updated_at || rec.created_at || '' }}</span>
+          </div>
+          <div class="dh-card-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :loading="historyOpeningId === rec.id"
+              @click="handleOpenHistoryRecord(rec)"
+            >
+              回看
+            </el-button>
+            <el-button
+              type="danger"
+              plain
+              size="small"
+              :loading="historyDeletingId === rec.id"
+              @click="handleDeleteHistoryRecord(rec)"
+            >
+              删除
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -1208,6 +1400,90 @@ function handleExportCsv() {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 12px;
+}
+
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.diff-history-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.diff-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 120px;
+}
+
+.diff-history-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #94a3b8;
+  background: #f8fafc;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+}
+
+.diff-history-card {
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.diff-history-card:hover,
+.diff-history-card.is-current {
+  border-color: #60a5fa;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.dh-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dh-card-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1e293b;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.dh-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.dh-card-sub {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.dh-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .page-title {

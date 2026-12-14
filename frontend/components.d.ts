@@ -17,6 +17,7 @@ declare module 'vue' {
     ElButton: typeof import('element-plus/es/components/button/index')['ElButton']
     ElCheckbox: typeof import('element-plus/es/components/checkbox/index')['ElCheckbox']
     ElDialog: typeof import('element-plus/es/components/dialog/index')['ElDialog']
+    ElDrawer: typeof import('element-plus/es/components/drawer/index')['ElDrawer']
     ElDropdown: typeof import('element-plus/es/components/dropdown/index')['ElDropdown']
     ElDropdownItem: typeof import('element-plus/es/components/dropdown/index')['ElDropdownItem']
     ElDropdownMenu: typeof import('element-plus/es/components/dropdown/index')['ElDropdownMenu']

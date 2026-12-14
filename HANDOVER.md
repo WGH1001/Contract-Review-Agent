@@ -8,10 +8,10 @@
 
 ## 1. 当前基线
 
-- **版本**：**v2.0.39**（已入库 T79 / T77 `150f6e2` / T78 `1d4a4b3` / T80 `c64682b`；v2.0.39 完成「`recheck` 当前版本原地重审（方案 A）+ `retry` 跨部门 403 + `2.0.39` 升版」，待确认后 commit）
-- **后端**：**407 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 326 项，含 T77 新增 4 项、T78 新增 4 项、T80 新增 6 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
-  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `402 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
-- **前端**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**1870 模块零错误零警告**
+- **版本**：**v2.0.39**（已入库 T79 / T77 `150f6e2` / T78 `1d4a4b3` / T80 `c64682b` / v2.0.39 `3dae38a` / T81 `3e098df`+`3b9bf9b` / T82 `540fa05`；**T83** 双版本比对历史记录留存与回看已完成编码与自动化验收，待确认 commit）
+- **后端**：**412 项 pytest 核心回归基线**（V1.0 核心 81 项零回归 + V2 全栈 331 项，含 T77 新增 4 项、T78 新增 4 项、T80 新增 6 项、T82 新增 1 组综合测试、T83 新增 4 项；V1 Streamlit `app.py` 与 `tests/test_app.py` 7 项已于 v2.0.38 移除）
+  - 离线环境提示：`config/models.yaml` 当前 `default_env: prod`（需 `PRIVATE_API_KEY`），本机未设该密钥时实跑为 `407 passed` + 5 项既有环境配置检查（`test_gateway.py::test_default_env` 与 `test_react_agent.py::test_react_invalid_params_raise` 4 组）。
+- **前端**：`npm --prefix frontend run build`（`vue-tsc --noEmit && vite build`）**1877 模块零错误零警告**
 - **知识库**：**10 部法规 1788 条**（官方底表双账：民法典全文 1260 + 三部司法解释 129 + 专项单行法 399）；flk 2026 版在线一键同步已打通并完成首轮真同步（新增 1723 / 修订 23）
 - **压测**：15 份合成语料 15/15；容器化部署实测端到端约 1.5s，吞吐约 10 任务/秒
 - **运行形态**：Nginx 入口（对外 80，本机多项目并存设 `APP_PORT=8079`）+ `app` + `PostgreSQL 16` + `Redis 7`，Docker 四容器
@@ -235,7 +235,11 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 - **📋 2026-12 演示会迭代任务卡进度（保持在 `docs/cards/`）**：
   - [T77 · Word 批注底纹高亮与修订模式兼容](docs/cards/T77-Word批注底纹高亮与修订模式兼容卡.md)（已入库 `150f6e2`，待 Office/WPS 实机复验后定版）
   - [T78 · Web 风险清单一键分享给销售售前](docs/cards/T78-Web风险清单一键分享给销售售前卡.md)（已实机验收并入库 `1d4a4b3`）
-  - [T80 · 合同主任务多版本迭代与最终版标记](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md)（核心功能已入库 `c64682b`；v2.0.39 将 `recheck` 调整为同版本原地重审并通过 407 项回归与前端构建，待确认 commit）
+  - [T80 · 合同主任务多版本迭代与最终版标记](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md)（核心功能已入库 `c64682b`；v2.0.39 `recheck` 原地重审已入库 `3dae38a`）
+  - [T81 · 左侧菜单固定与浅色三色主题及模型配置入口](docs/cards/T81-左侧菜单固定与浅色三色主题及模型配置入口卡.md)（已入库 `3e098df`，补回经典深海蓝默认主题与 `<Setting />` 图标已入库 `3b9bf9b`）
+  - [T82 · 法务问答多轮上下文记忆](docs/cards/T82-法务问答多轮上下文记忆卡.md)（已入库 `540fa05`，待内网 `GLM-5.2-Inner` 恢复后补跑真实连续追问复验）
+  - [T83 · 双版本比对历史记录留存与回看](docs/cards/T83-双版本比对历史记录留存与回看卡.md)（已编码并通过 412 项回归与前端构建，待确认 commit）
+  - [T84 · 自定义模型计价](docs/cards/T84-自定义模型计价卡.md) / [T85 · 法务问答上传补充附件](docs/cards/T85-法务问答上传补充附件卡.md)（已立卡暂缓）
 
 ### 8.2 已落地任务卡索引（详稿均已归档，按需查阅）
 
@@ -246,7 +250,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 | v2.0.19~v2.0.29（T52~T61） | 自定义模板上传与动态类型、安全加固与运维工具、双模开关、AI 示范重写、审计导出/批量 ZIP、双版本比对、详情快速切换、UI 收口、个人模型配置、数值阈值红线 C | [HANDOVER_V2_TASK_ARCHIVE.md](docs/archive/HANDOVER_V2_TASK_ARCHIVE.md) |
 | v2.0.29~v2.0.37（T62~T76） | Nginx 四容器入口、法条智能校验与 flk 2026 在线全量同步（10 部 1788 条）、KeepAlive 问答防丢、规则 v1.1/v1.2（23 条）、批量模板与改名、任务删前清 `qa_sessions`、四维筛选与立场/场景注入及口语识别、自定义规则全模去上限、批注三段瘦身、个人 Key 全链路透传、任务协作式中断与通知中心、表格 1280+ 防溢出与完成态重审 `recheck` | [HANDOVER_V2_T62_T76_ARCHIVE.md](docs/archive/HANDOVER_V2_T62_T76_ARCHIVE.md) |
 | v2.0.38（T79 + 收口） | 部门/业务线管理、三角色分权（`specialist`/`dept_admin`/`admin`）、`token_version` 吊销、反馈同部门去重与 `reset` 联动、纯 ASCII 商务试用开通脚本 `provision_trial_accounts.py`；彻底下线 V1 Streamlit（移除 `app.py`/`test_app.py`/`CLAUDE.md` 与 `streamlit` 依赖）并完成文档结构统一 | [T79 任务卡](docs/cards/T79-部门管理与测试账号开通及业务线规则分权卡.md) |
-| **v2.0.39（待 commit）** | **T77 / T78 / T80 后续收口**：`150f6e2` / `1d4a4b3` / `c64682b` 入库后，将 `recheck` 调整为同版本原地重审（不占版本号/不改标签/保持 `final_task_id`、吊销带勾选子集的未撤销 `ReportShare`、先 `discard_task_records` 清去重与 `ProgressBroadcaster` 旧终态帧再入队）、详情页原位 `flowKey++` 重连 SSE、`retry_task` 补齐跨部门 403 | [T80 任务卡](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md) |
+| **v2.0.39（已入库）** | **T77 / T78 / T80 后续收口 + T81~T83**：`recheck` 原地重审（`3dae38a`）、T81 固定侧栏+四套主题（默认深海蓝）与模型配置入口（`3e098df`+`3b9bf9b`）、T82 法务问答多轮上下文记忆（`540fa05`）、T83 双版本比对历史记录留存与回看（待确认 commit） | [T80](docs/cards/T80-合同主任务多版本迭代与最终版标记卡.md) / [T81](docs/cards/T81-左侧菜单固定与浅色三色主题及模型配置入口卡.md) / [T82](docs/cards/T82-法务问答多轮上下文记忆卡.md) / [T83](docs/cards/T83-双版本比对历史记录留存与回看卡.md) |
 
 ---
 
@@ -260,13 +264,15 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ### 9.2 V2 当前基线（v2.0.39）
 
-- 后端 **407 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 326 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 402 passed + 5 项既有环境密钥检查）；
-- 前端 `vue-tsc --noEmit && vite build` 零错误零警告（1870 模块）；
+- 后端 **412 项 pytest 核心回归基线**（V1 核心 81 项零回归 + V2 全栈 331 项；V1 Streamlit 7 项已随下线移除；当前 `default_env: prod` 未设 `PRIVATE_API_KEY` 时离线实跑 407 passed + 5 项既有环境密钥检查）；
+- 前端 `vue-tsc --noEmit && vite build` 零错误零警告（1877 模块）；
 - 15 份合成语料并发压测 15/15，容器化部署端到端 ~1.5s，吞吐 ~10 任务/秒；
 - OCR 扫描件 `真实-01` 实测 1 高 2 中，扫描件 Redline 实测 3 处高亮命中；
 - Word 批注字符级底纹（T77）：`tests/test_redline.py` 19/19 通过（高/中/低三色 `FCE4E4`/`FFF0DB`/`FFFBE0`、高危不降级、OOXML `<w:rPr>` Schema 顺序、非三色自定义底纹保留、表格单元格与首段兜底不误染，已入库 `150f6e2`）；
 - Web 风险清单分享（T78）：`tests/test_t78_report_shares.py` 4/4 通过（全量/子集、空 `[]` 拦截、跨租户 403、`REQUIRE_AUTH=1` 公开只读放行、404/410 优先于提取码、连错 5 次 429 限流、删除任务级联清理及迁移对账全覆盖，已实机验收并入库 `1d4a4b3`）；
-- 合同主任务多版本与 `recheck` 原地重审（T80 + v2.0.39）：`tests/test_t80_contract_projects_versions.py` 6/6、`tests/test_routers.py` 17/17、`tests/test_worker.py` 14/14 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（批量逐建主任务、`project_id=""` 容错、V1/V2/V3 递增、`recheck` 当前 `task_id` 原地重审不占版本号并吊销勾选子集 `ReportShare`、共用 `file_path` 删单版本防误删含 `.ocr.json`、非末版标记最终生效版与取消、客户/销售/签署人检索、业务状态闭环流转、删主任务 422 阻断与级联/磁盘清理、存量 `project_id IS NULL` 幂等回填、`recheck`/`retry` 跨租户 403、`admin` 跨部门 `export-zip` 放行、9 表 PG 迁移含 `final_task_id` 两段回填及 `reset_ledger.py` 清库对齐）；
+- 合同主任务多版本与 `recheck` 原地重审（T80 + v2.0.39）：`tests/test_t80_contract_projects_versions.py` 6/6、`tests/test_routers.py` 17/17、`tests/test_worker.py` 14/14 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（批量逐建主任务、`project_id=""` 容错、V1/V2/V3 递增、`recheck` 当前 `task_id` 原地重审不占版本号并吊销勾选子集 `ReportShare`、共用 `file_path` 删单版本防误删含 `.ocr.json`、非末版标记最终生效版与取消、客户/销售/签署人检索、业务状态闭环流转、删主任务 422 阻断与级联/磁盘清理、存量 `project_id IS NULL` 幂等回填、`recheck`/`retry` 跨租户 403、`admin` 跨部门 `export-zip` 放行、10 表 PG 迁移含 `final_task_id` 两段回填及 `reset_ledger.py` 清库对齐）；
+- 法务问答多轮上下文记忆（T82）：`tests/test_qa_stream.py` 13/13 通过（位置参数兼容、初始 `user` 头部注入不插额外 `assistant` 消息、非法 role 过滤、单条 1500 字/总 6000 字/最近 6 轮裁剪、`>1500` 字长回答不报 422）；
+- 双版本比对历史留存与回看（T83）：`tests/test_t83_diff_records.py` 4/4、`tests/test_contract_diff_t57.py` + `tests/test_t74_review_diff_user_key.py` + `tests/test_migrate_sqlite_to_pg.py` 17/17 通过（比对落库零文件残留、评估按 `item_id` 合并回写及累加 `assess_cost`、虚拟 token 外键安全兜底、删旧任务历史仍可读、跨部门隔离与 `admin` 跨部门放行、删记录留审计及 `reset_ledger.py` 清空对齐）；
 - 知识库热管理与 flk 2026 在线同步：10 部法规 1788 条 9.1 秒入库，问答实时引用；
 - 部门与账号管理（T79）：`specialist` / `dept_admin` / `admin` 权限隔离、越权 403 独立短事务审计落库、`token_version` 即时吊销及 `provision_trial_accounts.py` 幂等开通全部覆盖。
 
@@ -274,7 +280,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 
 ## 10. 工程红线
 
-1. **后端核心回归基线**：**407 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 402 passed + 5 项既有环境密钥依赖）；
+1. **后端核心回归基线**：**412 项 pytest 零回归**（离线缺 `PRIVATE_API_KEY` 时 407 passed + 5 项既有环境密钥依赖）；
 2. **前端构建闸门**：必须通过 `vue-tsc --noEmit && vite build`；
 3. **契约锁定**：既有函数签名与数据类不得修改，契约以 [INTERFACE.md](INTERFACE.md) 为准；
 4. **身份不信任前端**：有外键或租户/角色语义的字段不信任前端传参，服务端从 Bearer token 与数据库实时解析校验；
@@ -305,7 +311,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 | v2.0.36 | 2026-12-02 | 任务协作式中断、顶栏完成通知、本地端口避让（8079/15431）、批注三段式瘦身与个人 Key 链路补全 |
 | v2.0.37 | 2026-12-02 | 任务中心与全站表格 1280/1366/1536 无溢出收口、完成态重新审查 `POST /api/tasks/{id}/recheck` |
 | **v2.0.38** | **2026-12-09** | **T79 / T77 / T78 / T80**：部门/业务线管理与三角色分权、`token_version` 吊销与商务试用开通脚本、`recheck`、Word 批注底纹高亮、Web 风险清单一键复制与免登录分享、合同主任务多版本迭代与最终生效版标记，彻底下线 V1 Streamlit（**407 项核心回归基线**） |
-| **v2.0.39** | **2026-12-10** | **`recheck` 原地重审（方案 A）**：`POST /api/tasks/{id}/recheck` 改为对当前 `task_id` 原地重置重跑（不占版本号/不改标签/保持 `final_task_id`、吊销带勾选子集的未撤销 `ReportShare`、先 `discard_task_records` 清去重与 `ProgressBroadcaster` 旧终态帧再入队）、详情页原位 `flowKey++` 重连 SSE、`retry_task` 补齐跨部门 403 |
+| **v2.0.39** | **2026-12-10 ~ 12-14** | `recheck` 原地重审（`3dae38a`）；**T81** 固定侧栏 + 四套主题（默认深海蓝）+ 模型配置快捷入口（`3e098df`+`3b9bf9b`）；**T82** 法务问答多轮上下文记忆（`540fa05`）；**T83** 双版本比对历史记录留存与回看（待确认 commit，**412 项 pytest**） |
 
 ---
 
@@ -317,7 +323,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 | `HANDOVER.md` | 本文件：唯一当前态主交接文档（架构、基线、环境变量、待办 T43、文档索引） |
 | `INTERFACE.md` | 函数签名与数据类契约（写死不改） |
 | `FRONTEND.md` | 前端工程约定（Element Plus 深路径引入、Tokens、路由约定） |
-| `docs/cards/` | 研发任务卡目录（已入库 T77/T78/T79/T80，v2.0.39 待确认 commit） |
+| `docs/cards/` | 研发任务卡目录（已入库 T77~T82；T83 待确认 commit；T84/T85 暂缓） |
 | `docs/ops/` | 部署运维资料：[新服务器部署手册.md](docs/ops/新服务器部署手册.md)、[部署速查与答疑.html](docs/ops/部署速查与答疑.html) |
 | `docs/delivery/` | 演示、压测与版本摘要：[客户演示脚本.md](docs/delivery/客户演示脚本.md)、[演示前准备与答问手册.md](docs/delivery/演示前准备与答问手册.md)、[压测验收报告-V2.0.md](docs/delivery/压测验收报告-V2.0.md)、[RELEASE-NOTES-v2.0.md](docs/delivery/RELEASE-NOTES-v2.0.md) |
 | `docs/archive/` | 历史阶段与长篇详稿归档（V1、v2.0.1~18、T52~T61、T62~T76、三板斧/盲测清单、T28 同步、冷启动口令归档） |

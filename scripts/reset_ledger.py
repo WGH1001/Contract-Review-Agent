@@ -6,7 +6,7 @@
     python scripts/reset_ledger.py --yes          # 跳过确认
     python scripts/reset_ledger.py --db-url postgresql+psycopg2://user:pass@host:5432/db --yes
 
-清空范围：report_shares / review_findings / qa_sessions / review_tasks / contract_projects / audit_logs
+清空范围：report_shares / review_findings / qa_sessions / diff_records / review_tasks / contract_projects / audit_logs
 保留范围：tenants（部门）/ users（账号密码）/ rule_configs（部门红线配置）
 """
 import argparse
@@ -19,6 +19,7 @@ TABLES = [
     'report_shares',
     'review_findings',
     'qa_sessions',
+    'diff_records',
     'review_tasks',
     'contract_projects',
     'audit_logs',
@@ -32,7 +33,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     if not args.yes:
-        answer = input(f'将清空 {args.db_url} 的全部审查台账（分享/发现/会话/任务/主任务/审计），'
+        answer = input(f'将清空 {args.db_url} 的全部审查台账（分享/发现/会话/比对历史/任务/主任务/审计），'
                        '账号与规则配置保留。确认请输入 YES：')
         if answer.strip() != 'YES':
             print('已取消。')

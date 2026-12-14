@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""T19 / T42 / T48 / T60 / T78 / T80 · 企业级关系型数据库 10 张核心 ORM 表（SQLAlchemy 2.0）。
+"""T19 / T42 / T48 / T60 / T78 / T80 / T83 · 企业级关系型数据库 11 张核心 ORM 表（SQLAlchemy 2.0）。
 
 表结构 = HANDOVER_V2.md §4.7 接口契约（字段、枚举值、命名全部写死，
 Gemini 只补齐本文件中标注 NotImplemented 的辅助逻辑，不得改既有字段）。
@@ -247,6 +247,36 @@ class ReportShare(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.now)
 
     task = relationship('ReviewTask')
+
+
+class DiffRecord(Base):
+    """T83 双版本合同比对历史记录表（逻辑引用任务 ID，不存原始上传文件）。"""
+    __tablename__ = 'diff_records'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(256), nullable=False)
+    base_label = Column(String(256), nullable=False)
+    target_label = Column(String(256), nullable=False)
+    # 逻辑引用 review_tasks.id，不建强外键确保删旧任务后仍可回看历史
+    base_task_id = Column(Integer, nullable=True, index=True)
+    target_task_id = Column(Integer, nullable=True, index=True)
+    tenant_id = Column(Integer, ForeignKey('tenants.id'), nullable=True, index=True)
+    creator_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    creator_name = Column(String(64), nullable=True)
+    overall_similarity = Column(Float, nullable=False, default=0.0)
+    modified_count = Column(Integer, nullable=False, default=0)
+    critical_change_count = Column(Integer, nullable=False, default=0)
+    renumbered_count = Column(Integer, nullable=False, default=0)
+    run_rule_check = Column(Boolean, nullable=False, default=True)
+    summary_json = Column(JSON, nullable=False, default=dict)
+    result_json = Column(JSON, nullable=False, default=dict)
+    assessments_json = Column(JSON, nullable=True)
+    assess_model_tier = Column(String(32), nullable=True)
+    assess_cost = Column(Float, nullable=True)
+    assessed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.now)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now,
+                        onupdate=datetime.now)
 
 
 # ── 以下两个辅助函数由 Gemini 实现（T19 验收对象）─────────────────────

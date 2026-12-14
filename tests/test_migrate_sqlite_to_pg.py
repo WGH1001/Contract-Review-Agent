@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
-from backend.models import (AuditLog, ContractProject, QaSession, ReportShare,
+from backend.models import (AuditLog, ContractProject, DiffRecord, QaSession, ReportShare,
                             ReviewFinding, ReviewTask, RuleConfig, Tenant, User)
 from scripts.migrate_sqlite_to_pg import run_migration, verify
 
@@ -26,7 +26,7 @@ def two_engines():
 
 
 def _seed_src(src_engine):
-    """在源库种入覆盖全部 9 张表的最小数据集（外键链完整，含 final_task_id 回填）。"""
+    """在源库种入覆盖全部 10 张表的最小数据集（外键链完整，含 final_task_id 回填与 diff_records）。"""
     s = sessionmaker(bind=src_engine)()
     tenant = Tenant(id=1, name='法务部', code='dept_legal')
     user = User(id=1, username='specialist', display_name='法务专员',
@@ -65,21 +65,32 @@ def _seed_src(src_engine):
                         selected_finding_ids=[1], domain_filter='财务账',
                         expires_at=datetime.now() + timedelta(days=7),
                         revoked=False, view_count=2)
-    for obj in (tenant, user, rule, project, task, finding, audit, qa, share):
+    diff_rec = DiffRecord(
+        id=1, title='V1 vs V2', base_label='V1', target_label='V2',
+        base_task_id=1, target_task_id=None, tenant_id=1, creator_id=1,
+        creator_name='specialist', overall_similarity=0.82,
+        modified_count=2, critical_change_count=1, renumbered_count=0,
+        run_rule_check=True,
+        summary_json={'overall_similarity': 0.82, 'modified_count': 2},
+        result_json={'base_label': 'V1', 'target_label': 'V2', 'items': []},
+        assessments_json=[{'item_id': 1, 'clause_label': '违约金', 'rating': 'trap', 'analysis': '偏高', 'counter_proposal': '调减'}],
+        assess_model_tier='flash', assess_cost=0.0025,
+    )
+    for obj in (tenant, user, rule, project, task, diff_rec, finding, audit, qa, share):
         s.add(obj)
     s.commit()
     s.close()
 
 
 def test_01_run_migration_copies_all_seven_tables(two_engines):
-    """① 全量拷贝：全部 9 张表行数一致 + 对账 True + final_task_id 两段回填保真。"""
+    """① 全量拷贝：全部 10 张表行数一致 + 对账 True + final_task_id 两段回填保真。"""
     src, dst = two_engines
     _seed_src(src)
     counts = run_migration(src, dst)
     assert counts == {'tenants': 1, 'users': 1, 'rule_configs': 1,
                       'contract_projects': 1, 'review_tasks': 1,
-                      'report_shares': 1, 'review_findings': 1,
-                      'qa_sessions': 1, 'audit_logs': 1}
+                      'diff_records': 1, 'report_shares': 1,
+                      'review_findings': 1, 'qa_sessions': 1, 'audit_logs': 1}
     assert verify(src, dst) is True
     d = sessionmaker(bind=dst)()
     proj = d.query(ContractProject).filter_by(id=1).first()
@@ -111,12 +122,13 @@ def test_03_truncate_rerun_idempotent(two_engines):
     assert d.query(ContractProject).first().final_task_id == 1
     assert d.query(ReviewFinding).count() == 1
     assert d.query(QaSession).count() == 1
+    assert d.query(DiffRecord).count() == 1
     d.close()
     assert verify(src, dst) is True
 
 
 def test_04_json_and_boolean_fields_survive(two_engines):
-    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions 与 report_shares）。"""
+    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions / report_shares / diff_records）。"""
     src, dst = two_engines
     _seed_src(src)
     run_migration(src, dst)
@@ -130,4 +142,10 @@ def test_04_json_and_boolean_fields_survive(two_engines):
     assert sh.selected_finding_ids == [1]
     assert sh.revoked is False
     assert sh.view_count == 2
+    dr = d.query(DiffRecord).filter_by(id=1).first()
+    assert dr is not None
+    assert dr.title == 'V1 vs V2'
+    assert dr.overall_similarity == pytest.approx(0.82)
+    assert dr.assess_cost == pytest.approx(0.0025)
+    assert dr.assessments_json[0]['rating'] == 'trap'
     d.close()

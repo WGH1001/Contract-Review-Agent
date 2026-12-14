@@ -353,6 +353,8 @@ class ContractDiffResponse(BaseModel):
     summary: DiffSummaryOut
     items: list[ClauseDiffItem] = Field(default_factory=list)
     risk_delta: Optional[RiskDeltaOut] = None
+    # T83：自动落库的比对历史记录 ID（旧调用方可忽略）
+    record_id: Optional[int] = None
 
 
 class DiffAssessItemInput(BaseModel):
@@ -371,6 +373,8 @@ class DiffAssessRequest(BaseModel):
     changed_items: list[DiffAssessItemInput] = Field(..., min_length=1, max_length=15)
     contract_type: Optional[str] = Field(default='', max_length=64)
     our_side: Optional[str] = Field(default='', max_length=100)
+    # T83：可选关联比对历史记录 ID，传入后按 item_id 合并回写 AI 评估结果与费用
+    record_id: Optional[int] = None
 
 
 class DiffAssessResultItem(BaseModel):
@@ -384,6 +388,43 @@ class DiffAssessResultItem(BaseModel):
 
 class DiffAssessResponse(BaseModel):
     """POST /api/diff/assess 响应契约。"""
+    assessments: list[DiffAssessResultItem] = Field(default_factory=list)
+
+
+class DiffRecordSummaryOut(BaseModel):
+    """T83 双版本比对历史列表项。"""
+    id: int
+    title: str
+    base_label: str
+    target_label: str
+    base_task_id: Optional[int] = None
+    target_task_id: Optional[int] = None
+    tenant_id: Optional[int] = None
+    creator_name: Optional[str] = None
+    overall_similarity: float = 0.0
+    modified_count: int = 0
+    critical_change_count: int = 0
+    renumbered_count: int = 0
+    run_rule_check: bool = True
+    assessed_count: int = 0
+    assess_model_tier: Optional[str] = None
+    assess_cost: Optional[float] = None
+    assessed_at: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class DiffRecordListResponse(BaseModel):
+    """GET /api/diff/records 分页响应。"""
+    total: int
+    page: int
+    page_size: int
+    items: list[DiffRecordSummaryOut] = Field(default_factory=list)
+
+
+class DiffRecordDetailOut(DiffRecordSummaryOut):
+    """GET /api/diff/records/{record_id} 详情响应（含完整比对快照与已回写 AI 评估）。"""
+    result: ContractDiffResponse
     assessments: list[DiffAssessResultItem] = Field(default_factory=list)
 
 
