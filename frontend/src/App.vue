@@ -213,6 +213,7 @@ const modelConfigSaving = ref(false)
 const modelConfigDeleting = ref(false)
 const selectedPresetKey = ref('deepseek')
 const modelKeyVisible = ref(false)
+const showPricingFields = ref(false)
 
 const modelConfigMeta = reactive({
   configured: false,
@@ -227,8 +228,25 @@ const modelConfigForm = reactive({
   model_flash: 'deepseek-flash',
   model_flagship: 'deepseek-v4-pro',
   supports_reasoning_effort: false,
+  flash_prompt_price: 0,
+  flash_completion_price: 0,
+  flagship_prompt_price: 0,
+  flagship_completion_price: 0,
   enabled: true,
 })
+
+const hasCustomPricing = computed(
+  () =>
+    Number(modelConfigForm.flash_prompt_price || 0) > 0 ||
+    Number(modelConfigForm.flash_completion_price || 0) > 0 ||
+    Number(modelConfigForm.flagship_prompt_price || 0) > 0 ||
+    Number(modelConfigForm.flagship_completion_price || 0) > 0,
+)
+
+function parsePriceInput(raw: string | number): number {
+  const num = Number(raw)
+  return Number.isFinite(num) && num >= 0 ? num : 0
+}
 
 function handlePresetChange(presetKey: string): void {
   const found = MODEL_PRESETS.find((p) => p.key === presetKey)
@@ -238,6 +256,11 @@ function handlePresetChange(presetKey: string): void {
   modelConfigForm.model_flash = found.model_flash
   modelConfigForm.model_flagship = found.model_flagship
   modelConfigForm.supports_reasoning_effort = found.supports_reasoning_effort
+  // T84：切换厂商预设时重置 4 个计费单价为 0，防止残留上一厂商单价
+  modelConfigForm.flash_prompt_price = 0
+  modelConfigForm.flash_completion_price = 0
+  modelConfigForm.flagship_prompt_price = 0
+  modelConfigForm.flagship_completion_price = 0
 }
 
 async function openModelConfigDialog(): Promise<void> {
@@ -245,6 +268,7 @@ async function openModelConfigDialog(): Promise<void> {
   modelConfigLoading.value = true
   modelConfigForm.api_key = ''
   modelKeyVisible.value = false
+  showPricingFields.value = false
   try {
     const data = await modelConfigApi.getMyConfig()
     modelConfigMeta.configured = data.configured
@@ -256,6 +280,10 @@ async function openModelConfigDialog(): Promise<void> {
       modelConfigForm.model_flash = data.model_flash
       modelConfigForm.model_flagship = data.model_flagship
       modelConfigForm.supports_reasoning_effort = data.supports_reasoning_effort
+      modelConfigForm.flash_prompt_price = Number(data.flash_prompt_price ?? 0)
+      modelConfigForm.flash_completion_price = Number(data.flash_completion_price ?? 0)
+      modelConfigForm.flagship_prompt_price = Number(data.flagship_prompt_price ?? 0)
+      modelConfigForm.flagship_completion_price = Number(data.flagship_completion_price ?? 0)
       modelConfigForm.enabled = data.enabled
       const matched = MODEL_PRESETS.find((p) => p.base_url === data.base_url)
       selectedPresetKey.value = matched ? matched.key : 'custom'
@@ -290,6 +318,10 @@ async function handleTestModelConfig(): Promise<void> {
       model_flash: modelConfigForm.model_flash,
       model_flagship: modelConfigForm.model_flagship || modelConfigForm.model_flash,
       supports_reasoning_effort: modelConfigForm.supports_reasoning_effort,
+      flash_prompt_price: parsePriceInput(modelConfigForm.flash_prompt_price),
+      flash_completion_price: parsePriceInput(modelConfigForm.flash_completion_price),
+      flagship_prompt_price: parsePriceInput(modelConfigForm.flagship_prompt_price),
+      flagship_completion_price: parsePriceInput(modelConfigForm.flagship_completion_price),
     })
     const ext = data as unknown as { model_matched?: boolean; message?: string }
     const tipText =
@@ -327,6 +359,10 @@ async function handleSaveModelConfig(): Promise<void> {
       model_flash: modelConfigForm.model_flash,
       model_flagship: modelConfigForm.model_flagship || modelConfigForm.model_flash,
       supports_reasoning_effort: modelConfigForm.supports_reasoning_effort,
+      flash_prompt_price: parsePriceInput(modelConfigForm.flash_prompt_price),
+      flash_completion_price: parsePriceInput(modelConfigForm.flash_completion_price),
+      flagship_prompt_price: parsePriceInput(modelConfigForm.flagship_prompt_price),
+      flagship_completion_price: parsePriceInput(modelConfigForm.flagship_completion_price),
       enabled: modelConfigForm.enabled,
     })
     modelConfigMeta.configured = data.configured
@@ -846,6 +882,65 @@ onMounted(() => {
           </span>
         </el-form-item>
 
+        <div class="pricing-collapse-wrap">
+          <button
+            type="button"
+            class="pricing-toggle-btn"
+            @click="showPricingFields = !showPricingFields"
+          >
+            <span>{{ showPricingFields ? '▾' : '▸' }} 计费单价（选填 · 元 / 千 Tokens）</span>
+            <span class="pricing-toggle-status">
+              {{ hasCustomPricing ? '已配置自定义单价' : '默认 0（不计费）' }}
+            </span>
+          </button>
+
+          <div v-if="showPricingFields" class="pricing-grid">
+            <div class="pricing-field">
+              <label>Flash 输入单价</label>
+              <el-input
+                v-model="modelConfigForm.flash_prompt_price"
+                type="number"
+                min="0"
+                step="0.0001"
+                placeholder="0"
+              />
+            </div>
+            <div class="pricing-field">
+              <label>Flash 输出单价</label>
+              <el-input
+                v-model="modelConfigForm.flash_completion_price"
+                type="number"
+                min="0"
+                step="0.0001"
+                placeholder="0"
+              />
+            </div>
+            <div class="pricing-field">
+              <label>Flagship 输入单价</label>
+              <el-input
+                v-model="modelConfigForm.flagship_prompt_price"
+                type="number"
+                min="0"
+                step="0.0001"
+                placeholder="0"
+              />
+            </div>
+            <div class="pricing-field">
+              <label>Flagship 输出单价</label>
+              <el-input
+                v-model="modelConfigForm.flagship_completion_price"
+                type="number"
+                min="0"
+                step="0.0001"
+                placeholder="0"
+              />
+            </div>
+            <div class="pricing-grid-note">
+              单位为人民币元 / 千 Tokens；快速与旗舰模型同名时自动合并非零单价。
+            </div>
+          </div>
+        </div>
+
         <el-form-item label="启用个人配置">
           <el-switch v-model="modelConfigForm.enabled" />
           <span class="form-item-hint">
@@ -1328,6 +1423,65 @@ onMounted(() => {
   font-size: 12px;
   color: #606266;
   line-height: 1.5;
+}
+
+.pricing-collapse-wrap {
+  margin: 4px 0 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.pricing-toggle-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.pricing-toggle-btn:hover {
+  background: #f1f5f9;
+}
+
+.pricing-toggle-status {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  padding: 4px 12px 12px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.pricing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pricing-field label {
+  font-size: 11.5px;
+  color: #475569;
+  font-weight: 500;
+}
+
+.pricing-grid-note {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: #64748b;
+  line-height: 1.45;
 }
 
 .model-config-footer {

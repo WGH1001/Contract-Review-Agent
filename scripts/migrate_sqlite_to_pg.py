@@ -10,13 +10,13 @@
     --truncate      导入前按外键逆序清空 PG 目标表（幂等可重跑）
 
 特性:
-    1. 10 张表按外键依赖序迁移（tenants -> users -> rule_configs ->
-       contract_projects -> review_tasks -> diff_records -> report_shares ->
-       review_findings -> qa_sessions -> audit_logs，
+    1. 11 张表按外键依赖序迁移（tenants -> users -> user_model_configs ->
+       rule_configs -> contract_projects -> review_tasks -> diff_records ->
+       report_shares -> review_findings -> qa_sessions -> audit_logs，
        并在 review_tasks 落库后两段回填 contract_projects.final_task_id）；
     2. ORM 直传（JSON/DateTime/Boolean 由 SQLAlchemy 双方言透明序列化），
        merge 按 PK upsert（幂等）；
-    3. 导入后对全部 10 张表执行 setval(pg_get_serial_sequence(...), max(id))
+    3. 导入后对全部 11 张表执行 setval(pg_get_serial_sequence(...), max(id))
        校正自增序列，防止后续新建任务/主任务/会话主键冲突（Gemini 硬约束 2）；
     4. 停机读库铁律（Gemini 硬约束 3）：读取宿主机 data/enterprise.db 前
        请先 `docker stop contract-review-agent` 确保 WAL 落盘一致——本脚本
@@ -30,12 +30,13 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
 from backend.models import (AuditLog, ContractProject, DiffRecord, QaSession, ReportShare,
-                            ReviewFinding, ReviewTask, RuleConfig, Tenant, User)
+                            ReviewFinding, ReviewTask, RuleConfig, Tenant, User, UserModelConfig)
 
 # 外键依赖序（Gemini 硬约束 1：按外键依赖序迁移；contract_projects 在 review_tasks 之前，report_shares 在其之后）
 TABLE_ORDER = [
     ('tenants', Tenant),
     ('users', User),
+    ('user_model_configs', UserModelConfig),
     ('rule_configs', RuleConfig),
     ('contract_projects', ContractProject),
     ('review_tasks', ReviewTask),
@@ -49,7 +50,7 @@ TABLE_ORDER_REVERSED = list(reversed(TABLE_ORDER))
 
 
 def run_migration(src_engine, dst_engine, truncate: bool = False) -> dict:
-    """核心迁移函数（方言无关，可单元测试）：按外键序全量导 10 张表 + final_task_id 两段回填 + 序列校正。
+    """核心迁移函数（方言无关，可单元测试）：按外键序全量导 11 张表 + final_task_id 两段回填 + 序列校正。
 
     返回 {表名: 迁移行数} 字典。dst 已有数据时配合 truncate=True 清空重导。
     """
@@ -167,7 +168,7 @@ def main(argv=None):
         print('校验结果:', '全部一致 ✓' if ok else '存在不一致 ✗')
         return 0 if ok else 1
 
-    print('开始迁移（9 张表，外键序）...')
+    print('开始迁移（11 张表，外键序）...')
     counts = run_migration(src_engine, dst_engine, truncate=args.truncate)
     for name, n in counts.items():
         print(f'  {name}: {n} 行')

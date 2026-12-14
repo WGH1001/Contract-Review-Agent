@@ -41,21 +41,70 @@ def get_llm_client(env=None) -> 'LLMClient':
     return LLMClient(env_config, api_key)
 
 
+def _clean_non_negative_price(raw_val) -> float:
+    """归一化单价字段（元 / 千 Tokens）：None 视作 0.0，拒绝负数、bool 与 NaN/Inf。"""
+    import math
+    if raw_val is None or raw_val == '':
+        return 0.0
+    if isinstance(raw_val, bool):
+        raise ValueError("模型单价不能为布尔值")
+    val = float(raw_val)
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError("模型单价必须为大于等于 0 的有限数值（元 / 千 Tokens）")
+    return val
+
+
+def build_user_pricing_map(
+    model_flash: str,
+    model_flagship: Optional[str] = None,
+    flash_prompt_price: float = 0.0,
+    flash_completion_price: float = 0.0,
+    flagship_prompt_price: float = 0.0,
+    flagship_completion_price: float = 0.0,
+) -> dict:
+    """T84 构造用户级模型单价字典（单位严格对齐网关：元 / 千 Tokens）。
+
+    当 model_flash == model_flagship 时合并非零单价（取较保守的非零较大值），避免零值覆盖非零值。
+    """
+    flash_clean = str(model_flash or '').strip()
+    flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
+    fl_p = _clean_non_negative_price(flash_prompt_price)
+    fl_c = _clean_non_negative_price(flash_completion_price)
+    fs_p = _clean_non_negative_price(flagship_prompt_price)
+    fs_c = _clean_non_negative_price(flagship_completion_price)
+
+    pricing: dict = {}
+    if flash_clean:
+        if flagship_clean == flash_clean:
+            pricing[flash_clean] = {
+                'prompt': max(fl_p, fs_p),
+                'completion': max(fl_c, fs_c),
+            }
+        else:
+            pricing[flash_clean] = {'prompt': fl_p, 'completion': fl_c}
+            pricing[flagship_clean] = {'prompt': fs_p, 'completion': fs_c}
+    elif flagship_clean:
+        pricing[flagship_clean] = {'prompt': fs_p, 'completion': fs_c}
+    return pricing
+
+
 def build_client_from_user_config(
     base_url: str,
     api_key: str,
     model_flash: str,
     model_flagship: Optional[str] = None,
     supports_reasoning_effort: bool = False,
+    pricing: Optional[dict] = None,
 ) -> 'LLMClient':
-    """T60 根据用户级自定义配置构造 LLMClient 实例（不改既有 get_llm_client 签名）。
+    """T60 / T84 根据用户级自定义配置构造 LLMClient 实例（统一收口全站 3 处构造与推理参数屏蔽）。
 
     Args:
         base_url: OpenAI 兼容接口地址（如 https://api.deepseek.com/v1）。
         api_key: 解密后的明文 API Key（仅驻留内存，绝不落盘或打印）。
         model_flash: 快速模型名（用于问答、摘要提取、轻量评估）。
         model_flagship: 旗舰模型名（用于语义审查；缺省与 model_flash 相同）。
-        supports_reasoning_effort: 是否支持 reasoning_effort 参数透传。
+        supports_reasoning_effort: 是否支持 reasoning_effort 参数透传；为 False 时自动屏蔽。
+        pricing: 可选单价映射 {model_name: {'prompt': float, 'completion': float}}，单位：元 / 千 Tokens。
     """
     if not base_url or not str(base_url).strip():
         raise ValueError("base_url 不能为空")
@@ -67,6 +116,7 @@ def build_client_from_user_config(
     flash_clean = str(model_flash).strip()
     flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
     chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
+    pricing_map = dict(pricing) if isinstance(pricing, dict) else {}
 
     env_config = {
         'provider': 'user_custom',
@@ -76,10 +126,22 @@ def build_client_from_user_config(
             'flagship': flagship_clean,
         },
         'chat_options': chat_options,
-        'pricing': {},
+        'pricing': pricing_map,
     }
     client = LLMClient(env_config, str(api_key).strip())
     client.supports_reasoning_effort = bool(supports_reasoning_effort)
+    if not supports_reasoning_effort:
+        orig_chat = client.chat
+        orig_chat_stream = client.chat_stream
+
+        def _chat_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        def _chat_stream_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
+            return orig_chat_stream(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
+
+        client.chat = _chat_no_effort
+        client.chat_stream = _chat_stream_no_effort
     return client
 
 

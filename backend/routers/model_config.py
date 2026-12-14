@@ -17,12 +17,13 @@
 from datetime import datetime
 import ipaddress
 import json
+import math
 import time
 from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.auth import get_optional_user, record_audit
 from backend.models import User, UserModelConfig
@@ -35,6 +36,18 @@ import core.llm_gateway as _llm_gateway_mod
 from core.llm_gateway import LLMClient
 
 
+def _validate_price_value(val):
+    """T84 单价校验（单位：元 / 千 Tokens）：拒绝负数、布尔值与 NaN/Infinity。"""
+    if val is None or val == '':
+        return 0.0
+    if isinstance(val, bool):
+        raise ValueError("计费单价不能为布尔值")
+    num = float(val)
+    if not math.isfinite(num) or num < 0.0:
+        raise ValueError("计费单价必须为大于等于 0 的有限数值（元 / 千 Tokens）")
+    return num
+
+
 class UserModelConfigSaveRequest(BaseModel):
     """PUT /api/model-config/my 请求体（忽略前端伪造的 user_id 等额外字段）。"""
     model_config = ConfigDict(extra='ignore')
@@ -45,7 +58,22 @@ class UserModelConfigSaveRequest(BaseModel):
     model_flash: str = Field(min_length=1, max_length=128)
     model_flagship: Optional[str] = Field(default=None, max_length=128)
     supports_reasoning_effort: bool = False
+    flash_prompt_price: float = 0.0
+    flash_completion_price: float = 0.0
+    flagship_prompt_price: float = 0.0
+    flagship_completion_price: float = 0.0
     enabled: bool = True
+
+    @field_validator(
+        'flash_prompt_price',
+        'flash_completion_price',
+        'flagship_prompt_price',
+        'flagship_completion_price',
+        mode='before',
+    )
+    @classmethod
+    def _check_price(cls, v):
+        return _validate_price_value(v)
 
 
 class UserModelConfigTestRequest(BaseModel):
@@ -58,6 +86,21 @@ class UserModelConfigTestRequest(BaseModel):
     model_flash: str = Field(min_length=1, max_length=128)
     model_flagship: Optional[str] = Field(default=None, max_length=128)
     supports_reasoning_effort: bool = False
+    flash_prompt_price: float = 0.0
+    flash_completion_price: float = 0.0
+    flagship_prompt_price: float = 0.0
+    flagship_completion_price: float = 0.0
+
+    @field_validator(
+        'flash_prompt_price',
+        'flash_completion_price',
+        'flagship_prompt_price',
+        'flagship_completion_price',
+        mode='before',
+    )
+    @classmethod
+    def _check_price(cls, v):
+        return _validate_price_value(v)
 
 
 class UserModelConfigOut(BaseModel):
@@ -71,6 +114,10 @@ class UserModelConfigOut(BaseModel):
     model_flash: str = ''
     model_flagship: str = ''
     supports_reasoning_effort: bool = False
+    flash_prompt_price: float = 0.0
+    flash_completion_price: float = 0.0
+    flagship_prompt_price: float = 0.0
+    flagship_completion_price: float = 0.0
     enabled: bool = False
     updated_at: Optional[str] = None
 
@@ -133,48 +180,27 @@ def _build_client_for_user(
     model_flash: str,
     model_flagship: Optional[str] = None,
     supports_reasoning_effort: bool = False,
+    pricing: Optional[dict] = None,
 ) -> LLMClient:
-    """用现成 LLMClient(env_config, api_key) 或网关辅助函数构造用户级客户端。"""
-    builder = getattr(_llm_gateway_mod, 'build_client_from_user_config', None)
-    if callable(builder):
-        client = builder(
-            base_url=base_url,
-            api_key=api_key,
-            model_flash=model_flash,
-            model_flagship=model_flagship,
-            supports_reasoning_effort=supports_reasoning_effort,
+    """T84：统一收口至 core.llm_gateway.build_client_from_user_config（兼容 5 参旧 monkeypatch）。"""
+    kwargs = {
+        'base_url': base_url,
+        'api_key': api_key,
+        'model_flash': model_flash,
+        'model_flagship': model_flagship,
+        'supports_reasoning_effort': supports_reasoning_effort,
+    }
+    has_nonzero_price = bool(
+        isinstance(pricing, dict)
+        and any(
+            (v.get('prompt', 0.0) or 0.0) > 0 or (v.get('completion', 0.0) or 0.0) > 0
+            for v in pricing.values()
+            if isinstance(v, dict)
         )
-    else:
-        flash_clean = str(model_flash).strip()
-        flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
-        chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
-        env_config = {
-            'provider': 'user_custom',
-            'base_url': str(base_url).strip().rstrip('/'),
-            'models': {
-                'flash': flash_clean,
-                'flagship': flagship_clean,
-            },
-            'chat_options': chat_options,
-            'pricing': {},
-        }
-        client = _llm_gateway_mod.LLMClient(env_config, str(api_key).strip())
-
-    client.supports_reasoning_effort = bool(supports_reasoning_effort)
-    if not supports_reasoning_effort:
-        orig_chat = client.chat
-        orig_chat_stream = client.chat_stream
-
-        def _chat_without_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
-            return orig_chat(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
-
-        def _chat_stream_without_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
-            return orig_chat_stream(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
-
-        client.chat = _chat_without_effort
-        client.chat_stream = _chat_stream_without_effort
-
-    return client
+    )
+    if has_nonzero_price:
+        kwargs['pricing'] = pricing
+    return _llm_gateway_mod.build_client_from_user_config(**kwargs)
 
 
 def _is_models_endpoint_unsupported(exc: Exception) -> bool:
@@ -301,6 +327,10 @@ def _row_to_config_out(row: Optional[UserModelConfig]) -> UserModelConfigOut:
         model_flash=str(row.model_flash or ''),
         model_flagship=str(row.model_flagship or row.model_flash or ''),
         supports_reasoning_effort=bool(row.supports_reasoning_effort),
+        flash_prompt_price=float(getattr(row, 'flash_prompt_price', 0.0) or 0.0),
+        flash_completion_price=float(getattr(row, 'flash_completion_price', 0.0) or 0.0),
+        flagship_prompt_price=float(getattr(row, 'flagship_prompt_price', 0.0) or 0.0),
+        flagship_completion_price=float(getattr(row, 'flagship_completion_price', 0.0) or 0.0),
         enabled=bool(row.enabled),
         updated_at=updated_iso,
     )
@@ -405,6 +435,10 @@ def create_model_config_router(session_factory) -> APIRouter:
                     model_flash=clean_flash,
                     model_flagship=clean_flagship,
                     supports_reasoning_effort=bool(body.supports_reasoning_effort),
+                    flash_prompt_price=float(body.flash_prompt_price or 0.0),
+                    flash_completion_price=float(body.flash_completion_price or 0.0),
+                    flagship_prompt_price=float(body.flagship_prompt_price or 0.0),
+                    flagship_completion_price=float(body.flagship_completion_price or 0.0),
                     enabled=bool(body.enabled),
                     created_at=now,
                     updated_at=now,
@@ -417,6 +451,10 @@ def create_model_config_router(session_factory) -> APIRouter:
                 row.model_flash = clean_flash
                 row.model_flagship = clean_flagship
                 row.supports_reasoning_effort = bool(body.supports_reasoning_effort)
+                row.flash_prompt_price = float(body.flash_prompt_price or 0.0)
+                row.flash_completion_price = float(body.flash_completion_price or 0.0)
+                row.flagship_prompt_price = float(body.flagship_prompt_price or 0.0)
+                row.flagship_completion_price = float(body.flagship_completion_price or 0.0)
                 row.enabled = bool(body.enabled)
                 row.updated_at = now
 
@@ -449,6 +487,10 @@ def create_model_config_router(session_factory) -> APIRouter:
                     'model_flash': clean_flash,
                     'model_flagship': clean_flagship,
                     'supports_reasoning_effort': bool(body.supports_reasoning_effort),
+                    'flash_prompt_price': float(body.flash_prompt_price or 0.0),
+                    'flash_completion_price': float(body.flash_completion_price or 0.0),
+                    'flagship_prompt_price': float(body.flagship_prompt_price or 0.0),
+                    'flagship_completion_price': float(body.flagship_completion_price or 0.0),
                     'enabled': bool(body.enabled),
                 },
                 ensure_ascii=False,
@@ -540,12 +582,21 @@ def create_model_config_router(session_factory) -> APIRouter:
 
         t0 = time.perf_counter()
         try:
+            pricing_map = _llm_gateway_mod.build_user_pricing_map(
+                model_flash=clean_flash,
+                model_flagship=clean_flagship,
+                flash_prompt_price=float(body.flash_prompt_price or 0.0),
+                flash_completion_price=float(body.flash_completion_price or 0.0),
+                flagship_prompt_price=float(body.flagship_prompt_price or 0.0),
+                flagship_completion_price=float(body.flagship_completion_price or 0.0),
+            )
             client = _build_client_for_user(
                 base_url=clean_base_url,
                 api_key=raw_api_key,
                 model_flash=clean_flash,
                 model_flagship=clean_flagship,
                 supports_reasoning_effort=bool(body.supports_reasoning_effort),
+                pricing=pricing_map,
             )
             available_models = _fetch_available_models(client)
             if available_models is not None:

@@ -769,6 +769,11 @@ export interface UserModelConfigOut {
   model_flash: string
   model_flagship: string
   supports_reasoning_effort: boolean
+  /** T84 自定义模型单价（元 / 千 Tokens，0 表示不计费） */
+  flash_prompt_price?: number
+  flash_completion_price?: number
+  flagship_prompt_price?: number
+  flagship_completion_price?: number
   enabled: boolean
   updated_at?: string | null
 }
@@ -780,6 +785,10 @@ export interface UserModelConfigSavePayload {
   model_flash: string
   model_flagship: string
   supports_reasoning_effort: boolean
+  flash_prompt_price?: number
+  flash_completion_price?: number
+  flagship_prompt_price?: number
+  flagship_completion_price?: number
   enabled: boolean
 }
 
@@ -790,6 +799,10 @@ export interface UserModelConfigTestPayload {
   model_flash: string
   model_flagship?: string
   supports_reasoning_effort?: boolean
+  flash_prompt_price?: number
+  flash_completion_price?: number
+  flagship_prompt_price?: number
+  flagship_completion_price?: number
 }
 
 export interface UserModelConfigTestResult {

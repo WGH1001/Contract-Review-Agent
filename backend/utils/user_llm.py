@@ -35,6 +35,10 @@ def _load_client_for_user(
         model_flash = str(cfg.model_flash or '').strip()
         model_flagship = str(cfg.model_flagship or model_flash).strip() or model_flash
         supports_effort = bool(cfg.supports_reasoning_effort)
+        flash_prompt_price = float(getattr(cfg, 'flash_prompt_price', 0.0) or 0.0)
+        flash_completion_price = float(getattr(cfg, 'flash_completion_price', 0.0) or 0.0)
+        flagship_prompt_price = float(getattr(cfg, 'flagship_prompt_price', 0.0) or 0.0)
+        flagship_completion_price = float(getattr(cfg, 'flagship_completion_price', 0.0) or 0.0)
     except Exception:
         return None
     finally:
@@ -45,13 +49,28 @@ def _load_client_for_user(
 
     try:
         plain_key = decrypt_api_key(cipher_text)
-        return _llm_gateway_mod.build_client_from_user_config(
-            base_url=base_url,
-            api_key=plain_key,
+        pricing_map = _llm_gateway_mod.build_user_pricing_map(
             model_flash=model_flash,
             model_flagship=model_flagship,
-            supports_reasoning_effort=supports_effort,
+            flash_prompt_price=flash_prompt_price,
+            flash_completion_price=flash_completion_price,
+            flagship_prompt_price=flagship_prompt_price,
+            flagship_completion_price=flagship_completion_price,
         )
+        has_nonzero_price = any(
+            (v.get('prompt', 0.0) or 0.0) > 0 or (v.get('completion', 0.0) or 0.0) > 0
+            for v in pricing_map.values()
+        )
+        builder_kwargs = {
+            'base_url': base_url,
+            'api_key': plain_key,
+            'model_flash': model_flash,
+            'model_flagship': model_flagship,
+            'supports_reasoning_effort': supports_effort,
+        }
+        if has_nonzero_price:
+            builder_kwargs['pricing'] = pricing_map
+        return _llm_gateway_mod.build_client_from_user_config(**builder_kwargs)
     except Exception:
         return None
 

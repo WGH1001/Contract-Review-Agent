@@ -443,6 +443,11 @@ def _run_lightweight_migrations(engine) -> None:
         "ALTER TABLE review_tasks ADD COLUMN version_no INTEGER DEFAULT 1",
         "ALTER TABLE review_tasks ADD COLUMN version_label VARCHAR(64)",
         "ALTER TABLE review_tasks ADD COLUMN version_note VARCHAR(256)",
+        # T84：user_model_configs 自定义模型计价列（元 / 千 Tokens，兼容 SQLite 与 PostgreSQL）
+        "ALTER TABLE user_model_configs ADD COLUMN flash_prompt_price FLOAT DEFAULT 0.0",
+        "ALTER TABLE user_model_configs ADD COLUMN flash_completion_price FLOAT DEFAULT 0.0",
+        "ALTER TABLE user_model_configs ADD COLUMN flagship_prompt_price FLOAT DEFAULT 0.0",
+        "ALTER TABLE user_model_configs ADD COLUMN flagship_completion_price FLOAT DEFAULT 0.0",
     ]
     for stmt in statements:
         try:
@@ -461,6 +466,10 @@ def _run_lightweight_migrations(engine) -> None:
         "UPDATE users SET created_at = COALESCE(created_at, CURRENT_TIMESTAMP) WHERE created_at IS NULL",
         "UPDATE users SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) WHERE updated_at IS NULL",
         "UPDATE review_tasks SET version_no = 1 WHERE version_no IS NULL",
+        "UPDATE user_model_configs SET flash_prompt_price = 0.0 WHERE flash_prompt_price IS NULL",
+        "UPDATE user_model_configs SET flash_completion_price = 0.0 WHERE flash_completion_price IS NULL",
+        "UPDATE user_model_configs SET flagship_prompt_price = 0.0 WHERE flagship_prompt_price IS NULL",
+        "UPDATE user_model_configs SET flagship_completion_price = 0.0 WHERE flagship_completion_price IS NULL",
     ]
     for stmt in backfill_statements:
         try:

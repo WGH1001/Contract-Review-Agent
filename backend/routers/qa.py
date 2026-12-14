@@ -89,50 +89,27 @@ def _build_user_llm_client(
     model_flash: str,
     model_flagship: Optional[str] = None,
     supports_reasoning_effort: bool = False,
+    pricing: Optional[dict] = None,
 ) -> LLMClient:
-    """用 LLMClient(env_config, api_key) 构造用户专属客户端；
-    当 supports_reasoning_effort=False 时屏蔽 extra_body 中的 reasoning_effort。
-    """
-    builder = getattr(_llm_gateway_mod, 'build_client_from_user_config', None)
-    if callable(builder):
-        client = builder(
-            base_url=base_url,
-            api_key=api_key,
-            model_flash=model_flash,
-            model_flagship=model_flagship,
-            supports_reasoning_effort=supports_reasoning_effort,
+    """T84：统一收口至 core.llm_gateway.build_client_from_user_config（兼容 5 参旧 monkeypatch）。"""
+    kwargs = {
+        'base_url': base_url,
+        'api_key': api_key,
+        'model_flash': model_flash,
+        'model_flagship': model_flagship,
+        'supports_reasoning_effort': supports_reasoning_effort,
+    }
+    has_nonzero_price = bool(
+        isinstance(pricing, dict)
+        and any(
+            (v.get('prompt', 0.0) or 0.0) > 0 or (v.get('completion', 0.0) or 0.0) > 0
+            for v in pricing.values()
+            if isinstance(v, dict)
         )
-    else:
-        flash_clean = str(model_flash).strip()
-        flagship_clean = str(model_flagship or flash_clean).strip() or flash_clean
-        chat_options = {'reasoning_effort': 'low'} if supports_reasoning_effort else {}
-        env_config = {
-            'provider': 'user_custom',
-            'base_url': str(base_url).strip().rstrip('/'),
-            'models': {
-                'flash': flash_clean,
-                'flagship': flagship_clean,
-            },
-            'chat_options': chat_options,
-            'pricing': {},
-        }
-        client = _llm_gateway_mod.LLMClient(env_config, str(api_key).strip())
-
-    client.supports_reasoning_effort = bool(supports_reasoning_effort)
-    if not supports_reasoning_effort:
-        orig_chat = client.chat
-        orig_chat_stream = client.chat_stream
-
-        def _chat_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
-            return orig_chat(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
-
-        def _chat_stream_no_effort(messages, model_tier='flagship', max_tokens=None, reasoning_effort=None):
-            return orig_chat_stream(messages, model_tier=model_tier, max_tokens=max_tokens, reasoning_effort=None)
-
-        client.chat = _chat_no_effort
-        client.chat_stream = _chat_stream_no_effort
-
-    return client
+    )
+    if has_nonzero_price:
+        kwargs['pricing'] = pricing
+    return _llm_gateway_mod.build_client_from_user_config(**kwargs)
 
 
 def _resolve_user_custom_client(
@@ -166,6 +143,10 @@ def _resolve_user_custom_client(
         model_flash = str(cfg.model_flash or '').strip()
         model_flagship = str(cfg.model_flagship or model_flash).strip() or model_flash
         supports_effort = bool(cfg.supports_reasoning_effort)
+        flash_prompt_price = float(getattr(cfg, 'flash_prompt_price', 0.0) or 0.0)
+        flash_completion_price = float(getattr(cfg, 'flash_completion_price', 0.0) or 0.0)
+        flagship_prompt_price = float(getattr(cfg, 'flagship_prompt_price', 0.0) or 0.0)
+        flagship_completion_price = float(getattr(cfg, 'flagship_completion_price', 0.0) or 0.0)
     except Exception:
         return None, True
     finally:
@@ -176,12 +157,21 @@ def _resolve_user_custom_client(
 
     try:
         plain_key = decrypt_api_key(cipher_text)
+        pricing_map = _llm_gateway_mod.build_user_pricing_map(
+            model_flash=model_flash,
+            model_flagship=model_flagship,
+            flash_prompt_price=flash_prompt_price,
+            flash_completion_price=flash_completion_price,
+            flagship_prompt_price=flagship_prompt_price,
+            flagship_completion_price=flagship_completion_price,
+        )
         client = _build_user_llm_client(
             base_url=base_url,
             api_key=plain_key,
             model_flash=model_flash,
             model_flagship=model_flagship,
             supports_reasoning_effort=supports_effort,
+            pricing=pricing_map,
         )
         return client, supports_effort
     except Exception:

@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.database import Base
 from backend.models import (AuditLog, ContractProject, DiffRecord, QaSession, ReportShare,
-                            ReviewFinding, ReviewTask, RuleConfig, Tenant, User)
+                            ReviewFinding, ReviewTask, RuleConfig, Tenant, User, UserModelConfig)
 from scripts.migrate_sqlite_to_pg import run_migration, verify
 
 
@@ -26,11 +26,20 @@ def two_engines():
 
 
 def _seed_src(src_engine):
-    """在源库种入覆盖全部 10 张表的最小数据集（外键链完整，含 final_task_id 回填与 diff_records）。"""
+    """在源库种入覆盖全部 11 张表的最小数据集（外键链完整，含 final_task_id 回填、diff_records 与 user_model_configs）。"""
     s = sessionmaker(bind=src_engine)()
     tenant = Tenant(id=1, name='法务部', code='dept_legal')
     user = User(id=1, username='specialist', display_name='法务专员',
                 role='specialist', tenant_id=1)
+    user_cfg = UserModelConfig(
+        id=1, user_id=1, provider_name='DeepSeek',
+        base_url='https://api.deepseek.com/v1', api_key_cipher='enc-cipher-1',
+        model_flash='deepseek-flash', model_flagship='deepseek-v4-pro',
+        supports_reasoning_effort=False,
+        flash_prompt_price=0.002, flash_completion_price=0.008,
+        flagship_prompt_price=0.01, flagship_completion_price=0.03,
+        enabled=True,
+    )
     rule = RuleConfig(id=1, tenant_id=1)
     project = ContractProject(
         id=1,
@@ -76,19 +85,19 @@ def _seed_src(src_engine):
         assessments_json=[{'item_id': 1, 'clause_label': '违约金', 'rating': 'trap', 'analysis': '偏高', 'counter_proposal': '调减'}],
         assess_model_tier='flash', assess_cost=0.0025,
     )
-    for obj in (tenant, user, rule, project, task, diff_rec, finding, audit, qa, share):
+    for obj in (tenant, user, user_cfg, rule, project, task, diff_rec, finding, audit, qa, share):
         s.add(obj)
     s.commit()
     s.close()
 
 
 def test_01_run_migration_copies_all_seven_tables(two_engines):
-    """① 全量拷贝：全部 10 张表行数一致 + 对账 True + final_task_id 两段回填保真。"""
+    """① 全量拷贝：全部 11 张表行数一致 + 对账 True + final_task_id 两段回填保真。"""
     src, dst = two_engines
     _seed_src(src)
     counts = run_migration(src, dst)
-    assert counts == {'tenants': 1, 'users': 1, 'rule_configs': 1,
-                      'contract_projects': 1, 'review_tasks': 1,
+    assert counts == {'tenants': 1, 'users': 1, 'user_model_configs': 1,
+                      'rule_configs': 1, 'contract_projects': 1, 'review_tasks': 1,
                       'diff_records': 1, 'report_shares': 1,
                       'review_findings': 1, 'qa_sessions': 1, 'audit_logs': 1}
     assert verify(src, dst) is True
@@ -123,12 +132,13 @@ def test_03_truncate_rerun_idempotent(two_engines):
     assert d.query(ReviewFinding).count() == 1
     assert d.query(QaSession).count() == 1
     assert d.query(DiffRecord).count() == 1
+    assert d.query(UserModelConfig).count() == 1
     d.close()
     assert verify(src, dst) is True
 
 
 def test_04_json_and_boolean_fields_survive(two_engines):
-    """④ JSON/Boolean 字段经 ORM 直传后内容保真（qa_sessions / report_shares / diff_records）。"""
+    """④ JSON/Boolean/Float 字段经 ORM 直传后内容保真（qa_sessions / report_shares / diff_records / user_model_configs）。"""
     src, dst = two_engines
     _seed_src(src)
     run_migration(src, dst)
@@ -148,4 +158,8 @@ def test_04_json_and_boolean_fields_survive(two_engines):
     assert dr.overall_similarity == pytest.approx(0.82)
     assert dr.assess_cost == pytest.approx(0.0025)
     assert dr.assessments_json[0]['rating'] == 'trap'
+    uc = d.query(UserModelConfig).filter_by(user_id=1).first()
+    assert uc is not None
+    assert uc.flash_prompt_price == pytest.approx(0.002)
+    assert uc.flagship_completion_price == pytest.approx(0.03)
     d.close()
