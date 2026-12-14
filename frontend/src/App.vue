@@ -22,7 +22,7 @@ import {
 } from '@element-plus/icons-vue'
 import { modelConfigApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { useAppStore } from '@/stores/app'
+import { SIDEBAR_THEMES, useAppStore } from '@/stores/app'
 import {
   useTaskNotificationsStore,
   type TaskNotificationItem,
@@ -430,8 +430,13 @@ onMounted(() => {
   <!-- 登录页与公开分享页全屏渲染 -->
   <router-view v-if="isStandalonePage" />
 
-  <!-- 主应用框架：白底顶栏 + Navy 深色左侧导航栏 + 主内容区 -->
-  <div v-else class="app-shell" :class="{ 'is-embed': isEmbedMode }">
+  <!-- 主应用框架：白底顶栏 + 固定浅色系左侧导航栏 + 主内容区 -->
+  <div
+    v-else
+    class="app-shell"
+    :class="{ 'is-embed': isEmbedMode }"
+    :data-sidebar-theme="appStore.sidebarTheme"
+  >
     <header class="app-header">
       <div class="brand-area" @click="router.push('/dashboard')">
         <span class="brand-logo">
@@ -617,14 +622,12 @@ onMounted(() => {
     </header>
 
     <div class="app-body">
-      <!-- 深色侧栏（业务模块导航；T50 embed 模式下收起；T59 移除平铺审计日志与修改密码） -->
+      <!-- 固定浅色侧栏（T81：sticky 固定 + 三套浅色系主题 + 模型配置快捷入口；T50 embed 模式下收起） -->
       <aside v-if="!isEmbedMode" class="app-sidebar">
         <el-menu
           :default-active="activeMenuPath"
           router
-          background-color="#0f172a"
-          text-color="#cbd5e1"
-          active-text-color="#ffffff"
+          background-color="transparent"
           class="cra-side-menu"
         >
           <div class="menu-group-label">核心审查工作流</div>
@@ -676,10 +679,40 @@ onMounted(() => {
           </template>
         </el-menu>
 
-        <div class="sidebar-footer">
-          <div><b>审查引擎：</b>规则与语义双模协同</div>
-          <div><b>知识底座：</b>法规库与标准合同模板</div>
-          <div><b>批注导出：</b>Word / PDF / 扫描件回写</div>
+        <div class="sidebar-bottom">
+          <button
+            type="button"
+            class="sidebar-action-btn"
+            title="打开个人模型配置"
+            @click="openModelConfigDialog"
+          >
+            <el-icon><Key /></el-icon>
+            <span>模型配置</span>
+          </button>
+
+          <div class="sb-theme-switcher" role="group" aria-label="侧栏外观切换">
+            <span class="sb-theme-label">侧栏外观</span>
+            <div class="sb-theme-pills">
+              <button
+                v-for="t in SIDEBAR_THEMES"
+                :key="t.key"
+                type="button"
+                class="sb-theme-btn"
+                :class="{ active: appStore.sidebarTheme === t.key }"
+                :style="{ backgroundColor: t.swatch }"
+                :title="t.label"
+                :aria-label="t.label"
+                :aria-pressed="appStore.sidebarTheme === t.key"
+                @click="appStore.setSidebarTheme(t.key)"
+              />
+            </div>
+          </div>
+
+          <div class="sidebar-footer">
+            <div><b>审查引擎：</b>规则与语义双模协同</div>
+            <div><b>知识底座：</b>法规库与标准合同模板</div>
+            <div><b>批注导出：</b>Word / PDF / 扫描件回写</div>
+          </div>
         </div>
       </aside>
 
@@ -866,6 +899,61 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  /* T81 默认浅色侧栏主题：工业浅岩灰（slate） */
+  --sb-bg: #f1f5f9;
+  --sb-border: #e2e8f0;
+  --sb-text: #334155;
+  --sb-group: #64748b;
+  --sb-hover-bg: #e2e8f0;
+  --sb-hover-text: #0f172a;
+  --sb-active-bg: #dbeafe;
+  --sb-active-text: #1d4ed8;
+  --sb-active-shadow: inset 3px 0 0 #2563eb;
+  --sb-card-bg: rgba(255, 255, 255, 0.72);
+  --sb-card-border: #dce3ec;
+  --sb-muted: #64748b;
+  --sb-strong: #1e293b;
+  --sb-action-hover-bg: #ffffff;
+  --sb-action-hover-border: #cbd5e1;
+  --sb-action-hover-text: #1d4ed8;
+}
+
+.app-shell[data-sidebar-theme='oat'] {
+  --sb-bg: #f5f0e8;
+  --sb-border: #e5ddd0;
+  --sb-text: #44403c;
+  --sb-group: #78716c;
+  --sb-hover-bg: #e8dfd1;
+  --sb-hover-text: #1c1917;
+  --sb-active-bg: #ede0cc;
+  --sb-active-text: #9a3412;
+  --sb-active-shadow: inset 3px 0 0 #c2410c;
+  --sb-card-bg: rgba(255, 253, 249, 0.78);
+  --sb-card-border: #e1d7c8;
+  --sb-muted: #78716c;
+  --sb-strong: #292524;
+  --sb-action-hover-bg: #fffdf9;
+  --sb-action-hover-border: #d6c8b4;
+  --sb-action-hover-text: #9a3412;
+}
+
+.app-shell[data-sidebar-theme='fjord'] {
+  --sb-bg: #eaf2f7;
+  --sb-border: #d4e2ec;
+  --sb-text: #1e3a5f;
+  --sb-group: #52708d;
+  --sb-hover-bg: #d8e6ef;
+  --sb-hover-text: #0f2942;
+  --sb-active-bg: #cfe2f0;
+  --sb-active-text: #1d4ed8;
+  --sb-active-shadow: inset 3px 0 0 #1d4ed8;
+  --sb-card-bg: rgba(255, 255, 255, 0.72);
+  --sb-card-border: #c8d9e6;
+  --sb-muted: #4e6b85;
+  --sb-strong: #132f4c;
+  --sb-action-hover-bg: #ffffff;
+  --sb-action-hover-border: #b3cbde;
+  --sb-action-hover-text: #1d4ed8;
 }
 
 .app-header {
@@ -995,23 +1083,35 @@ onMounted(() => {
 
 .app-sidebar {
   width: 224px;
-  background: var(--navy);
-  color: #cbd5e1;
+  position: sticky;
+  top: 58px;
+  height: calc(100vh - 58px);
+  overflow-y: auto;
+  align-self: flex-start;
+  background: var(--sb-bg);
+  border-right: 1px solid var(--sb-border);
+  color: var(--sb-text);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   padding: 12px 10px;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .cra-side-menu {
   border-right: none !important;
-  flex: 1;
+  flex: 1 0 auto;
+  background: transparent !important;
+  --el-menu-bg-color: transparent;
+  --el-menu-text-color: var(--sb-text);
+  --el-menu-active-color: var(--sb-active-text);
+  --el-menu-hover-bg-color: var(--sb-hover-bg);
 }
 
 .menu-group-label {
   font-size: 11px;
   font-weight: 700;
-  color: #64748b;
+  color: var(--sb-group);
   padding: 14px 14px 6px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -1024,37 +1124,112 @@ onMounted(() => {
   margin-bottom: 4px;
   font-size: 13.5px;
   font-weight: 500;
+  color: var(--sb-text);
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 :deep(.el-menu-item .el-icon) {
   font-size: 16px;
   margin-right: 8px;
+  color: inherit;
 }
 
 :deep(.el-menu-item.is-active) {
-  background: var(--blue) !important;
-  color: #ffffff !important;
+  background: var(--sb-active-bg) !important;
+  color: var(--sb-active-text) !important;
   font-weight: 700;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  box-shadow: var(--sb-active-shadow);
 }
 
 :deep(.el-menu-item:hover) {
-  background: var(--navy-light) !important;
+  background: var(--sb-hover-bg) !important;
+  color: var(--sb-hover-text) !important;
+}
+
+.sidebar-bottom {
+  margin-top: auto;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--sb-card-border);
+  background: var(--sb-card-bg);
+  color: var(--sb-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.sidebar-action-btn:hover {
+  background: var(--sb-action-hover-bg);
+  border-color: var(--sb-action-hover-border);
+  color: var(--sb-action-hover-text);
+}
+
+.sb-theme-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--sb-card-border);
+  background: var(--sb-card-bg);
+}
+
+.sb-theme-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sb-muted);
+}
+
+.sb-theme-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sb-theme-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sb-theme-btn:hover {
+  transform: scale(1.08);
+}
+
+.sb-theme-btn.active {
+  border-color: var(--sb-active-text);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--sb-active-text);
 }
 
 .sidebar-footer {
-  margin-top: auto;
-  padding: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px 12px;
+  background: var(--sb-card-bg);
+  border: 1px solid var(--sb-card-border);
   border-radius: 10px;
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--sb-muted);
   line-height: 1.65;
 }
 
 .sidebar-footer b {
-  color: #e2e8f0;
+  color: var(--sb-strong);
 }
 
 .app-main {

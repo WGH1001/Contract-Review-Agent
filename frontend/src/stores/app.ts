@@ -2,6 +2,34 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { get } from '@/api/http'
 
+export type SidebarThemeMode = 'slate' | 'oat' | 'fjord'
+
+export interface SidebarThemeOption {
+  key: SidebarThemeMode
+  label: string
+  swatch: string
+}
+
+const SIDEBAR_THEME_STORAGE_KEY = 'cra_sidebar_theme'
+
+export const SIDEBAR_THEMES: SidebarThemeOption[] = [
+  { key: 'slate', label: '工业浅岩灰', swatch: '#e2e8f0' },
+  { key: 'oat', label: '暖砂燕麦灰', swatch: '#ebe2d3' },
+  { key: 'fjord', label: '晴岚雾蓝灰', swatch: '#d6e5f0' },
+]
+
+function loadSavedSidebarTheme(): SidebarThemeMode {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_THEME_STORAGE_KEY)
+    if (saved === 'slate' || saved === 'oat' || saved === 'fjord') {
+      return saved
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+  return 'slate'
+}
+
 export interface TaskContextInfo {
   taskId: number
   title: string
@@ -28,7 +56,26 @@ export interface UiFlagsConfig {
 export const useAppStore = defineStore('app', () => {
   const envBadge = ref<string>('V2.0 企业版')
   const sidebarCollapsed = ref<boolean>(false)
+  const sidebarTheme = ref<SidebarThemeMode>(loadSavedSidebarTheme())
   const currentTaskContext = ref<TaskContextInfo | null>(null)
+
+  function applyDomTheme(mode: SidebarThemeMode): void {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-sidebar-theme', mode)
+    }
+  }
+
+  function setSidebarTheme(mode: SidebarThemeMode): void {
+    sidebarTheme.value = mode
+    try {
+      localStorage.setItem(SIDEBAR_THEME_STORAGE_KEY, mode)
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+    applyDomTheme(mode)
+  }
+
+  applyDomTheme(sidebarTheme.value)
 
   // T54 运行期 UI 开关与演示账号列表（默认全 true，请求失败兜底全 true 绝不阻塞登录主链路）
   const uiFlags = ref<UiFlagsConfig>({
@@ -89,11 +136,13 @@ export const useAppStore = defineStore('app', () => {
   return {
     envBadge,
     sidebarCollapsed,
+    sidebarTheme,
     currentTaskContext,
     uiFlags,
     uiFlagsLoaded,
     fetchUiConfig,
     setCurrentTaskContext,
+    setSidebarTheme,
     toggleSidebar,
   }
 })
