@@ -341,7 +341,8 @@ def build_client_from_user_config(
 ) -> 'LLMClient'
     """按用户页面配置构造 LLMClient（T84 统一收口全站 3 处构造与推理参数屏蔽）；
     supports_reasoning_effort=False 时该 client 的 chat/chat_stream 自动屏蔽 reasoning_effort；
-    pricing 单位为元 / 千 Tokens，由 build_user_pricing_map 构造（默认 None 兼容旧调用方）。"""
+    pricing 单位为元 / 百万 Tokens，由 build_user_pricing_map 构造（默认 None 兼容旧调用方）；
+    LLMClient 缺省按 /1_000_000 计费，仅 pricing.unit 为 per_1k 时兼容按 /1000 旧口径换算。"""
 
 # backend/utils/crypto.py —— 新增
 def encrypt_api_key(plain_key: str, secret: Optional[str] = None) -> str

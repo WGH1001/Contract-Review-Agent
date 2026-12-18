@@ -219,7 +219,7 @@ class UserModelConfig(Base):
     model_flash = Column(String(128), nullable=False)
     model_flagship = Column(String(128), nullable=False)
     supports_reasoning_effort = Column(Boolean, nullable=False, default=False)
-    # T84 自定义模型计价（单位：元 / 千 Tokens，0.0 表示不计费）
+    # T84 自定义模型计价（单位：元 / 百万 Tokens，0.0 表示不计费）
     flash_prompt_price = Column(Float, nullable=False, default=0.0)
     flash_completion_price = Column(Float, nullable=False, default=0.0)
     flagship_prompt_price = Column(Float, nullable=False, default=0.0)

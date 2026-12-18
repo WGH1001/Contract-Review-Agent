@@ -42,7 +42,7 @@ def get_llm_client(env=None) -> 'LLMClient':
 
 
 def _clean_non_negative_price(raw_val) -> float:
-    """归一化单价字段（元 / 千 Tokens）：None 视作 0.0，拒绝负数、bool 与 NaN/Inf。"""
+    """归一化单价字段（元 / 百万 Tokens）：None 视作 0.0，拒绝负数、bool 与 NaN/Inf。"""
     import math
     if raw_val is None or raw_val == '':
         return 0.0
@@ -50,7 +50,7 @@ def _clean_non_negative_price(raw_val) -> float:
         raise ValueError("模型单价不能为布尔值")
     val = float(raw_val)
     if not math.isfinite(val) or val < 0.0:
-        raise ValueError("模型单价必须为大于等于 0 的有限数值（元 / 千 Tokens）")
+        raise ValueError("模型单价必须为大于等于 0 的有限数值（元 / 百万 Tokens）")
     return val
 
 
@@ -62,7 +62,7 @@ def build_user_pricing_map(
     flagship_prompt_price: float = 0.0,
     flagship_completion_price: float = 0.0,
 ) -> dict:
-    """T84 构造用户级模型单价字典（单位严格对齐网关：元 / 千 Tokens）。
+    """T84 构造用户级模型单价字典（单位严格对齐网关：元 / 百万 Tokens）。
 
     当 model_flash == model_flagship 时合并非零单价（取较保守的非零较大值），避免零值覆盖非零值。
     """
@@ -104,7 +104,7 @@ def build_client_from_user_config(
         model_flash: 快速模型名（用于问答、摘要提取、轻量评估）。
         model_flagship: 旗舰模型名（用于语义审查；缺省与 model_flash 相同）。
         supports_reasoning_effort: 是否支持 reasoning_effort 参数透传；为 False 时自动屏蔽。
-        pricing: 可选单价映射 {model_name: {'prompt': float, 'completion': float}}，单位：元 / 千 Tokens。
+        pricing: 可选单价映射 {model_name: {'prompt': float, 'completion': float}}，单位：元 / 百万 Tokens。
     """
     if not base_url or not str(base_url).strip():
         raise ValueError("base_url 不能为空")
@@ -212,11 +212,23 @@ class LLMClient:
         return extra_body
 
     def _calc_and_record_usage(self, model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
-        """计算单次调用成本并线程安全地累加至实例账本。"""
-        model_pricing = self.pricing.get(model_name, {})
+        """计算单次调用成本并线程安全地累加至实例账本。
+
+        计价口径默认按「元 / 百万 Tokens」（分母 1_000_000.0）；仅当
+        pricing.unit（strip/lower 后）为 'per_1k' 时兼容按「元 / 千 Tokens」
+        换算。currency / unit 等元数据键不参与模型单价读取，非字典脏配置
+        按零单价处理。
+        """
+        pricing = self.pricing if isinstance(self.pricing, dict) else {}
+        model_pricing = pricing.get(model_name, {})
+        if not isinstance(model_pricing, dict):
+            model_pricing = {}
         price_prompt = model_pricing.get('prompt', 0.0)
         price_completion = model_pricing.get('completion', 0.0)
-        cost = (prompt_tokens / 1000.0 * price_prompt) + (completion_tokens / 1000.0 * price_completion)
+        raw_unit = pricing.get('unit')
+        unit = str(raw_unit).strip().lower() if raw_unit is not None else ''
+        divisor = 1000.0 if unit == 'per_1k' else 1_000_000.0
+        cost = (prompt_tokens / divisor * price_prompt) + (completion_tokens / divisor * price_completion)
 
         with self._lock:
             self._usage['prompt_tokens'] += prompt_tokens

@@ -888,7 +888,7 @@ onMounted(() => {
             class="pricing-toggle-btn"
             @click="showPricingFields = !showPricingFields"
           >
-            <span>{{ showPricingFields ? '▾' : '▸' }} 计费单价（选填 · 元 / 千 Tokens）</span>
+            <span>{{ showPricingFields ? '▾' : '▸' }} 计费单价（选填 · 元 / 百万 Tokens）</span>
             <span class="pricing-toggle-status">
               {{ hasCustomPricing ? '已配置自定义单价' : '默认 0（不计费）' }}
             </span>
@@ -901,7 +901,7 @@ onMounted(() => {
                 v-model="modelConfigForm.flash_prompt_price"
                 type="number"
                 min="0"
-                step="0.0001"
+                step="any"
                 placeholder="0"
               />
             </div>
@@ -911,7 +911,7 @@ onMounted(() => {
                 v-model="modelConfigForm.flash_completion_price"
                 type="number"
                 min="0"
-                step="0.0001"
+                step="any"
                 placeholder="0"
               />
             </div>
@@ -921,7 +921,7 @@ onMounted(() => {
                 v-model="modelConfigForm.flagship_prompt_price"
                 type="number"
                 min="0"
-                step="0.0001"
+                step="any"
                 placeholder="0"
               />
             </div>
@@ -931,12 +931,12 @@ onMounted(() => {
                 v-model="modelConfigForm.flagship_completion_price"
                 type="number"
                 min="0"
-                step="0.0001"
+                step="any"
                 placeholder="0"
               />
             </div>
             <div class="pricing-grid-note">
-              单位为人民币元 / 千 Tokens；快速与旗舰模型同名时自动合并非零单价。
+              单位为人民币元 / 百万 Tokens；快速与旗舰模型同名时自动合并非零单价。
             </div>
           </div>
         </div>

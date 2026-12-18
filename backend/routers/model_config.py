@@ -37,14 +37,14 @@ from core.llm_gateway import LLMClient
 
 
 def _validate_price_value(val):
-    """T84 单价校验（单位：元 / 千 Tokens）：拒绝负数、布尔值与 NaN/Infinity。"""
+    """T84 单价校验（单位：元 / 百万 Tokens）：拒绝负数、布尔值与 NaN/Infinity。"""
     if val is None or val == '':
         return 0.0
     if isinstance(val, bool):
         raise ValueError("计费单价不能为布尔值")
     num = float(val)
     if not math.isfinite(num) or num < 0.0:
-        raise ValueError("计费单价必须为大于等于 0 的有限数值（元 / 千 Tokens）")
+        raise ValueError("计费单价必须为大于等于 0 的有限数值（元 / 百万 Tokens）")
     return num
 
 

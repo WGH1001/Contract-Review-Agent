@@ -239,7 +239,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
   - [T81 · 左侧菜单固定与浅色三色主题及模型配置入口](docs/cards/T81-左侧菜单固定与浅色三色主题及模型配置入口卡.md)（已入库 `3e098df`，补回经典深海蓝默认主题与 `<Setting />` 图标已入库 `3b9bf9b`）
   - [T82 · 法务问答多轮上下文记忆](docs/cards/T82-法务问答多轮上下文记忆卡.md)（已入库 `540fa05`，待内网 `GLM-5.2-Inner` 恢复后补跑真实连续追问复验）
   - [T83 · 双版本比对历史记录留存与回看](docs/cards/T83-双版本比对历史记录留存与回看卡.md)（已入库 `20fb57b`）
-  - [T84 · 自定义模型计价](docs/cards/T84-自定义模型计价卡.md)（已入库 `02ee942`，含 11 表迁移补齐）
+  - [T84 · 自定义模型计价](docs/cards/T84-自定义模型计价卡.md)（已入库 `02ee942`，含 11 表迁移补齐；计价口径已升级为元 / 百万 Tokens）
   - [T85 · 法务问答上传补充附件](docs/cards/T85-法务问答上传补充附件卡.md)（已入库 `53c7614`，含魔数双重校验与抽屉新对话清空补齐）
 
 ### 8.2 已落地任务卡索引（详稿均已归档，按需查阅）
@@ -275,7 +275,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 - 合同主任务多版本与 `recheck` 原地重审（T80 + v2.0.39）：`tests/test_t80_contract_projects_versions.py` 6/6、`tests/test_routers.py` 17/17、`tests/test_worker.py` 14/14 与 `tests/test_migrate_sqlite_to_pg.py` 4/4 通过（批量逐建主任务、`project_id=""` 容错、V1/V2/V3 递增、`recheck` 当前 `task_id` 原地重审不占版本号并吊销勾选子集 `ReportShare`、共用 `file_path` 删单版本防误删含 `.ocr.json`、非末版标记最终生效版与取消、客户/销售/签署人检索、业务状态闭环流转、删主任务 422 阻断与级联/磁盘清理、存量 `project_id IS NULL` 幂等回填、`recheck`/`retry` 跨租户 403、`admin` 跨部门 `export-zip` 放行、10 表 PG 迁移含 `final_task_id` 两段回填及 `reset_ledger.py` 清库对齐）；
 - 法务问答多轮上下文记忆（T82）：`tests/test_qa_stream.py` 13/13 通过（位置参数兼容、初始 `user` 头部注入不插额外 `assistant` 消息、非法 role 过滤、单条 1500 字/总 6000 字/最近 6 轮裁剪、`>1500` 字长回答不报 422）；
 - 双版本比对历史留存与回看（T83）：`tests/test_t83_diff_records.py` 4/4、`tests/test_contract_diff_t57.py` + `tests/test_t74_review_diff_user_key.py` + `tests/test_migrate_sqlite_to_pg.py` 17/17 通过（已入库 `20fb57b`）；
-- 自定义模型计价与构造收口（T84）：`tests/test_t84_user_model_pricing.py` 4/4、`tests/test_t60_user_model_config.py` 8/8、`tests/test_t74_review_diff_user_key.py` 4/4、`tests/test_t70_filters_stance.py` 10/10 与 `tests/test_migrate_sqlite_to_pg.py` 4/4（升级 11 表迁移含 `user_model_configs`）通过（三处统一收口并兼容 5 参旧 monkeypatch、同名合并非零单价、负数/`NaN`/`Inf`/`bool` 返 422、旧库轻量迁移幂等补列回填）；
+- 自定义模型计价与构造收口（T84）：`tests/test_t84_user_model_pricing.py` 4/4、`tests/test_t60_user_model_config.py` 8/8、`tests/test_t74_review_diff_user_key.py` 4/4、`tests/test_t70_filters_stance.py` 10/10 与 `tests/test_migrate_sqlite_to_pg.py` 4/4（升级 11 表迁移含 `user_model_configs`）通过（三处统一收口并兼容 5 参旧 monkeypatch、同名合并非零单价、负数/`NaN`/`Inf`/`bool` 返 422、旧库轻量迁移幂等补列回填）；全站计价口径统一为「元 / 百万 Tokens」（`config/models.yaml` 显式 `unit: per_1m`，网关缺省按 `/ 1_000_000` 计费并兼容 `unit: per_1k` 旧口径，`unit` 读取做 `strip().lower()` 且非字典模型条目按零单价防脏配置）；
 - 法务问答上传补充附件（T85）：`tests/test_t85_qa_attachments.py` 4/4 通过（`.docx`/`.txt` 提取、扩展名+文件头魔数双重校验、非白名单/伪装文件头/空文件/超 5MB/空文本返 422、单件 4000 字/最多 2 件/总 6000 字截断、`<qa_attachment_sandbox>` 逃逸清洗、`data/uploads` 与临时目录零残留、抽屉/主问答切换及新对话清空托盘、旧位置参数兼容）；
 - 知识库热管理与 flk 2026 在线同步：10 部法规 1788 条 9.1 秒入库，问答实时引用；
 - 部门与账号管理（T79）：`specialist` / `dept_admin` / `admin` 权限隔离、越权 403 独立短事务审计落库、`token_version` 即时吊销及 `provision_trial_accounts.py` 幂等开通全部覆盖。
@@ -316,7 +316,7 @@ python scripts/stress_test.py                # 15 份语料 HTTP 并发压测（
 | v2.0.37 | 2026-12-02 | 任务中心与全站表格 1280/1366/1536 无溢出收口、完成态重新审查 `POST /api/tasks/{id}/recheck` |
 | **v2.0.38** | **2026-12-09** | **T79 / T77 / T78 / T80**：部门/业务线管理与三角色分权、`token_version` 吊销与商务试用开通脚本、`recheck`、Word 批注底纹高亮、Web 风险清单一键复制与免登录分享、合同主任务多版本迭代与最终生效版标记，彻底下线 V1 Streamlit（**407 项核心回归基线**） |
 | **v2.0.39** | **2026-12-10 ~ 12-14** | `recheck` 原地重审（`3dae38a`）；**T81** 固定侧栏 + 四套主题（默认深海蓝）+ 模型配置快捷入口（`3e098df`+`3b9bf9b`）；**T82** 法务问答多轮上下文记忆（`540fa05`）；**T83** 双版本比对历史记录留存与回看（`20fb57b`）；**T84** 自定义模型计价（`02ee942`）& **T85** 法务问答补充附件（`53c7614`，**420 项 pytest**） |
-| **v2.0.40** | **2026-12-14** | 内网模型切换 `DeepSeek-V4.1-Flash-1017`（`6d8374a`）+ 法务问答「停止生成 + 重新生成」+ 统一升版 `2.0.40`（待确认 commit） |
+| **v2.0.40** | **2026-12-14** | 内网模型切换 `DeepSeek-V4.1-Flash-1017`（`6d8374a`）+ 法务问答「停止生成 + 重新生成」+ 统一升版 `2.0.40`；全站模型计价口径由「元 / 千 Tokens」升级为「元 / 百万 Tokens」（`config/models.yaml` 标 `unit: per_1m`，网关兼容 `unit: per_1k`），待确认 commit |
 
 ---
 

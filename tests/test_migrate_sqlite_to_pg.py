@@ -36,8 +36,8 @@ def _seed_src(src_engine):
         base_url='https://api.deepseek.com/v1', api_key_cipher='enc-cipher-1',
         model_flash='deepseek-flash', model_flagship='deepseek-v4-pro',
         supports_reasoning_effort=False,
-        flash_prompt_price=0.002, flash_completion_price=0.008,
-        flagship_prompt_price=0.01, flagship_completion_price=0.03,
+        flash_prompt_price=2.0, flash_completion_price=8.0,
+        flagship_prompt_price=10.0, flagship_completion_price=30.0,
         enabled=True,
     )
     rule = RuleConfig(id=1, tenant_id=1)
@@ -160,6 +160,6 @@ def test_04_json_and_boolean_fields_survive(two_engines):
     assert dr.assessments_json[0]['rating'] == 'trap'
     uc = d.query(UserModelConfig).filter_by(user_id=1).first()
     assert uc is not None
-    assert uc.flash_prompt_price == pytest.approx(0.002)
-    assert uc.flagship_completion_price == pytest.approx(0.03)
+    assert uc.flash_prompt_price == pytest.approx(2.0)
+    assert uc.flagship_completion_price == pytest.approx(30.0)
     d.close()

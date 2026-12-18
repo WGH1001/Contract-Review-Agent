@@ -3,8 +3,8 @@
 
 覆盖：
     1. user_llm.py / qa.py / model_config.py 三处统一经 build_client_from_user_config 构造且无重复屏蔽逻辑；
-    2. build_user_pricing_map：单位元/千 Tokens，model_flash == model_flagship 时合并非零单价；
-    3. 非零单价注入 LLMClient 后 _calc_and_record_usage 精确计费；默认 0 时 cost==0.0；
+    2. build_user_pricing_map：单位元/百万 Tokens，model_flash == model_flagship 时合并非零单价；
+    3. 非零单价注入 LLMClient 后 _calc_and_record_usage 按元/百万 Tokens 精确计费（unit: per_1k 兼容旧口径）；默认 0 时 cost==0.0；
     4. PUT /api/model-config/my 拒绝负数、NaN、Infinity、bool 单价（422）；
     5. 旧库缺少 4 个单价列时 _run_lightweight_migrations 幂等补列并回填 0.0。
 """
@@ -82,10 +82,10 @@ def test_01_three_builders_unified_and_compat_with_llm_client_init(monkeypatch):
     pricing = build_user_pricing_map(
         model_flash='my-flash',
         model_flagship='my-pro',
-        flash_prompt_price=0.002,
-        flash_completion_price=0.008,
-        flagship_prompt_price=0.01,
-        flagship_completion_price=0.03,
+        flash_prompt_price=2.0,
+        flash_completion_price=8.0,
+        flagship_prompt_price=10.0,
+        flagship_completion_price=30.0,
     )
     cli = build_client_from_user_config(
         base_url='https://api.example.com/v1',
@@ -95,8 +95,8 @@ def test_01_three_builders_unified_and_compat_with_llm_client_init(monkeypatch):
         supports_reasoning_effort=False,
         pricing=pricing,
     )
-    assert captured['env_config']['pricing']['my-flash'] == {'prompt': 0.002, 'completion': 0.008}
-    assert captured['env_config']['pricing']['my-pro'] == {'prompt': 0.01, 'completion': 0.03}
+    assert captured['env_config']['pricing']['my-flash'] == {'prompt': 2.0, 'completion': 8.0}
+    assert captured['env_config']['pricing']['my-pro'] == {'prompt': 10.0, 'completion': 30.0}
     assert cli.supports_reasoning_effort is False
     cli.chat([{'role': 'user', 'content': 'hi'}], model_tier='flash', reasoning_effort='max')
     assert captured['last_effort'] is None  # 由统一入口屏蔽 reasoning_effort
@@ -106,12 +106,12 @@ def test_02_same_model_price_merge_and_exact_gateway_cost():
     merged = build_user_pricing_map(
         model_flash='same-model',
         model_flagship='same-model',
-        flash_prompt_price=0.002,
+        flash_prompt_price=2.0,
         flash_completion_price=0.0,
         flagship_prompt_price=0.0,
-        flagship_completion_price=0.008,
+        flagship_completion_price=8.0,
     )
-    assert merged == {'same-model': {'prompt': 0.002, 'completion': 0.008}}
+    assert merged == {'same-model': {'prompt': 2.0, 'completion': 8.0}}
 
     cli = build_client_from_user_config(
         base_url='https://api.example.com/v1',
@@ -122,9 +122,35 @@ def test_02_same_model_price_merge_and_exact_gateway_cost():
         pricing=merged,
     )
     cost = cli._calc_and_record_usage('same-model', prompt_tokens=1500, completion_tokens=500)
-    # 1500/1000 * 0.002 + 500/1000 * 0.008 = 0.003 + 0.004 = 0.007
+    # 默认口径元/百万 Tokens：1500/1_000_000 * 2.0 + 500/1_000_000 * 8.0 = 0.003 + 0.004 = 0.007
     assert cost == pytest.approx(0.007)
     assert cli.total_usage()['cost'] == pytest.approx(0.007)
+
+    # 兼容旧口径：pricing.unit 标注为 per_1k（含大小写与空白）时按 /1000 计费，结果等价
+    cli_per_1k = build_client_from_user_config(
+        base_url='https://api.example.com/v1',
+        api_key='sk-test-price-legacy',
+        model_flash='same-model',
+        model_flagship='same-model',
+        supports_reasoning_effort=True,
+        pricing={
+            'currency': 'CNY',
+            'unit': '  PER_1K ',
+            'same-model': {'prompt': 0.002, 'completion': 0.008},
+        },
+    )
+    legacy_cost = cli_per_1k._calc_and_record_usage('same-model', prompt_tokens=1500, completion_tokens=500)
+    assert legacy_cost == pytest.approx(0.007)
+
+    # 脏配置：非字典模型条目 / unit 元数据键均不报错且按零单价或默认百万口径处理
+    cli_dirty = build_client_from_user_config(
+        base_url='https://api.example.com/v1',
+        api_key='sk-test-price-dirty',
+        model_flash='same-model',
+        pricing={'unit': ' per_1m ', 'same-model': 'dirty'},
+    )
+    assert cli_dirty._calc_and_record_usage('same-model', 2000, 1000) == 0.0
+    assert cli_dirty._calc_and_record_usage('unit', 2000, 1000) == 0.0
 
     cli_zero = build_client_from_user_config(
         base_url='https://api.example.com/v1',
@@ -147,35 +173,35 @@ def test_03_api_save_roundtrip_and_invalid_price_rejected(t84_env):
             'model_flash': 'm-flash',
             'model_flagship': 'm-pro',
             'supports_reasoning_effort': False,
-            'flash_prompt_price': 0.001,
-            'flash_completion_price': 0.003,
-            'flagship_prompt_price': 0.005,
-            'flagship_completion_price': 0.015,
+            'flash_prompt_price': 0.028571,
+            'flash_completion_price': 4.5,
+            'flagship_prompt_price': 5.0,
+            'flagship_completion_price': 15.0,
             'enabled': True,
         },
         headers=headers,
     )
     assert ok_save.status_code == 200, ok_save.text
     saved = ok_save.json()
-    assert saved['flash_prompt_price'] == pytest.approx(0.001)
-    assert saved['flash_completion_price'] == pytest.approx(0.003)
-    assert saved['flagship_prompt_price'] == pytest.approx(0.005)
-    assert saved['flagship_completion_price'] == pytest.approx(0.015)
+    assert saved['flash_prompt_price'] == pytest.approx(0.028571)
+    assert saved['flash_completion_price'] == pytest.approx(4.5)
+    assert saved['flagship_prompt_price'] == pytest.approx(5.0)
+    assert saved['flagship_completion_price'] == pytest.approx(15.0)
 
     got = client.get('/api/model-config/my', headers=headers).json()
-    assert got['flagship_completion_price'] == pytest.approx(0.015)
+    assert got['flagship_completion_price'] == pytest.approx(15.0)
 
-    # 通过 user_llm 与 qa 两处统一解析出的客户端均携带精确单价
+    # 通过 user_llm 与 qa 两处统一解析出的客户端均携带精确单价（含 6 位小数低价模型）
     u_cli = user_llm_mod.resolve_user_llm_client_by_user_id(t84_env['SessionLocal'], t84_env['user_id'])
     assert u_cli is not None
-    assert u_cli.pricing['m-flash'] == {'prompt': 0.001, 'completion': 0.003}
-    assert u_cli.pricing['m-pro'] == {'prompt': 0.005, 'completion': 0.015}
+    assert u_cli.pricing['m-flash'] == {'prompt': 0.028571, 'completion': 4.5}
+    assert u_cli.pricing['m-pro'] == {'prompt': 5.0, 'completion': 15.0}
 
     qa_cli, qa_effort = qa_router_mod._resolve_user_custom_client(
         t84_env['SessionLocal'], {'sub': 'price_user'},
     )
     assert qa_cli is not None and qa_effort is False
-    assert qa_cli.pricing['m-flash'] == {'prompt': 0.001, 'completion': 0.003}
+    assert qa_cli.pricing['m-flash'] == {'prompt': 0.028571, 'completion': 4.5}
 
     # 非法单价：负数 / NaN / Infinity / bool 全部 422
     base_payload = {

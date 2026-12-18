@@ -443,7 +443,7 @@ def _run_lightweight_migrations(engine) -> None:
         "ALTER TABLE review_tasks ADD COLUMN version_no INTEGER DEFAULT 1",
         "ALTER TABLE review_tasks ADD COLUMN version_label VARCHAR(64)",
         "ALTER TABLE review_tasks ADD COLUMN version_note VARCHAR(256)",
-        # T84：user_model_configs 自定义模型计价列（元 / 千 Tokens，兼容 SQLite 与 PostgreSQL）
+        # T84：user_model_configs 自定义模型计价列（元 / 百万 Tokens，兼容 SQLite 与 PostgreSQL）
         "ALTER TABLE user_model_configs ADD COLUMN flash_prompt_price FLOAT DEFAULT 0.0",
         "ALTER TABLE user_model_configs ADD COLUMN flash_completion_price FLOAT DEFAULT 0.0",
         "ALTER TABLE user_model_configs ADD COLUMN flagship_prompt_price FLOAT DEFAULT 0.0",

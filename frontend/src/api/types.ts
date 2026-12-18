@@ -787,7 +787,7 @@ export interface UserModelConfigOut {
   model_flash: string
   model_flagship: string
   supports_reasoning_effort: boolean
-  /** T84 自定义模型单价（元 / 千 Tokens，0 表示不计费） */
+  /** T84 自定义模型单价（元 / 百万 Tokens，0 表示不计费） */
   flash_prompt_price?: number
   flash_completion_price?: number
   flagship_prompt_price?: number
